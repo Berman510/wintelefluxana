@@ -108,6 +108,12 @@ def installed_version() -> str | None:
         return None
 
 
+def is_there() -> bool:
+    """Whether anything of a root part is on this PC, also the prototype's, which has no version."""
+    return installed_version() is not None or Path(paths.ROOT_DIR).exists() or any(
+        Path(paths.SYSTEM_UNITS_DIR / f"{name}.service").exists() for name in SERVICES)
+
+
 def service_states() -> dict[str, str]:
     """What systemd says of each root service: active, inactive, failed, ... A service that waits for the collector is active."""
     answer = subprocess.run(["/usr/bin/systemctl", "is-active", *(s + ".service" for s in SERVICES)], stdin=subprocess.DEVNULL,

@@ -86,7 +86,8 @@ desktop. **Open for each: the check by hand on SteamOS** ([DESIGN.md](DESIGN.md)
 Decided in the last round before the first install:
 
 - **A first install that was cut off is finished as it was chosen**, unless something else is chosen then. The choices that no settings hold
-  (days of history, folder for the data, name, tray icon, side menu) are in the note for going back, `setup-undo.json`. Before, the next run
+  (days of history, folder for the data, name, tray icon, side menu) are in the note for going back, `setup-undo.json`, and, as a failure
+  deletes that note, with the settings in `setup-chosen.json` until an install has worked or LTFA is uninstalled. Before, the next run
   made the database with 30 days, which deletes what is older, and in the home folder. The days only count for a database that is made now.
 - **A folder that holds a database counts as recorded data**, also when this home folder does not know it yet: fewer days are asked about.
 - **While setup works, `ltfa status` says so**, and not that it was cut off. It works on when its window is gone.

@@ -604,6 +604,22 @@ class Account(Install):
         self.assertIn("a name of 2 or 3 letters inside a longer word, unless", text)
         self.give("timtool.exe", "TimTool.exe")
         self.assertEqual(self.processes(self.make()), ["timtool.exe", "<removed>Tool.exe"])
+        self.assertIn("a name of 2 or 3 letters right before a number, as in Tim2", text.partition("What the check cannot find:")[2])
+        self.give("Tim2.exe", "Tim2024 Trainer.exe", "Tims Game.exe")
+        self.assertEqual(self.processes(self.make()), ["Tim2.exe", "Tim2024 Trainer.exe", "<removed> Game.exe"])
+        # Spaces make no difference where a name has them, and from 6 letters on everywhere.
+        self.assertNotIn("Capitals, spaces, punctuation", text)
+        self.assertIn("spaces and punctuation between the words of a name, and in a name of 6 letters and more between any of its letters", text)
+        self.assertIn("a name of up to 5 letters that is written as more words than it has, as J. Doe for jdoe", text.partition("What the check cannot find:")[2])
+        for name, stays, goes in (("jdoe", ("J. Doe Save.exe", "J Doe.exe"), ("JDoe.exe",)), ("annak", ("Anna K Tool.exe", "Anna-K.exe"), ("AnnaK.exe",)),
+                                  ("j.doe", (), ("J. Doe Save.exe", "JDoe.exe")), ("jdoeso", (), ("J. Doeso Save.exe", "JDoeso.exe"))):
+            with self.subTest(name):
+                self.use(name, "")
+                self.give(*stays, *goes)
+                got = self.processes(self.make())
+                self.assertEqual(got[:len(stays)], list(stays))
+                for program in got[len(stays):]:
+                    self.assertRegex(program, r"^<removed>( Save)?\.exe$")
         self.assertIn("before you publish", text)
         self.assertNotIn("Left out: the names of the PC", text)
 
@@ -710,6 +726,11 @@ class Made(Install):
                 time.sleep(0.02)
         self.assertFalse(left.exists())
         self.assertEqual(len(list(export.folder().glob("*.zip"))), 2)
+        with mock.patch("ltfa.export.KEPT", 2):
+            for old in export.folder().glob("*.zip"):           # the clock was set back since
+                os.utime(old, (time.time() + 9999,) * 2)
+            self.make()                                         # it reads the new one
+            self.assertEqual(len(list(export.folder().glob("*.zip"))), 2)
 
     def test_one_at_a_time(self):
         if not export.fcntl:

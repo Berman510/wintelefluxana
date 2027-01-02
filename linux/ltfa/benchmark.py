@@ -1045,9 +1045,19 @@ def _wait_for_values(session: dict, database: "_Database") -> None:
         return
     # After the clock was set forward the values have later times, as in work_out().
     last = _parse(session["stopRequestedAt"]) + timedelta(seconds=max(0, session.get("clockSetBy", 0)) - INTERVAL)
+    # With an end: InfluxDB 3 Core refuses a question about more than about 3 days, and the benchmark may have ended long ago.
+    query = (f'SELECT last("readings") FROM "wtf_collector_health" WHERE "host" = {quote_string(session["host"])} '
+             f"AND time <= '{_time(last + timedelta(minutes=1))}' AND time > '{_time(last)}'")
+
+    def there() -> bool:
+        try:
+            return bool(database.ask(query))
+        except web.ClientError as error:
+            if not error.status:
+                raise
+            return False                # refused: whether the result can be worked out is decided by the questions for the values
     until = time.monotonic() + LAST_VALUES
-    while not database.ask(f'SELECT last("readings") FROM "wtf_collector_health" WHERE "host" = {quote_string(session["host"])} '
-                           f"AND time > '{_time(last)}'") and time.monotonic() < until:
+    while not there() and time.monotonic() < until:
         time.sleep(1)
 
 

@@ -885,15 +885,17 @@ def readme(plan: Plan, results: list[Result], full: bool, version: str) -> str:
                   "  Left out: notes and the text of markers, the names of benchmarks, and the names of network adapters, which are numbered.",
                   f"  In what is kept, {REMOVED} stands for what a check found of this PC: its name and its network addresses, and those of",
                   "  its servers; the account's name, home folder and full name, and each word of the full name with at least 3 letters; the",
-                  "  serial numbers of its parts that the account can read; and the passwords and tokens of this install. Capitals, spaces,",
-                  "  punctuation and the usual ways to write a letter with an accent make no difference. E-mail addresses, private network",
-                  "  addresses, MAC addresses and home folders of anybody are replaced too. The finished file was searched for all of it once",
-                  "  more before it was saved.",
+                  "  serial numbers of its parts that the account can read; and the passwords and tokens of this install. What makes no",
+                  "  difference: capitals; the usual ways to write a letter with an accent; spaces and punctuation between the words of a",
+                  "  name, and in a name of 6 letters and more between any of its letters. E-mail addresses, private network addresses, MAC",
+                  "  addresses and home folders of anybody are replaced too. The finished file was searched for all of it once more before it",
+                  "  was saved.",
                   "  What the check cannot find: nicknames, and the names of other people; a part of the PC's or the account's name by itself; a",
                   "  name that is shortened, misspelled or in another alphabet, or that lost letters; a name of 2 or 3 letters inside a longer",
-                  "  word, unless an s or a capital letter shows its end; a name or a password of 1 to 3 digits; very short serial numbers, and",
-                  "  those that only an administrator can read. An account's name that many have, such as user, stays. A word that happens to be",
-                  "  spelled like one of the names is replaced as well.",
+                  "  word, unless an s or a capital letter shows its end; a name of 2 or 3 letters right before a number, as in Tim2; a name of",
+                  "  up to 5 letters that is written as more words than it has, as J. Doe for jdoe; a name or a password of 1 to 3 digits; very",
+                  "  short serial numbers, and those that only an administrator can read. An account's name that many have, such as user, stays.",
+                  "  A word that happens to be spelled like one of the names is replaced as well.",
                   "  So look through the names of the programs (the column process) before you publish this file."]
     lines += ["", "Files",
               "  metrics/<name>.csv  One file per measurement: time (UTC), then tags, then fields.",
@@ -1037,7 +1039,8 @@ def _make(plan: Plan, full: bool, settings: store.Settings, pc: store.Pc, work: 
         target, number = folder() / f"{base}-{number}.zip", number + 1
     size = made.stat().st_size
     made.replace(target)
-    for old in sorted(folder().glob("*.zip"), key=lambda p: p.stat().st_mtime, reverse=True)[KEPT:]:
+    others = (p for p in folder().glob("*.zip") if p != target)         # never the new one, also when the clock was set back
+    for old in sorted(others, key=lambda p: p.stat().st_mtime, reverse=True)[KEPT - 1:]:
         old.unlink(missing_ok=True)
     return Export(target, size, digest, tuple(r.name for r in results if r.status == "truncated"), failed)
 

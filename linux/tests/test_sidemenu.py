@@ -8,6 +8,7 @@ with the control service of test_control.py on a session bus of its own. That ne
   LTFA_TEST_REACT    a folder with the packages of fixtures/sidemenu-react.json
 """
 import base64
+import contextlib
 import errno
 import hashlib
 import http.server
@@ -34,6 +35,7 @@ if __name__ == "__main__":
 
 from ltfa import collector, control, paths, sidemenu
 from ltfa.sidemenu import Broken, Picks, WebSocket, panel
+from tests import live_sidemenu
 from tests.test_control import HAS_BUS, WHY, Bus, GLib, Gio, got
 from tests.test_tray import STATES, benchmarks, state
 
@@ -269,6 +271,14 @@ class Panel(unittest.TestCase):
         self.assertNotIn("program-0", does, "that is the one it has")
         self.assertEqual(does["program-1"], ("call", "ChooseGame", "(ss)", ("1", "Launcher")))
 
+    def test_what_an_export_is_said_to_be(self):
+        """The same as in the tray: the names of games stay in it, and no check finds every name. In Game Mode nothing else is read before it is shared."""
+        view, _ = self.see(state(exports=True), picks=Picks("export"))
+        text = next(b["text"] for b in view["buttons"] if b["place"] == "about-export")
+        for said in ("the names of games", "where the check finds them", "Look through it before you publish it", "not uploaded"):
+            self.assertIn(said, text)
+        self.assertNotIn("no names", text)
+
     def test_the_last_result(self):
         for good, text, shown in ((True, "Exported.", "Exported."), (False, "No.", "Nothing was exported: No."), (True, "", None)):
             for at, there in ((1000, True), (600, False), (2000, False)):
@@ -284,6 +294,18 @@ class Panel(unittest.TestCase):
         self.assertIn("Desktop Mode", text)
         self.assertEqual(sidemenu._update_text(answer | {"state": "failed", "problem": "Cannot reach GitHub."}), (False, "Could not check for updates. Cannot reach GitHub."))
         self.assertTrue(sidemenu._update_text(answer | {"state": "current"})[0])
+
+
+def manage(home: Path, action: str) -> None:
+    """What systemctl does to the service: its link, and the file runs while it runs."""
+    link, runs = sidemenu.files()[1], home / "runs"
+    if action == "enable":
+        link.parent.mkdir(exist_ok=True)
+        link.touch()
+    elif action == "restart":
+        runs.touch()
+    elif action in ("disable", "stop"):
+        (link if action == "disable" else runs).unlink(missing_ok=True)
 
 
 class Home(unittest.TestCase):
@@ -307,6 +329,7 @@ class Home(unittest.TestCase):
         self.calls.append(arguments[0])
         if arguments[0] == self.fails and check:
             raise collector.CollectorError("made up")
+        manage(self.home, arguments[0])
         return ""
 
     def off(self):
@@ -338,6 +361,7 @@ class Files(Home):
 
     def test_a_newer_version_leaves_it_on(self):
         sidemenu.install(True)
+        sidemenu._remember("ready", "in Steam's quick access menu")
         sidemenu.files()[0].write_text("old")
         self.calls.clear()
         self.assertEqual(sidemenu.install(), "")
@@ -428,6 +452,37 @@ class Files(Home):
         self.off()
         self.assertEqual((self.left(), self.said), ([], ["Steam's debugging port closes at Steam's next start."]))
 
+    def test_our_switch_is_found_without_steams_link(self):
+        """People delete ~/.steam when Steam makes trouble. Steam makes it anew when it starts, and would find the switch."""
+        real = self.home / ".local/share/Steam"
+        real.parent.mkdir(parents=True)
+        self.steam.rename(real)
+        other = self.home / "elsewhere"
+        other.mkdir()
+        for then in ("deleted", "another", "moved"):
+            with self.subTest(then):
+                self.steam.unlink(missing_ok=True)
+                self.steam.symlink_to(real)
+                sidemenu.install(True)
+                self.steam.unlink()
+                if then == "another":
+                    self.steam.symlink_to(other)
+                elif then == "moved":                   # Steam's folder itself, with the switch in it
+                    real.rename(self.home / "new")
+                    self.steam.symlink_to(self.home / "new")
+                self.assertEqual(sidemenu.remove(self.said.append), [])
+                self.assertEqual((self.left(), self.said), ([], ["Steam's debugging port closes at Steam's next start."]))
+                self.said.clear()
+        self.steam.unlink()
+        self.steam.symlink_to(other)
+        sidemenu.install(True)
+        self.steam.unlink()
+        self.steam.symlink_to(self.home / "new")
+        sidemenu.install(True)
+        self.assertEqual(list(other.iterdir()), [], "one that is no longer looked for is not forgotten")
+        self.off()
+        self.assertEqual(self.left(), [])
+
     def test_somebody_else_makes_the_switch_at_the_same_moment(self):
         real = sidemenu.write_file
 
@@ -496,12 +551,7 @@ def one_step(what: str, how: str, number: int) -> int:
                 raise collector.CollectorError("made up") from None
             return ""
         was, armed = armed, False
-        link = sidemenu.files()[1]
-        if arguments[0] == "enable":
-            link.parent.mkdir(exist_ok=True)
-            link.touch()
-        elif arguments[0] == "disable":
-            link.unlink(missing_ok=True)
+        manage(Path(home), arguments[0])
         armed = was
         return ""
     armed = False
@@ -510,6 +560,7 @@ def one_step(what: str, how: str, number: int) -> int:
             mock.patch.object(sidemenu, "DECKY_UNIT", Path(home) / "plugin_loader.service"):
         if what == "off":
             sidemenu.install(True)
+            sidemenu._remember("ready", "in Steam's quick access menu")
         armed = True
         try:
             if what == "on":
@@ -539,10 +590,11 @@ class EveryStep(Home):
         return json.loads(done.stdout) if done.stdout else None
 
     def every(self, what, check, theirs=False):
-        """Each way to go wrong at each step, then check(how, what the process said), and then both things that a person can do next."""
+        """Each way to go wrong at each step, then check(how, what the process said), and then all that a person can do next: turn it off or on,
+        or run setup again with the tick as it is."""
         steps = self.run_one(self.home / "count", what, "count", 0, theirs)["steps"]
         self.assertGreater(steps, 8)
-        ways = [(how, number, then) for how in ("kill", "fail", "fails") for number in range(1, steps + 1) for then in ("off", "on")]
+        ways = [(how, number, then) for how in ("kill", "fail", "fails") for number in range(1, steps + 1) for then in ("off", "on", "as it is")]
         homes = [self.home / f"{how}-{number}-{then}" for how, number, then in ways]
         with ThreadPoolExecutor(os.cpu_count()) as pool:
             answers = list(pool.map(lambda home, way: self.run_one(home, what, way[0], way[1], theirs), homes, ways))
@@ -551,6 +603,15 @@ class EveryStep(Home):
                 self.home, self.switch = home, home / ".steam/steam/.cef-enable-remote-debugging"
                 self.calls.clear()
                 check(how, answer)
+                runs, link = home / "runs", sidemenu.files()[1]
+                if sidemenu.state()["state"] == "ready":
+                    self.assertTrue(runs.exists(), "nothing is ready without its service")
+                if then == "as it is":
+                    sidemenu.install()
+                    if sidemenu.is_on():
+                        self.assertTrue(link.exists() and runs.exists(), "on, with its service")
+                    else:
+                        self.assertFalse(link.exists() or self.switch.exists() and not theirs, "off, and nothing is left")
                 if then == "on":
                     sidemenu.install(True)
                     self.assertTrue(sidemenu.is_on() and self.switch.exists())
@@ -831,6 +892,9 @@ class Owner(unittest.TestCase):
             return real(path, *more, **how)
         with mock.patch.object(os, "readlink", hidden):
             self.assertEqual(sidemenu.owner(port), ("other", None))
+        # Path.iterdir() has the one in older versions of Python, and the other in newer ones.
+        with mock.patch.object(os, "scandir", side_effect=PermissionError), mock.patch.object(os, "listdir", side_effect=PermissionError):
+            self.assertEqual(sidemenu.owner(port), ("other", None), "the list of processes")
 
 
 @unittest.skipUnless(HAS_BUS, WHY)
@@ -878,7 +942,8 @@ class Answers(unittest.TestCase):
             if result is not None:
                 connection.sendall(result if isinstance(result, bytes) else frame(json.dumps({"id": message["id"], "result": result})))
             if more := self.extra.pop(name, None):
-                time.sleep(0.05)                # after the answer was read: what cannot be read takes the whole piece along
+                one = self.last                 # after the answer was read: what cannot be read takes the whole piece along
+                until(lambda: not one or message["id"] not in one.asked)
                 for one in more:
                     connection.sendall(one)
 
@@ -1232,7 +1297,7 @@ class Menu(InSteam):
         self.choose("Launcher: 30 FPS")
         self.shows("completed: 1 - 30 fps average (Launcher)")
         self.choose("Export diagnostics")
-        self.shows("no names, serial numbers, messages or notes", "Last 24 hours")
+        self.shows("Look through it before you publish it", "Last 24 hours")
         if pictures := os.environ.get("LTFA_TEST_PICTURES"):
             s.menu().picture(Path(pictures) / "export.png")
         self.choose("Last hour")
@@ -1513,6 +1578,254 @@ class OtherSteams(InSteam):
                 self.end()
                 self.steam.stop()
                 self.forget()
+
+
+class LiveSteps(unittest.TestCase):
+    """What live_sidemenu.py does with what comes at a bad moment. By a clock of its own, and without Steam."""
+
+    def setUp(self):
+        self.now = 100.0
+        self.signals = []
+        glib = mock.Mock(unix_signal_add=lambda _, number, what: self.signals.append(what))
+        for patch in (mock.patch.object(live_sidemenu, "Steam", lambda *_: mock.Mock(ending=False, kind="vgp_onok", looked={})),
+                      mock.patch.object(live_sidemenu.time, "monotonic", lambda: self.now), mock.patch.object(live_sidemenu, "say")):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.live = live_sidemenu.Live(glib, 1, 300, 25)
+        self.live.open_window = self.opened = mock.Mock()
+
+    def test_a_button_that_is_pressed_twice(self):
+        """The second press is meant for the button before, which had the same place."""
+        self.live.at = [name for name, *_ in self.live.STEPS].index("game")
+        self.live.heard("press", "game")
+        self.now += 0.5
+        self.live.heard("press", "open")
+        self.opened.assert_not_called()
+        self.now += 1.5
+        self.live.heard("press", "open")
+        self.opened.assert_called_once_with("window")
+
+    def test_a_button_that_is_pressed_again_and_again(self):
+        """Nobody gets stuck: what does not count does not begin the second anew."""
+        self.live.at = [name for name, *_ in self.live.STEPS].index("game")
+        self.live.heard("press", "game")
+        for _ in range(3):
+            self.now += 0.4
+            self.live.heard("press", "open")
+        self.opened.assert_called_once_with("window")
+
+    def test_somebody_quick_who_did_something_else_in_between(self):
+        """Then the next press is not the second half of the one before."""
+        self.live.at = [name for name, *_ in self.live.STEPS].index("B")
+        for what, name in (("press", "here"), ("press", "back"), ("close", ""), ("open", ""), ("press", "game")):
+            self.now += 0.1
+            self.live.heard(what, name)
+        self.assertEqual(self.live.STEPS[self.live.at][0], "window")
+
+    def test_ctrl_c_twice(self):
+        """The handler stays: without one, the second ends the program before the entry is taken out."""
+        steam = self.live.steam
+        steam.stop.side_effect = lambda then: setattr(steam, "ending", True)
+        self.live.run(9)
+        self.assertEqual([handler() for handler in self.signals * 2], [True] * 6)
+        steam.stop.assert_called_once()
+
+
+class LiveCheck(InSteam):
+    """live_sidemenu.py, which a person plays once on a real SteamOS PC: whoever that is, its report has every step and both windows."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.display = os.environ.get("LTFA_TEST_DISPLAY", "")
+        if not cls.display and not shutil.which("Xvfb"):
+            raise unittest.SkipTest("needs Xvfb (xvfb)")
+        for _ in range(0 if cls.display else 10):               # two that start at the same time can choose the same number, and one of them ends
+            out, into = os.pipe()
+            process = subprocess.Popen(["Xvfb", "-displayfd", str(into), "-screen", "0", "1280x800x24"], pass_fds=[into], stderr=subprocess.DEVNULL)
+            cls.addClassCleanup(lambda one=process: (one.terminate(), one.wait(10)))
+            os.close(into)
+            with open(out) as told:
+                number = told.readline()                        # the whole line: it ends when nobody reads its end
+            if number.endswith("\n"):
+                cls.display = f":{number.strip()}"
+                break
+
+    def setUp(self):
+        super().setUp()
+        screen = subprocess.Popen(["sleep", "300"], env={"PATH": "/usr/bin:/bin", "DISPLAY": self.display})       # Steam's own process, which knows the screen
+        self.addCleanup(lambda: (screen.kill(), screen.wait(10)))
+        (self.home / ".steam/steam.pid").write_text(str(screen.pid))
+        self.steam.start().ask("standIn.gameMode()")
+        until(lambda: self.steam.ask("standIn.bars"))
+
+    def begin(self, *options, into=None):
+        """Start it as over SSH: without a screen. into: what gets its output, instead of a file."""
+        self.out = self.home / "live"
+        self.out.touch()
+        env = {k: v for k, v in (os.environ | self.bus.env).items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+        with into or open(self.out, "wb") as out:
+            self.live = subprocess.Popen([sys.executable, "-B", Path(__file__).with_name("live_sidemenu.py"), "--port", str(self.port), *map(str, options)], env=env,
+                                         stdin=subprocess.DEVNULL, stdout=out, stderr=out)
+        self.addCleanup(lambda: (self.live.kill(), self.live.wait(10)))
+        until(lambda: self.count() == 1 or self.steam.ask("standIn.open(); standIn.otherTabs()"), 20, self.out.read_text)
+        self.steam.ask("standIn.choose(998)")
+
+    def said(self):
+        return self.out.read_text()
+
+    def report(self, code, ours="gone"):
+        """Its lines, by their names."""
+        self.assertEqual(self.live.wait(30), code, self.out.read_text())
+        said, _, text = self.out.read_text().partition("\nFor the report:\n")
+        self.assertNotIn("Traceback", said)
+        found = dict(line.strip().split(": ", 1) for line in text.splitlines())
+        self.assertRegex(found["our entry afterwards"], f"^{ours}")
+        return found
+
+    def asked(self, text):
+        self.shows(text, seconds=20)
+
+    def leave(self):
+        self.steam.ask("standIn.close()")
+        self.steam.ask("standIn.open()")
+
+    def window(self):
+        """Its process, once it can be told to end."""
+        for p in Path("/proc").iterdir():
+            with contextlib.suppress(OSError):
+                if p.name.isdecimal() and b"\0--window\0" in (p / "cmdline").read_bytes() and f"\nPPid:\t{self.live.pid}\n" in (told := (p / "status").read_text()):
+                    return p if int(told.partition("SigCgt:")[2].split()[0], 16) & 1 << signal.SIGTERM - 1 else None
+        return None
+
+    def first_steps(self):
+        """Up to the game, by somebody who presses everything at once, and A twice."""
+        self.asked("1. Go right")
+        self.press("right", "down", "A", "A")
+        self.asked("2. Press B")
+        self.press("B")
+        self.asked("3. Go to another tab")
+        self.steam.ask("standIn.choose(5)")
+        self.steam.ask("standIn.choose(998)")
+        self.asked("4. Start a game")
+        self.press("right", "A", "A")
+        self.asked("5. Press the button")
+
+    STEPS = ("open", "A", "B", "leave", "return", "game", "window", "window seen", "second", "second seen")
+
+    def test_somebody_who_cannot_wait(self):
+        self.begin()
+        self.first_steps()
+        time.sleep(1)
+        for asked, answer in (("6. Did the window come?", "Yes, and the"), ("8. Did it come this time?", "Yes, but not")):
+            self.choose("Open the window")
+            until(self.window, 20, self.out.read_text)
+            self.leave()
+            self.asked(asked)
+            self.choose(answer)
+        self.asked("Done, thank you!")
+        found = self.report(0)
+        self.assertEqual([name for name in found if name in self.STEPS], list(self.STEPS))
+        self.assertEqual([found[name] for name in ("A", "B", "game")], ["'second' by the controller's A", "'back' by the controller's B", "'game' by the controller's A"])
+        self.assertEqual([found[f"{name} seen"] for name in ("window", "second")], ["'yes-moved' by the controller's A", "'yes' by the controller's A"])
+        for name in ("window", "second"):
+            self.assertIn("clicks", json.loads(found[f"{name}, what reached it"]))
+
+    def test_somebody_who_is_faster_than_the_window(self):
+        """What is not known is named, and the check has not passed."""
+        self.begin()
+        self.first_steps()
+        time.sleep(1)
+        for asked in ("6. Did the window come?", "8. Did it come this time?"):
+            self.choose("Open the window")
+            self.asked(asked)
+            self.choose("No")
+        found = self.report(1)
+        for name in ("window", "second"):
+            self.assertIn("the window said nothing", found[f"{name}, what reached it"])
+
+    def test_somebody_who_takes_their_time(self):
+        """Each window has closed by itself long before the answer."""
+        self.begin("--stay", 2)
+        self.asked("1. Go right")
+        self.press("right", "down")
+        time.sleep(3)
+        self.press("A")
+        time.sleep(3)
+        self.press("B")
+        self.asked("3. Go to another tab")
+        self.steam.ask("standIn.choose(5)")
+        time.sleep(3)
+        self.steam.ask("standIn.choose(998)")
+        self.choose("I am in the game")
+        for answer in ("Yes, but not", "Yes, and the"):
+            time.sleep(2)
+            self.choose("Open the window")
+            until(self.window, 20, self.out.read_text)
+            until(lambda: not self.window(), 20, self.out.read_text)
+            time.sleep(2)
+            self.choose(answer)
+        found = self.report(0)
+        for name in ("window", "second"):
+            self.assertIn("clicks", json.loads(found[f"{name}, what reached it"]))
+
+    def test_somebody_who_does_nothing(self):
+        """Each step ends by itself. Nobody is asked about a window that was not opened, and every step is in the report."""
+        self.begin("--step", 2)
+        self.asked("1. Go right")
+        asked = set()
+        while self.live.poll() is None:
+            with contextlib.suppress(Broken):
+                asked.add(self.steam.ask("standIn.shown()"))
+            time.sleep(0.2)
+        found = self.report(1)
+        self.assertEqual([name for name in found if name in self.STEPS], list(self.STEPS))
+        self.assertNotRegex("".join(asked), "Did the window come|Did it come this time")
+        for name in ("A", "B", "leave", "return", "game", "window", "second"):
+            self.assertEqual(found[name], "nothing came in time")
+        for name in ("window", "second"):
+            self.assertEqual([found[f"{name} seen"], found[f"{name}, what reached it"]], ["nothing came: no window was opened"] * 2)
+
+    def test_the_end_by_hand_in_the_middle(self):
+        """Ctrl+C, and again by somebody who cannot wait: the entry and the window are gone, and what was found until then is in the report."""
+        self.begin()
+        self.first_steps()
+        time.sleep(1)
+        self.choose("Open the window")
+        until(self.window, 20, self.out.read_text)
+        while self.live.poll() is None:                 # to its very end
+            self.live.send_signal(signal.SIGINT)
+            time.sleep(0.01)
+        found = self.report(1)
+        self.assertEqual([name for name in found if name in self.STEPS], list(self.STEPS))
+        self.assertEqual(found["second"], "nothing came: it ended before that")
+        self.assertIn("clicks", json.loads(found["window, what reached it"]))
+        self.assertEqual(self.count(), 0)
+
+    def test_a_menu_that_cannot_be_looked_at_afterwards(self):
+        """All was answered, and still nobody knows whether Steam is as it was: that is no pass."""
+        code = ("import sys; sys.path.insert(0, sys.argv.pop(1)); import live_sidemenu as live\n"
+                "def entries(port, real=live.entries, asked=[]):\n"
+                "    asked.append(port)\n"
+                "    if len(asked) > 1: raise live.Broken('made up')\n"
+                "    return real(port)\n"
+                "live.entries = entries; sys.exit(live.main())")
+        real = subprocess.Popen
+        with mock.patch.object(subprocess, "Popen", lambda c, **k: real([c[0], "-B", "-c", code, str(Path(__file__).parent), *c[3:]], **k)):
+            self.begin("--step", 2)
+        self.report(1, "NOT KNOWN: made up")
+
+    def test_a_connection_that_breaks(self):
+        """Nobody reads what it says any more, and the closed terminal says so twice: the entry is taken out all the same."""
+        seen, into = os.pipe()
+        self.begin(into=open(into, "wb"))
+        self.asked("1. Go right")
+        os.close(seen)
+        for _ in range(2):
+            self.live.send_signal(signal.SIGHUP)
+        self.live.wait(20)
+        self.assertEqual(self.count(), 0)
+        self.assertTrue(self.steam.ask("standIn.untouched()"))
 
 
 def service(port: int) -> int:

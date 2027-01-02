@@ -11,14 +11,16 @@ import contextlib
 import errno
 import json
 import os
+import re
 import tempfile
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from . import paths
 
 __all__ = ["Login", "Settings", "Secrets", "Pc", "SettingsError", "load_settings", "load_secrets", "load_pc", "read_settings",
-           "read_pc", "save_settings", "save_secrets", "save_pc", "pc_file", "write_file", "keep", "kept", "put_back",
+           "read_secrets", "read_pc", "save_settings", "save_secrets", "save_pc", "pc_file", "write_file", "drafts", "keep", "kept", "put_back",
            "problem", "DISK_FULL", "LOCAL", "EXISTING"]
 
 LOCAL, EXISTING = "local", "existing"
@@ -99,6 +101,17 @@ def write_file(path: Path, text: str, mode: int = 0o600) -> bool:
             os.unlink(temporary)
         raise
     return True
+
+
+def drafts(files: Iterable[Path]) -> list[Path]:
+    """What was left of writing these files when a run was killed: write_file's temporary ones, by the names that mkstemp gives them. For
+    whoever holds the lock under which they are written."""
+    found = []
+    for path in files:
+        name = re.compile(re.escape(f".{path.name}.") + "[a-z0-9_]{8}")
+        with contextlib.suppress(OSError):
+            found += [one for one in path.parent.iterdir() if name.fullmatch(one.name) and one.is_file() and not one.is_symlink()]
+    return found
 
 
 DISK_FULL = "The disk is full. Free some space and run this again."
@@ -206,7 +219,10 @@ def save_settings(settings: Settings) -> None:
 
 def load_secrets() -> Secrets:
     """The saved sign-ins; empty ones when nothing is saved."""
-    data = _read(paths.secrets_file()) or {}
+    return read_secrets(_read(paths.secrets_file()) or {})
+
+
+def read_secrets(data: dict) -> Secrets:
     try:
         return Secrets(**{name: Login(**{k: str(v) for k, v in _known(Login, login).items()})
                           for name, login in _known(Secrets, data).items()})

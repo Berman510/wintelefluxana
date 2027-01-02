@@ -820,6 +820,22 @@ class Install(Home):
         self.assertEqual(self.secrets(), before)
         self.assertEqual(localstack.install(False), stack)
 
+    def test_what_a_run_that_was_killed_was_writing_is_deleted(self):
+        """Also in the folders for the data, which would stay for it."""
+        for action in (lambda: localstack.install(False), lambda: localstack.install(False), lambda: localstack.remove(False), lambda: localstack.remove(True)):
+            left = [f.with_name(f".{f.name}.a1b2c3_d") for f in localstack.written()]
+            for path in left:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("PASSWORD")
+            action()
+            self.assertEqual([p for p in left if p.exists()], [])
+        self.assertFalse(paths.influxdb_data_dir().exists() or paths.grafana_data_dir().exists())
+
+    def test_every_file_with_a_password_is_among_those_written(self):
+        localstack.install(False)
+        made = {p for name in localstack.DATA_NAMES for p in (localstack._data(name) / "secrets").iterdir()}
+        self.assertEqual(made - set(localstack.written()), set())
+
     def test_remove_with_data_leaves_what_is_not_ours(self):
         localstack.install(False)
         (paths.grafana_data_dir() / "mine.txt").touch()

@@ -18,6 +18,7 @@ import copy
 import errno
 import json
 import os
+import random
 import re
 import shutil
 import socket
@@ -40,7 +41,8 @@ from tests.test_setup import Home
 POSIX = os.name == "posix"
 HOST = setup.socket.gethostname()
 X_ID = "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e"
-NOTE = "setup-undo.json"
+NOTE, CHOSEN = "setup-undo.json", "setup-chosen.json"
+WHAT_WAS_CHOSEN = "what was chosen for this setup"                       # as setup names that file when a first install failed
 CUT_OFF = "The last setup was cut off. Run ~/.local/bin/ltfa setup to finish it."
 # What is on a PC only while a setup runs, or after one that was cut off.
 OF_A_RUN = re.compile(r"ltfa-before|ltfa-servers|setup-undo|localstack-undo|/\.setup-|/\.new-|/\.before-|\.(back|part)$")
@@ -142,7 +144,7 @@ class Back(Home):
         """Everything that setup can change, but for the recorded values and when a registration was written."""
         servers = {"this PC": (self.world.here, self.world.board), "elsewhere": (self.world.influx[SERVER], self.world.boards[BOARD])}
         files = self.files()
-        found = {"files": files, "modes": {n: (self.home / n).stat().st_mode & 0o777 for n in files if "secret" in n},
+        found = {"files": files, "modes": {n: (self.home / n).stat().st_mode & 0o777 for n in files if "secret" in n or n.endswith(CHOSEN)},
                  "runs": {u for u in self.world.active}, "starts": {u for u, state in self.world.enabled.items() if state == "enabled"},
                  "services": self.world.root, "status": store.load_settings() and setup.status()["state"]}
         if GRAFANA not in self.world.active:                # it reads the file that localstack wrote, which is in files, at its next start
@@ -197,7 +199,8 @@ class Back(Home):
                 new = {n: v for n, v in new.items() if not (n.endswith("ltfa/pc.json") and n not in was and "the name " in left)
                        and not ("what InfluxDB and Grafana" in left and re.search("ltfa/(influxdb|grafana)", n))
                        and not (n.endswith(".newer") and "what the newer version had made of its data" in left)
-                       and not ("newer than before" in left and re.search(r"(state\.json|user/ltfa-(influxdb|grafana)\.service)$", n))}
+                       and not ("newer than before" in left and re.search(r"(state\.json|user/ltfa-(influxdb|grafana)\.service)$", n))
+                       and not (n.endswith(f"ltfa/{CHOSEN}") and WHAT_WAS_CHOSEN in left)}
             self.assertFalse({k: (was.get(k), v) for k, v in new.items()} if isinstance(new, dict) else new, f"{what}: new or other")
 
     def assert_rules(self, ended: bool = True) -> None:
@@ -216,8 +219,12 @@ class Back(Home):
                      for d in board.datasources.values()]
         for accounts, user, password, where in used:
             self.assertEqual(accounts.get(user, ["gone"])[0], password, f"{where} cannot sign in as {user}")
+        chosen = paths.data_dir() / CHOSEN
+        if chosen.exists():
+            self.assertEqual(chosen.stat().st_mode & 0o777, 0o600)
         if ended:
             self.assertFalse([n for n in self.files() if OF_A_RUN.search(n)], "left behind by setup")
+            self.assertFalse(settings and chosen.exists(), "an install that works needs no file with what was chosen for it")
 
     # ------------------------------------------------------------------ installs, and choices that change them
 
@@ -973,6 +980,13 @@ class RecordedValuesStay(Back):
         self.fails("download", chosen | dict(days=None), Killed())                      # the next setup goes on with that drive
         self.assertTrue(setup.deletes_older(Choices(days=7), store.load_settings()))
 
+    def test_data_on_the_drive_of_an_install_that_failed_counts_too(self):
+        self.as_new("")
+        drive = self.home.parent / "drive"
+        (drive / "ltfa-influxdb/meta").mkdir(parents=True)
+        self.fails("program", dict(mode=LOCAL, data_folder=drive), SetupError("made up"))
+        self.assertTrue(setup.deletes_older(Choices(days=7), store.load_settings()))
+
 
 class CutOffFirstInstall(Back):
     """What was chosen for a first install that is cut off counts when it is finished, as far as nothing else is chosen then."""
@@ -1042,9 +1056,9 @@ class CutOffFirstInstall(Back):
         drive.mkdir()
         self.fails("download", dict(mode=LOCAL, data_folder=drive), Killed())
         drive.rmdir()
-        with self.assertRaisesRegex(SetupError, "drive, is not there"):
+        with self.assertRaisesRegex(SetupError, "drive, is not there") as caught:
             setup.run(Choices())
-        self.assert_same(before, self.picture(), "")
+        self.assert_same(before, self.picture(), " ".join(caught.exception.left))
         self.assert_rules()
 
     def test_the_name_and_what_starts_with_the_desktop(self):
@@ -1097,11 +1111,458 @@ class CutOffFirstInstall(Back):
         setup.run(a.choices())
         self.assertEqual(self.world.here.databases, {"pcmetrics": "2160h0m0s"})
 
-    def test_after_it_has_worked_or_failed_nothing_of_it_is_left(self):
+    def test_after_it_has_worked_or_was_removed_nothing_of_it_is_left(self):
+        for end in (lambda: setup.run(Choices(days=90)), lambda: None):
+            self.as_new("")
+            self.fails("program", dict(mode=LOCAL, days=0, pc_name="deck-oled"), SetupError("made up"))
+            self.assertTrue((paths.data_dir() / CHOSEN).exists())
+            end()
+            self.assertEqual((paths.data_dir() / CHOSEN).exists(), not setup.installed())
+            setup.uninstall(remove_data=True)
+            self.assertEqual(self.files(), {})
+            here = self.world.here
+            for what in (here.users, here.grants, here.databases, here.points, here.values):        # its data folder is gone
+                what.clear()
+            self.assertEqual(setup.run(Choices()).pc, HOST)
+            self.assertEqual(self.world.here.databases, {"pcmetrics": "720h0m0s"})
+
+
+class ChosenForAFirstInstall(Back):
+    """It holds until an install has worked with it or something else is chosen: in a terminal and in the window, through any number of
+    runs that are cut off or fail, and for both kinds of servers."""
+    HERE = dict(lan=True, days=0, pc_name="deck-oled", system_services=False, tray=False, side_menu=True, dashboards=("Phone", "AllPCs"))
+
+    def new(self) -> Path:
         self.as_new("")
-        self.fails("program", dict(mode=LOCAL, days=0, pc_name="deck-oled"), SetupError("made up"))
-        self.assertEqual(setup.run(Choices()).pc, HOST)
-        self.assertEqual(self.world.here.databases, {"pcmetrics": "720h0m0s"})
+        drive = self.home.parent / "drive"
+        drive.mkdir(exist_ok=True)
+        (self.home / ".steam/steam").mkdir(parents=True, exist_ok=True)
+        return drive
+
+    def window(self, **put: object) -> Choices:
+        """What the window sends when it is opened now, these are changed in it, and the settings are applied."""
+        a = setup_window.Answers.of(setup_window.installed())
+        for name, value in put.items():
+            a.put(name.replace("__", "."), value)
+        return a.choices()
+
+    def result(self) -> dict:
+        """What the install that works now is like, in the words of the choices."""
+        s = store.load_settings()
+        found = dict(mode=s.mode, database=s.database, pc_name=store.load_pc().name, system_services=s.system_services, tray=tray._autostart().exists(),
+                     side_menu=sidemenu.is_on(), dashboards=s.dashboards)
+        if s.mode == EXISTING:
+            return found | dict(influx_url=s.influx_url, grafana_url=s.grafana_url)
+        days = self.world.here.databases[s.database]
+        self.assertEqual(int(days.split("h")[0].rstrip("s")) // 24, s.days)
+        folder = paths.influxdb_data_dir()
+        return found | dict(lan=s.lan, days=s.days, data_folder=folder.resolve().parent if folder.is_symlink() else None)
+
+    def assert_chosen(self, chosen: dict) -> None:
+        got = self.result()
+        self.assertEqual({name: got[name] for name in chosen}, chosen)
+        self.assert_rules()
+        self.assertEqual(setup.status()["problems"], [])
+
+    def once_more(self, step: str, error: BaseException, order: dict, chosen: dict) -> None:
+        """An order that fails, and then the same again, as "Try again" in the window does."""
+        if step == "check":
+            with mock.patch.object(setup._Run, "_check", side_effect=error), self.assertRaises(SetupError):
+                setup.run(Choices(**order))
+        else:
+            self.fails(step, order, error)
+        setup.run(Choices(**order))
+        self.assert_chosen(chosen)
+
+    def check_here(self, first: tuple[str, ...], steps: list[str]) -> None:
+        for begun in first:
+            for step in steps:
+                for how, error in (("repair", SetupError("made up")), ("change", SetupError("made up")), ("repair", FULL)):
+                    with self.subTest(cut_off=begun, fails=step, order=how, error=error):
+                        chosen = dict(self.HERE, mode=LOCAL, data_folder=self.new())
+                        self.fails(begun, chosen, Killed())
+                        order = {} if how == "repair" else vars(self.window())
+                        if (step, error) != ("check", FULL):
+                            self.once_more(step, error, order, chosen)
+
+    def test_cut_off_early_then_a_failure_in_each_step(self):
+        self.check_here(("download", "program"), list(setup.STEPS))
+
+    def test_cut_off_later_then_a_failure_in_each_step(self):
+        self.check_here(("servers", "collector"), list(setup.STEPS))
+
+    def test_a_failure_alone(self):
+        for step in list(setup.STEPS)[1:]:
+            for error in (SetupError("made up"), FULL, KeyboardInterrupt()):
+                for how in ("repair", "change"):
+                    with self.subTest(step, order=how, error=type(error).__name__):
+                        chosen = dict(self.HERE, mode=LOCAL, data_folder=self.new())
+                        self.assertIn(WHAT_WAS_CHOSEN, self.fails(step, chosen, error))
+                        self.assertEqual(setup.status()["state"], "not installed")
+                        self.assertIn("What was chosen for it is kept. Run ~/.local/bin/ltfa setup to finish it.", setup.status()["problems"][0])
+                        setup.run(Choices() if how == "repair" else self.window())
+                        self.assert_chosen(chosen)
+
+    def test_what_the_checks_refuse_is_not_kept(self):
+        """Nothing was changed, and that is what it says. What was chosen before counts on."""
+        self.new()
+        with self.assertRaisesRegex(SetupError, "may not write"):
+            setup.run(Choices(influx_url=SERVER, influx_write=Login("nobody", "wrong-word")))
+        self.assertEqual(self.files(), {})
+        self.fails("program", dict(mode=LOCAL, days=0), SetupError("made up"))
+        before = self.files()
+        with self.assertRaisesRegex(SetupError, "may not write"):
+            setup.run(Choices(influx_url=SERVER, influx_write=Login("nobody", "wrong-word")))
+        self.assertEqual(self.files(), before)
+        setup.run(Choices())
+        self.assert_chosen(dict(mode=LOCAL, days=0))
+
+    def test_any_number_of_runs_with_changing_choices(self):
+        """Made-up people: each run is cut off or fails somewhere, in a terminal or in the window, and the last one goes through."""
+        pool = dict(lan=(True, False), days=(0, 7, 90), pc_name=("deck-oled", "couch"), system_services=(True, False), tray=(True, False), side_menu=(True, False),
+                    dashboards=(("Phone",), ("Canvas", "Full")))
+        in_window = dict(days=("days", str), pc_name=("name", str), system_services=("services", bool), dashboards=("dashboards", set))
+        for number in range(150):
+            chance = random.Random(number)
+            drive, story = self.new(), []
+            chosen = dict(mode=LOCAL, lan=False, days=30, pc_name=HOST, system_services=True, tray=True, side_menu=False, dashboards=("Canvas", "Full"), data_folder=None)
+            with self.subTest(number, story=story):
+                for run in range(chance.randint(2, 5)):
+                    given = {name: chance.choice(pool[name]) for name in chance.sample(sorted(pool), chance.randint(0, 3))}
+                    chosen |= given
+                    if run == 0:
+                        given = given | dict(mode=LOCAL) | (dict(data_folder=drive) if chance.random() < 0.5 else {})
+                        chosen |= given
+                    if run and chance.random() < 0.5:
+                        put = {in_window.get(name, (name, bool))[0]: in_window.get(name, (name, bool))[1](value) for name, value in given.items()}
+                        given = vars(self.window(**put, **(dict(naming=setup_window.OWN) if "name" in put else {})))
+                        story.append(("window", put))
+                    else:
+                        story.append(given)
+                    step = chance.choice(list(setup.STEPS)[1:-3])
+                    error = chance.choice((Killed(), SetupError("made up"), FULL, KeyboardInterrupt()))
+                    story.append((step, type(error).__name__))
+                    self.fails(step, given, error)
+                setup.run(Choices() if chance.random() < 0.5 else self.window())
+                self.assert_chosen(chosen)
+
+    def test_in_the_same_window(self):
+        """Its first install fails, one goes back in it and chooses otherwise, also what it had shown at first."""
+        self.new()
+        a = setup_window.Answers(days="0", tray=False, side_menu=True, naming=setup_window.OWN, name="deck-oled", lan=True)
+        self.fails("servers", vars(a.choices()), SetupError("made up"))
+        self.assertEqual(a.deletes(), "")
+        for name, value in dict(days="30", tray=True, side_menu=False, naming=setup_window.KEEP, lan=False).items():
+            a.put(name, value)
+        setup.run(a.choices())
+        self.assert_chosen(dict(mode=LOCAL, lan=False, days=30, pc_name=HOST, tray=True, side_menu=False))
+        # The same in the settings of a setup that was cut off.
+        self.new()
+        self.fails("download", dict(self.HERE, mode=LOCAL), Killed())
+        a = setup_window.Answers.of(setup_window.installed())
+        shown = dict(days="0", tray=False, side_menu=True, naming=setup_window.KEEP, lan=True)
+        self.assertEqual({name: a.get(name) for name in shown}, shown)
+        for name, value in dict(days="7", tray=True, side_menu=False, naming=setup_window.OWN, name="couch", lan=False).items():
+            a.put(name, value)
+        self.fails("program", vars(a.choices()), SetupError("made up"))
+        for name, value in shown.items():
+            a.put(name, value)
+        setup.run(a.choices())
+        self.assert_chosen(dict(self.HERE, mode=LOCAL))
+
+    def test_the_saved_sign_in_is_chosen_again_in_the_same_window(self):
+        """An empty password stands for the one that was saved when the window opened, not for one that was typed there and failed."""
+        self.new()
+        self.fails("download", self.other_servers("own"), Killed())
+        self.world.influx[SERVER].users["other"] = ["other-word", True]
+        a = setup_window.Answers.of(setup_window.installed())
+        a.put("influx_write.user", "other")
+        a.put("influx_write.password", "other-word")
+        self.fails("program", vars(a.choices()), SetupError("made up"))
+        self.assertEqual(setup.chosen()[1].influx_write.user, "other")
+        a.put("influx_write.user", "own")
+        a.put("influx_write.password", "")
+        setup.run(a.choices())
+        self.assertEqual(store.load_secrets().influx_write, Login("own", "own-word"))
+
+    def test_other_servers_are_chosen_then_and_nothing_else(self):
+        """Dashboards, system services, tray icon and side menu hold for those too."""
+        for error in (Killed(), SetupError("made up")):
+            for first in (LOCAL, EXISTING):
+                with self.subTest(first, error=type(error).__name__):
+                    self.new()
+                    both = dict(dashboards=("Phone",), system_services=False, tray=False, side_menu=True, pc_name="deck-oled")
+                    places = {LOCAL: dict(mode=LOCAL), EXISTING: self.elsewhere()}
+                    self.fails("program", places.pop(first) | both, error)
+                    self.fails("download", {}, SetupError("made up"))
+                    (then, place), = places.items()
+                    setup.run(Choices(**place))
+                    self.assert_chosen(both | dict(mode=then))
+
+    def test_over_what_was_recorded_before_only_a_longer_history_counts_by_itself(self):
+        """A shorter one deletes: the window shows it, with what it deletes, and a repair leaves it out."""
+        for chosen, repaired in ((0, 0), (90, 90), (7, 30)):
+            for how in ("repair", "change"):
+                with self.subTest(chosen, order=how):
+                    self.new()
+                    setup.run(Choices(mode=LOCAL))
+                    setup.uninstall()
+                    self.world.here.shortened.clear()
+                    self.fails("download", dict(mode=LOCAL, days=chosen), Killed())
+                    self.fails("download", {}, SetupError("made up"))
+                    a = setup_window.Answers.of(setup_window.installed())
+                    self.assertEqual((a.get("days"), bool(a.deletes())), (str(chosen), chosen != 0))
+                    setup.run(Choices() if how == "repair" else a.choices())
+                    self.assert_chosen(dict(days=repaired if how == "repair" else chosen))
+
+    def test_a_longer_history_on_the_chosen_drive_is_not_shortened_without_a_word(self):
+        """Of an install before the system was reset: this home folder does not know it."""
+        for how in ("repair", "change"):
+            with self.subTest(how):
+                drive = self.new()
+                setup.run(Choices(mode=LOCAL, days=0, data_folder=drive))
+                setup.uninstall()
+                paths.influxdb_data_dir().unlink()
+                self.world.here.shortened.clear()
+                self.fails("download", dict(mode=LOCAL, days=7, data_folder=drive), Killed())
+                a = setup_window.Answers.of(setup_window.installed())
+                self.assertEqual(a.get("days"), "7")
+                self.assertIn("older than 7 days is deleted", a.deletes())
+                setup.run(Choices() if how == "repair" else a.choices())
+                self.assertEqual(self.world.here.shortened, [] if how == "repair" else ["pcmetrics"])
+                self.assert_chosen(dict(days=0 if how == "repair" else 7, data_folder=drive))
+
+    def test_killed_at_any_moment_of_the_first_one(self):
+        """As it writes its first files, too: either nothing was begun, or the next setup knows everything that was chosen."""
+        for mode in (LOCAL, EXISTING):
+            begun, more = 0, True
+            for number in range(1, 200):
+                if not more:
+                    break
+                with self.subTest(mode, moment=number):
+                    drive = self.new()
+                    chosen = dict(self.HERE, mode=LOCAL, data_folder=drive) if mode == LOCAL else self.other_servers("own")
+                    count, real = [0], os.replace
+
+                    def moment(source, target):
+                        count[0] += 1
+                        if count[0] == number:
+                            raise Killed
+                        real(source, target)
+                    with mock.patch.object(os, "replace", moment):
+                        try:
+                            with mock.patch.object(setup._Run, "_failed", lambda run, e: (_ for _ in ()).throw(e)):
+                                setup.run(Choices(**chosen))
+                            more = False
+                        except Killed:
+                            localstack._undoable = False
+                    if (paths.data_dir() / CHOSEN).exists() or setup.installed():
+                        begun += 1
+                        setup.run(Choices())
+                        self.assert_chosen(chosen if mode == LOCAL else dict(mode=EXISTING, influx_url=SERVER, pc_name="deck-oled", dashboards=("Phone",), tray=False))
+                    else:
+                        self.assertEqual({n for n in self.files() if "ltfa-" not in n and not n.startswith(".local/share/ltfa/.setup-chosen.json.")}, set())
+            self.assertFalse(more)
+            self.assertGreater(begun, 10)
+
+    def other_servers(self, sign: str) -> dict:
+        """Existing servers, with a sign-in of ones own or an administrator's."""
+        influx = self.world.influx[SERVER]
+        influx.users["own"] = ["own-word", True]
+        if sign == "own":                       # it only has to be there: nobody makes it without an administrator
+            influx.databases["pcmetrics"], influx.points["pcmetrics"], influx.values["pcmetrics"] = "0s", [], []
+        mine = dict(influx_write=Login("own", "own-word"), influx_read=Login("own", "own-word"), influx_admin=Login()) if sign == "own" else {}
+        return self.elsewhere(**mine, pc_name="deck-oled", system_services=False, tray=False, side_menu=True, dashboards=("Phone",))
+
+    def test_existing_servers(self):
+        """Never others instead. Accounts that the cut-off run made are used again, or asked for again when an administrator's run deleted them."""
+        for begun in ("download", "servers", "collector"):
+            for step in setup.STEPS:
+                for sign in ("own", "administrator"):
+                    for how in ("repair", "change"):
+                        with self.subTest(cut_off=begun, fails=step, sign_in=sign, order=how):
+                            self.new()
+                            given = self.other_servers(sign)
+                            chosen = {k: v for k, v in given.items() if k not in ("influx_admin", "influx_write", "influx_read", "grafana")} | dict(mode=EXISTING)
+                            self.fails(begun, given, Killed())
+                            order = {} if how == "repair" else vars(self.window())
+                            if sign == "administrator" and begun == "download":         # it is not stored, and no account was made yet
+                                with self.assertRaisesRegex(SetupError, "Give one that can, or an administrator's"):
+                                    setup.run(Choices(**order))
+                                order |= dict(influx_admin=given["influx_admin"])
+                            self.once_more(step, SetupError("made up"), order, chosen)
+
+    def test_existing_servers_after_a_failure_alone(self):
+        for step in list(setup.STEPS)[1:]:
+            for sign in ("own", "administrator"):
+                with self.subTest(step, sign_in=sign):
+                    self.new()
+                    given = self.other_servers(sign)
+                    chosen = {k: v for k, v in given.items() if k not in ("influx_admin", "influx_write", "influx_read", "grafana")} | dict(mode=EXISTING)
+                    self.fails(step, given, SetupError("made up"))
+                    if sign == "administrator":
+                        self.assertFalse([u for u in self.world.influx[SERVER].users if u.startswith("ltfa_")])
+                        self.assertNotIn("ltfa_", self.files()[f".local/share/ltfa/{CHOSEN}"], "an account that is deleted")
+                        with self.assertRaisesRegex(SetupError, "Give one that can, or an administrator's"):
+                            setup.run(Choices())
+                    setup.run(Choices(**(dict(influx_admin=given["influx_admin"]) if sign == "administrator" else {})))
+                    self.assert_chosen(chosen)
+
+    def test_an_account_that_could_not_be_deleted_is_not_forgotten(self):
+        """A later setup uses it, deletes it or names it."""
+        self.new()
+        self.fails("servers", self.elsewhere(), Killed())
+        made = {u for u in self.world.influx[SERVER].users if u.startswith("ltfa_")}
+        self.fails("verify", {}, SetupError("made up"))                                 # without an administrator
+        self.fails("verify", {}, SetupError("made up"))
+        self.assertEqual(made, {u for u in self.world.influx[SERVER].users if u.startswith("ltfa_")})
+        notes = " ".join(setup.uninstall())
+        self.assertFalse({u for u in made if u not in notes})
+        self.new()
+        self.fails("servers", self.elsewhere(), Killed())
+        made = {u for u in self.world.influx[SERVER].users if u.startswith("ltfa_")}
+        self.fails("verify", {}, SetupError("made up"))
+        notes = self.works_again(self.elsewhere(influx_write=Login("root", "r00t")))
+        left = {u for u in self.world.influx[SERVER].users if u.startswith("ltfa_")} - {*store.load_settings().accounts}
+        self.assertFalse({u for u in left if u not in notes})
+        self.assertFalse({u for u in left if u.endswith("_write")})
+
+    def test_sign_ins_are_kept_for_the_user_alone_and_only_until_it_works(self):
+        for end in ("works", "uninstalled", "chosen otherwise"):
+            for begun, error in (("program", Killed()), ("program", SetupError("made up")), ("verify", SetupError("made up"))):
+                with self.subTest(end, begun=begun, error=type(error).__name__):
+                    self.new()
+                    given = self.other_servers("own") | dict(grafana=Login(token="board-word"))
+                    self.fails(begun, given, error)
+                    self.fails("download", {}, SetupError("made up"))
+
+                    def holding() -> set[str]:
+                        return {n for n, text in self.files().items() if "own-word" in text or "board-word" in text}
+                    self.assertEqual(holding(), {f".local/share/ltfa/{CHOSEN}"})
+                    self.assertEqual((paths.data_dir() / CHOSEN).stat().st_mode & 0o777, 0o600)
+                    if end == "uninstalled":
+                        setup.uninstall()
+                        self.assertEqual(holding(), set())
+                        continue
+                    setup.run(Choices(**(dict(mode=LOCAL) if end == "chosen otherwise" else {})))
+                    self.assertFalse((paths.data_dir() / CHOSEN).exists())
+                    self.assertEqual(holding(), set() if end == "chosen otherwise" else {".config/ltfa/secrets.json", ".config/ltfa/telegraf-secrets/influx_password"})
+                    self.assertFalse([n for n, mode in self.picture()["modes"].items() if mode & 0o077])
+        # An administrator's is in no file.
+        self.new()
+        self.fails("program", self.elsewhere(), SetupError("made up"))
+        self.assertNotIn("r00t", "".join(self.files().values()))
+
+    def test_to_continue_another_pc(self):
+        """What was answered to the question counts as chosen, and one that was not asked yet is asked."""
+        ask = mock.Mock(return_value=pcidentity.Answer(continue_pc="server"))
+        for step, asked in (("download", 1), ("servers", 1), ("collector", 0)):
+            for error in (Killed(), SetupError("made up")):
+                for how in ("repair", "change"):
+                    with self.subTest(step, error=type(error).__name__, order=how):
+                        self.new()
+                        influx = self.world.influx[SERVER]
+                        influx.databases["pcmetrics"], influx.points["pcmetrics"], influx.values["pcmetrics"] = "0s", [], []
+                        self.other_pc()
+                        real = setup.run
+                        with mock.patch.object(setup, "run", lambda choices, *more: real(choices, *more, ask=ask)):
+                            self.fails(step, self.elsewhere(another_pc=True, influx_admin=Login(), influx_write=Login("root", "r00t"), influx_read=Login("root", "r00t")), error)
+                            ask.reset_mock()
+                            order = Choices() if how == "repair" else self.window()
+                            self.assertEqual(setup.run(order).pc, "server")
+                        self.assertEqual((ask.call_count, store.load_pc().id), (asked, X_ID))
+
+    def test_one_that_was_killed_after_it_worked_is_finished_as_chosen(self):
+        for what, place, name in (("the note is gone", localstack, "finish"), ("before the tray", control, "install"), ("before the side menu", sidemenu, "install")):
+            for how in ("repair", "change"):
+                with self.subTest(what, order=how):
+                    chosen = dict(self.HERE, mode=LOCAL, data_folder=self.new())
+                    with mock.patch.object(place, name, side_effect=Killed):
+                        self.cut_off(lambda: setup.run(Choices(**chosen)))
+                    setup.run(Choices() if how == "repair" else self.window())
+                    self.assert_chosen(chosen)
+
+    def test_a_change_that_fails_then_leaves_what_was_chosen_first(self):
+        """The install works by then, so the change is one of an install: it is gone when it fails."""
+        for place, name in ((localstack, "finish"), (control, "install")):
+            for given in (dict(tray=True, side_menu=False, days=90, dashboards=("Canvas",)), self.elsewhere(tray=True, side_menu=False, dashboards=("Canvas",))):
+                with self.subTest(name, given=given):
+                    chosen = dict(self.HERE, mode=LOCAL, data_folder=self.new())
+                    with mock.patch.object(place, name, side_effect=Killed):
+                        self.cut_off(lambda: setup.run(Choices(**chosen)))
+                    self.fails("verify", given, SetupError("made up"))
+                    self.assertNotIn("r00t", "".join(self.files().values()))
+                    setup.run(Choices())
+                    self.assert_chosen(chosen)
+
+
+class CutOffWhileWriting(Back):
+    """A file is written beside itself and then renamed: what a run that was cut off in between leaves is deleted by the next."""
+
+    def leave(self, *files: Path) -> list[Path]:
+        made = [f.with_name(f".{f.name}.{end}") for f, end in zip(files, ("u2oaipvx", "vnw7dt7q", "a_b_c_d1", "00000000") * len(files))]
+        for path in made:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("half of it")
+        return made
+
+    def written(self) -> list[Path]:
+        """Every file that setup writes so, in every folder it writes to."""
+        copies = [f(path) for path in (paths.secrets_file(), paths.command()) for f in (lambda p: p, lambda p: store.kept(p, setup.BY))]
+        return [*copies, paths.settings_file(), paths.data_dir() / NOTE, paths.data_dir() / "setup-undo.sent", paths.data_dir() / CHOSEN, *collector.files(),
+                *control.files(), *tray.files(), sidemenu.files()[0], *localstack.files(), store.kept(paths.grafana_conf(), localstack.NOTED),
+                paths.influxdb_data_dir() / "state.json", paths.influxdb_data_dir() / "secrets/ltfa_admin", paths.grafana_data_dir() / "secrets/token"]
+
+    def test_the_next_setup_deletes_it(self):
+        for mode in (LOCAL, EXISTING):
+            with self.subTest(mode):
+                self.as_new(mode)
+                left = self.leave(*self.written())
+                setup.run(Choices())
+                self.assertEqual([str(p) for p in left if p.exists() and (mode == LOCAL or "/grafana/" not in str(p) and "/influxdb/" not in str(p))], [])
+
+    def test_an_uninstall_deletes_it(self):
+        for data in (False, True):
+            with self.subTest(data=data):
+                self.as_new(LOCAL)
+                left = self.leave(*self.written())
+                setup.uninstall(remove_data=data)
+                self.assertEqual([str(p) for p in left if p.exists()], [])
+                self.assertFalse(paths.config_dir().exists())
+                if data:
+                    self.assertEqual(self.files(), {})
+
+    def test_sign_ins_of_a_run_that_was_killed_as_it_wrote_them(self):
+        for end in ("setup", "uninstall"):
+            with self.subTest(end):
+                self.as_new(EXISTING)
+                real = os.replace
+
+                def killed(source, target):
+                    if str(target).endswith("/secrets.json"):
+                        raise Killed
+                    real(source, target)
+                with mock.patch.object(os, "replace", killed), mock.patch.object(os, "unlink", lambda *a, **k: None):
+                    self.cut_off(lambda: setup.run(Choices(influx_write=Login("root", "r00t"))))
+                self.assertTrue([n for n, text in self.files().items() if "r00t" in text])
+                if end == "setup":
+                    setup.run(Choices(influx_admin=Login("root", "r00t"), influx_read=Login("root", "r00t")))
+                setup.uninstall()
+                self.assertEqual([n for n, text in self.files().items() if "r00t" in text], [])
+                self.assertFalse(paths.config_dir().exists())
+
+    def test_what_is_not_of_setup_stays(self):
+        self.as_new(LOCAL)
+        config, units = paths.config_dir(), paths.user_units_dir()
+        others = [config / ".secrets.json.swp", config / ".secrets.json.original1", config / "secrets.json.abcdefgh", config / ".secrets.json.ABCDEFGH",
+                  config / ".notes.abcdefgh", units / ".other.service.abcdefgh"]
+        for path in others:
+            path.write_text("mine")
+        (config / ".settings.json.abcdefgh").mkdir()                                    # no file that setup wrote
+        setup.run(Choices())
+        setup.uninstall()
+        self.assertEqual([p.name for p in others if not p.exists()], [])
+        self.assertTrue((config / ".settings.json.abcdefgh").is_dir())
 
 
 class TheNameStays(Back):
@@ -1333,6 +1794,13 @@ class WithoutTheRootPart(Back):
                 with mock.patch.object(rootpart, "remove_root_part", side_effect=AssertionError("asked again")):
                     setup.run(Choices())
                 self.works_again({})
+
+    def test_the_prototypes_which_have_no_version_are_removed_too(self):
+        self.as_new(LOCAL)
+        self.world.root = None
+        with mock.patch.object(rootpart, "is_there", lambda: True), mock.patch.object(rootpart, "remove_root_part", return_value=[]) as remove:
+            setup.run(Choices(system_services=False))
+        remove.assert_called_once()
 
     def test_no_dashboard_shows_what_they_measured(self):
         self.as_new(LOCAL)

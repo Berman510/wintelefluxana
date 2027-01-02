@@ -181,7 +181,7 @@ class MadeUpPc(live.Manager):
         began = time.time()
         p = self.begin(*arguments, tree=tree, **env)
         text = p.communicate(timeout=300)[0]
-        if want == 0 and PORT_TAKEN.search(text):      # another part of this test, started at the same time
+        if want in (0, 3) and PORT_TAKEN.search(text):      # another part of this test, started at the same time
             print("  (the port was taken by another part: again)", flush=True)
             return self.ltfa(*arguments, want=want, tree=tree, **env)
         if want is not None:
@@ -230,6 +230,13 @@ class MadeUpPc(live.Manager):
             elif path.is_file() and not any(p in name for p in ("/tools/", "ltfa/influxdb/", "ltfa/grafana/", ".lock")):
                 found[name] = path.read_text(errors="replace")
         return found
+
+
+def remains(pc: MadeUpPc) -> set[str]:
+    """What a first install that failed left, without the PC's ID and the private file with what was chosen for it."""
+    chosen = pc.data / "setup-chosen.json"
+    private = not chosen.exists() or chosen.stat().st_mode & 0o777 == 0o600
+    return {n for n in pc.files() if not n.endswith("pc.json") and not (private and n.endswith("ltfa/setup-chosen.json"))}
 
 
 def secret(pc: MadeUpPc, name: str, text: str) -> Path:
@@ -486,7 +493,9 @@ def existing(work: Path, programs: Path) -> None:
     before = two.files()
     _, text = two.ltfa("setup", *there, *logins, "--database", "games", want=1)
     check("setup stops and says what to do", "--pc-name" in text, " ".join(text.split())[-300:])
-    check("and changed nothing", two.files() == before, sorted(two.files()))
+    after = two.files()
+    check("and keeps what was chosen for the next run", after.pop(".local/share/ltfa/setup-chosen.json", ""))
+    check("and changed nothing else", after == before, sorted(after))
     two.ltfa("setup", *there, *logins, "--database", "games", "--pc-name", "deck-two", want=0)
     check("its data has its own name", len(values(two, two.json("pc")["name"])) > 20)
     two.ltfa("setup", "--yes", "--pc-name", host, want=1)
@@ -531,7 +540,8 @@ def existing(work: Path, programs: Path) -> None:
     was = two.files()
     two.ltfa("setup", "--yes", want=1, LTFA_FAIL="publish")
     now = two.files()
-    now.pop(".local/share/ltfa/pc.json", None)
+    for name in ("pc.json", "setup-chosen.json"):           # its ID, and what was chosen for the next run
+        now.pop(f".local/share/ltfa/{name}", None)
     check("a failure leaves the prototype running", now == was and two.active("ltfa-telegraf.service"), [n for n in was.keys() | now.keys() if was.get(n) != now.get(n)] or "")
     _, text = two.ltfa("setup", "--yes", want=0)
     check("its settings were taken over", two.json("settings")["database"] == "ltfa_dev" and two.json("secrets")["influx_write"]["user"] == "old")
@@ -564,13 +574,18 @@ def failures(work: Path, programs: Path) -> None:
     part("Each step failing, in a first install with existing servers")
     for step in setup.STEPS:
         code, text = pc.ltfa("setup", *there, LTFA_FAIL=step)
-        left = {n for n in pc.files() if not n.endswith("pc.json")}
+        left = remains(pc)
         check(f"{step}: undone", code == 1 and not left and not pc.active("ltfa-telegraf.service") and f"made up: {step} failed." in text
               and len(root.query("", "SHOW USERS")) == users, left or text.strip().splitlines()[-1][:110])
+    check("the administrator is not stored", not any(admin.read_text().strip() in t for t in pc.files().values()))
+    before = pc.files()
+    code, text = pc.ltfa("setup", "--yes")
+    check("without an option it is for the same servers, and asks for the administrator again", code == 1 and "administrator" in text and pc.files() == before
+          and not (pc.data / "influxdb").exists(), text.strip().splitlines()[-1][:200])
     part("A wrong password, no root part, and a wrong checksum")
     wrong = secret(pc, "wrong", "not this one")
     _, text = pc.ltfa("setup", *there[:-1], wrong, want=1)
-    check("a wrong password is found before anything is changed", "undone" not in text and not (set(pc.files()) - {".local/share/ltfa/pc.json"}), text.strip().splitlines()[-1][:160])
+    check("a wrong password is found before anything is changed", "undone" not in text and pc.files() == before, text.strip().splitlines()[-1][:160])
     (pc.work / "root.json").unlink(missing_ok=True)
     shutil.rmtree(pc.system / "run", ignore_errors=True)        # as the real removal does
     package = pc.work / "package.tar.gz"
@@ -586,7 +601,7 @@ def failures(work: Path, programs: Path) -> None:
     part("The local servers taken back")
     for step in ("servers", "verify"):
         code, text = alone.ltfa("setup", "--local", "--yes", LTFA_FAIL=step)
-        left = {n for n in alone.files() if not n.endswith("pc.json")}
+        left = remains(alone)
         check(f"{step}: undone", code == 1 and not left and not any(alone.active(u) for u in ("ltfa-telegraf.service", "ltfa-influxdb.service", "ltfa-grafana.service")), left or "")
     alone.ltfa("setup", "--local", "--yes", want=0)
 
@@ -616,7 +631,7 @@ def cut(work: Path, programs: Path) -> None:
         code, text = pc.ltfa("status")
         check(f"{step}: status says so", code == 1 and "cut off" in text, text.strip().splitlines()[0])
     code, text = pc.ltfa("setup", "--local", "--yes", LTFA_FAIL="pc")
-    left = {n for n in pc.files() if not n.endswith("pc.json")}
+    left = remains(pc)
     check("a failure after that still goes back to before the first", code == 1 and not left, left or "")
     p = hanging(pc, "scan")
     p.kill()
@@ -642,7 +657,7 @@ def cut(work: Path, programs: Path) -> None:
         check("a second setup at the same time is refused", busy[0] == 1 and "Another setup" in busy[1])
         p.send_signal(number)
         text = p.communicate(timeout=60)[0]
-        left = {n for n in other.files() if not n.endswith("pc.json")}
+        left = remains(other)
         check(f"{number.name}: undone", p.returncode == 130 and not left and not other.active("ltfa-grafana.service"), left or text.strip().splitlines()[-1])
     while True:
         ours, theirs = pty.openpty()
@@ -660,7 +675,7 @@ def cut(work: Path, programs: Path) -> None:
         if "hanging" in text or not PORT_TAKEN.search(text):
             break
         print("  (the port was taken by another part: again)", flush=True)
-    left = {n for n in other.files() if not n.endswith("pc.json")}
+    left = remains(other)
     check("a terminal window that was closed: undone", "hanging" in text and code == 130 and not left and not any(other.active(u) for u in UNITS),
           left or f"{code}: {text.strip()[-300:]}")
 
@@ -669,14 +684,27 @@ def cut(work: Path, programs: Path) -> None:
     fresh.start()
     folder = fresh.work / "a drive"
     folder.mkdir()
-    p = hanging(fresh, "program", "--days", "0", "--data-folder", folder)
+    p = hanging(fresh, "program", "--days", "0", "--data-folder", folder, "--pc-name", "deck-oled", "--no-tray", "--no-system-services", "--share-grafana")
     code, text = fresh.ltfa("status")
     check("status while it is at work", code == 1 and "Setup of LTFA is running" in text and "cut off" not in text, text.strip())
     p.kill()
     p.wait()
     code, text = fresh.ltfa("status")
     check("and after it was killed", code == 1 and "cut off" in text and "is running" not in text, text.strip())
-    fresh.ltfa("setup", "--yes", want=0)
+    half = [fresh.config / ".secrets.json.a1b2c3d4", fresh.home / ".local/bin/..ltfa.ltfa-before.a1b2c3d4"]
+    for path in half:
+        path.write_text("half of a file that it was writing")
+    for step in ("download", "servers"):
+        code, text = fresh.ltfa("setup", "--yes", LTFA_FAIL=step)
+        left = remains(fresh) - {".local/share/ltfa/influxdb"}
+        check(f"the run that finishes it fails at {step}: undone", code == 1 and not left and "what was chosen for this setup" in text, left or text.strip().splitlines()[-1])
+    code, text = fresh.ltfa("status")
+    check("and status says that it can be finished", "What was chosen for it is kept" in text, text.strip())
+    fresh.ltfa("setup", "--yes", want=3)            # it works, without what the system services measure
+    s = fresh.json("settings")
+    check("the one after it is as chosen", (s["mode"], s["lan"], s["system_services"], fresh.json("pc")["name"]) == ("local", True, False, "deck-oled")
+          and not (fresh.home / ".config/autostart/ltfa-tray.desktop").exists(), s)
+    check("and the file with what was chosen is gone, with what was left of writing others", not (fresh.data / "setup-chosen.json").exists() and not any(p.exists() for p in half))
 
     def kept() -> tuple[list[str], int]:
         s, read = fresh.json("settings"), fresh.json("secrets")["influx_read"]
@@ -684,7 +712,9 @@ def cut(work: Path, programs: Path) -> None:
             s["database"], f'SHOW RETENTION POLICIES ON "{s["database"]}"')], s["days"]
     check("the next run keeps everything that is recorded, as chosen", kept() == (["0s"], 0), kept())
     check("on the drive that was chosen", (fresh.data / "influxdb").resolve() == folder / "ltfa-influxdb" and (folder / "ltfa-influxdb/meta").is_dir())
+    half[0].write_text("half of a file that it was writing")
     fresh.ltfa("uninstall", want=0)
+    check("an uninstall leaves no settings, nor a part of them", not fresh.config.exists())
     (fresh.data / "influxdb").unlink()              # a system that was set up anew, and the same drive
     (fresh.data / "pc.json").unlink()
     fresh.ltfa("setup", "--local", "--data-folder", folder, "--yes", want=0)
@@ -817,8 +847,8 @@ def moves(work: Path, programs: Path) -> None:
     _, text = pc.ltfa("setup", *there, "--database", "games", want=1, LTFA_FAIL="publish")
     now = picture(pc, root, board)
     name = os.uname().nodename
-    same("publish fails", was, now, ("databases", "history: games", "PCs: games", "folders", "files: .local/share/ltfa/pc.json"))
-    check("what stays is named", all(w in text for w in ("the new database games", f"the name {name} in the database games", f"the folder {name} in Grafana")), text[-500:])
+    same("publish fails", was, now, ("databases", "history: games", "PCs: games", "folders", "files: .local/share/ltfa/pc.json", "files: .local/share/ltfa/setup-chosen.json"))
+    check("what stays is named", all(w in text for w in ("the new database games", f"the name {name} in the database games", f"the folder {name} in Grafana", "what was chosen for this setup")), text[-500:])
     pc.ltfa("setup", *there, "--database", "games", want=0)
     first = pc.json("settings")["accounts"]
     check("the accounts that it made are noted", len(first) == 2, first)
@@ -1004,7 +1034,9 @@ def main() -> int:
 
     def interrupted(number: int, frame: object) -> None:
         raise KeyboardInterrupt
-    for number in (signal.SIGTERM, signal.SIGHUP):          # everything is stopped then too
+    # Everything is stopped then too. SIGINT as well: a script that starts this with & has it ignored, and then so does every setup started here,
+    # as it has to, and the part cut waits in vain for the end of one.
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, interrupted)
     try:
         for name in downloads.pins():

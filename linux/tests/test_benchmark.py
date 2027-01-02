@@ -779,6 +779,41 @@ class Values(Home):
         self.assertIn('"host" = \'made-up\'', waited[0])
         self.assertEqual(re.search("time > '(.+)'", waited[0])[1], benchmark._time(end - timedelta(seconds=10)), "what was read last before the end")
 
+    def test_one_that_ended_days_ago(self):
+        """InfluxDB 3 Core refuses a question about more than about 3 days, and everything since the end can be more. The values are there."""
+        self.collector, self.offline = "active", True
+        with self.assertRaises(Error):
+            self.run_for(1)
+        self.offline, began = False, time.monotonic()
+
+        def ask(query: str) -> list[dict]:
+            if "wtf_collector_health" in query and "time <= " not in query:
+                raise web.ClientError("InfluxDB: Query would scan 432 Parquet files, exceeding the file limit.", 200)
+            return self.sensors(query)
+        self.database.ask = ask
+        self.assertIn("A run: completed.", benchmark.finish())
+        self.assertEqual(benchmark.find("latest")["results"]["cpu_temp_avg_c"], 61)
+        self.assertLess(time.monotonic() - began, 5)
+
+    def test_a_wait_that_is_refused_keeps_nothing_open(self):
+        """It counts as no value yet. Whether the values can be read is decided by the questions for them."""
+        self.collector, left = "active", 0
+
+        def ask(query: str) -> list[dict]:
+            nonlocal left
+            if "wtf_collector_health" in query:
+                left -= 1
+                if left >= 0:
+                    raise web.ClientError("InfluxDB refused the request (503).", 503)
+            return self.sensors(query)
+        self.database.ask = ask
+        for refused, over in ((2, True), (99, False)):
+            left, self.stop = refused, threading.Event()
+            with self.subTest(refused), mock.patch("ltfa.benchmark.LAST_VALUES", 2.5):
+                self.assertIn("A run: completed.", self.run_for(1, name=f"Run {refused}").replace(f"Run {refused}", "A run"))
+                self.assertEqual(benchmark.find("latest")["results"]["cpu_temp_avg_c"], 61)
+                self.assertEqual(left < 0, over, "it went on to ask")
+
     def test_values_that_never_come(self):
         self.collector, began = "active", time.monotonic()
         with mock.patch("ltfa.benchmark.LAST_VALUES", 1.5):

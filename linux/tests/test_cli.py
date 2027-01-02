@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from ltfa import benchmark, cli, control, export, pcidentity, setup, sidemenu
+from ltfa import settings as store
 from ltfa.collector import Missing
 from ltfa.settings import EXISTING, LOCAL, Login, Settings
 from ltfa.setup import Result, SetupError
@@ -101,6 +103,10 @@ class Cli(unittest.TestCase):
             self.assertEqual((c.mode, c.influx_url, c.influx_admin, c.grafana), (EXISTING, "http://db:8086", Login("root", "a"), Login(token="g")))
             self.run.reset_mock()
             self.ltfa("setup", "--yes", answers=[])
+            self.assertEqual(self.chosen(), setup.Choices())
+            kept = mock.patch.object(setup, "chosen", lambda: (Settings(), None, {}))
+            with kept:                          # one failed, and what was chosen for it holds: Enter must not replace it
+                self.ltfa("setup", answers=[])
             self.assertEqual(self.chosen(), setup.Choices())
         self.ltfa("setup", answers=[])          # it is installed: nothing to ask
         self.assertEqual(self.chosen(), setup.Choices())
@@ -290,6 +296,41 @@ sys.exit(cli.main(["setup"]))
             benchmark.run.side_effect = benchmark.Error("Made up.")
             self.assertEqual(self.ltfa("benchmark", "start", "a")[::2], (1, "\nMade up.\n"))
         self.assertEqual(self.ltfa("benchmark")[0], 2)
+
+    def left_open(self, **more) -> None:
+        """A benchmark that has ended, on a PC whose InfluxDB cannot be reached."""
+        start = "2026-12-08T20:00:00.000Z"
+        benchmark._save({"id": "20261208-200000-gone", "name": "Gone", "notes": "", "host": "deck", "game": "", "gpu": -1, "sensorIntervalSec": 10, "status": "running",
+                         "start": start, "boot": benchmark._boot(), "startSent": True, "synced": False} | more)
+        benchmark._frames({"id": "20261208-200000-gone"}).touch()
+
+    def test_a_benchmark_that_was_left_open(self):
+        """By the command alone, as over SSH: what its messages name closes it, and then a new one can start."""
+        ended = {"stopRequestedAt": "2026-12-08T20:00:05.000Z", "stopStatus": "completed", "openBecause": "influxdb"}
+        with socket.create_server(("127.0.0.1", 0)) as gone:
+            nobody = f"http://127.0.0.1:{gone.getsockname()[1]}"
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(self.folder / "data"), "XDG_CONFIG_HOME": str(self.folder / "config"),
+                                          "LTFA_TEST_ROOT": str(self.folder / "root")}):
+            store.save_settings(Settings(influx_url=nobody))
+            for name, session in (("without InfluxDB", ended), ("by a restart", {})):
+                with self.subTest(name):
+                    self.left_open(**session)
+                    code, out, err = self.ltfa("benchmark", "stop")
+                    self.assertEqual((code, out), (1, ""))
+                    self.assertIn("Gone", err)
+                    for command in ("benchmark finish", "benchmark cancel"):
+                        self.assertIn(f"{cli.paths.command_name()} {command}", err)
+                    self.assertIn("cancel closes it also without InfluxDB, marked as aborted", err)
+                    code, _, err = self.ltfa("benchmark", "finish")
+                    self.assertEqual(code, 1)
+                    self.assertIn("or cancel it", err)
+                    code, out, err = self.ltfa("benchmark", "cancel")
+                    self.assertEqual((code, err), (0, ""))
+                    self.assertIn("Gone: aborted.", out)
+                    self.assertEqual((benchmark.find("latest")["status"], benchmark._open()), ("aborted", None))
+            for action in ("stop", "cancel"):
+                code, out, err = self.ltfa("benchmark", action)
+                self.assertEqual((code, out, err.strip()), (1, "", "No benchmark is running."))
 
     def test_an_export(self):
         made = mock.Mock(truncated=(), failed=(), text=lambda: "Saved: a file. Made up.")

@@ -274,7 +274,11 @@ class Runs(Home):
                             self.assertRaises(SetupError if isinstance(error, (SetupError, OSError)) else type(error)):
                         self.run_setup()
                     left = {n for n in self.files() if "influxdb" not in n and not n.endswith("pc.json")}
-                    self.assertEqual(left, set())
+                    kept = setup._chosen_file()         # what was chosen, for the next run
+                    self.assertEqual(left, set() if step == "check" else {str(kept.relative_to(self.home))})
+                    if step != "check":
+                        self.assertEqual(kept.stat().st_mode & 0o777, 0o600)
+                        kept.unlink()
                     self.assertFalse(localstack.installed())
                     self.assertNotEqual(self.states.get(collector.UNIT), "active")
 
@@ -300,7 +304,7 @@ class Runs(Home):
             self.run_setup(influx_url="http://127.0.0.1:8086", influx_write=Login("w", "1"), influx_read=Login("grafana", "r"),
                            grafana_url="http://127.0.0.1:3000", grafana=Login(token="g"))
         self.assertEqual([x.split(",")[0].split(" as ")[0] for x in caught.exception.left],
-                         ["the new system services", f"the name {setup.socket.gethostname()} in the database pcmetrics", "what was recorded meanwhile"])
+                         ["the new system services", f"the name {setup.socket.gethostname()} in the database pcmetrics", "what was recorded meanwhile", "what was chosen for this setup"])
         self.assertIn(", ".join(caught.exception.left), self.steps[-1].detail)
 
     def test_a_run_cut_off_while_clearing_up_is_done(self):

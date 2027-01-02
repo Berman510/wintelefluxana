@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Live check of the side menu on a SteamOS PC in Game Mode, with the real Steam, a controller and a game. It takes about 5 minutes.
 
-    python3 linux/tests/live_sidemenu.py                from another PC over SSH, while this one is in Game Mode
+    python3 linux/tests/live_sidemenu.py                from another PC over SSH (ssh -t, or Ctrl+C does not reach it), while this one is in Game Mode
     systemd-run --user --unit=ltfa-live --collect python3 <full path>/linux/tests/live_sidemenu.py
                                                         or in Desktop Mode, and then switch to Game Mode: it waits for 15 minutes.
                                                         What it found is then shown by: journalctl --user -u ltfa-live -o cat
+                                                        Over SSH too, when the connection may not last: its report is kept.
 
 First it says what the check of Steam's port sees, and why when it says no. Then it puts an entry with a heartbeat line into the "..." menu, by
 sidemenu.py and sidemenu.js as they are here. Its panel says what to press, and each answer of Steam is written down with the kind of event that
@@ -38,6 +39,7 @@ from ltfa.sidemenu import Broken
 STEP = 180              # seconds for one step
 PRESS = 60              # the same for one press with the controller, which may not get there at all
 WINDOW = 25             # seconds that the window stays when nobody closes it
+TWICE = 1               # seconds in which another press of the same button is not meant for what that button is now
 
 
 def clean(text: str) -> str:
@@ -49,7 +51,8 @@ def clean(text: str) -> str:
 
 
 def say(text: str) -> None:
-    print(f"{time.strftime('%H:%M:%S')}  {clean(text)}", flush=True)
+    with contextlib.suppress(OSError):          # nobody reads it any more: the entry is taken out all the same
+        print(f"{time.strftime('%H:%M:%S')}  {clean(text)}", flush=True)
 
 
 # ---------------------------------------------------------------------- the window, in a process of its own
@@ -84,19 +87,22 @@ class Screen:
         self.x.XSync(self.display, 0)
 
 
-def window(as_game: bool) -> int:
-    """Show a window, and print what reached it. as_game: marked as a window of the game that is in front, which is how gamescope chooses."""
+def window(as_game: bool, stay: int) -> int:
+    """Show a window, and print what reached it when it ends, also when it is told to. as_game: marked as a window of the game that is in
+    front, which is how gamescope chooses."""
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("GdkX11", "3.0")
     from gi.repository import GdkX11, GLib, Gtk  # noqa: F401 - the second makes get_xid() known
     if not Gtk.init_check()[0]:
         raise OSError("no screen")
+    for number in (1, 2, 15):
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, number, Gtk.main_quit)
     screen, seen = Screen(), {"in_front": False, "focus": False, "keys": [], "clicks": 0, "gamescope": False, "game": 0, "pressed": []}
     top = Gtk.Window(title="LTFA test", default_width=900, default_height=520, window_position=Gtk.WindowPosition.CENTER)
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, margin=32)
     top.add(box)
-    box.add(Gtk.Label(label=f"LTFA test window\nTry the controller: go to a button and press A.\nThis closes by itself after {WINDOW} seconds."))
+    box.add(Gtk.Label(label=f"LTFA test window\nTry the controller: go to a button and press A.\nThis closes by itself after {stay} seconds."))
     for name in ("one", "two", "close"):
         button = Gtk.Button(label=name)
         button.connect("clicked", lambda _, name=name: (seen["pressed"].append(name), name == "close" and Gtk.main_quit()))
@@ -115,7 +121,7 @@ def window(as_game: bool) -> int:
         seen["in_front"] = seen["in_front"] or screen.read("GAMESCOPE_FOCUSED_WINDOW") == own
         return True
     GLib.timeout_add(300, look)
-    GLib.timeout_add_seconds(WINDOW, Gtk.main_quit)
+    GLib.timeout_add_seconds(stay, Gtk.main_quit)
     top.show_all()
     top.present()
     Gtk.main()
@@ -152,14 +158,19 @@ class Steam(sidemenu.Steam):
         super()._called(payload)
 
 
+NO_WINDOW = "nothing came: no window was opened"
+NOTHING_SAID = "the window said nothing"
+
+
 class Live:
-    """Each step: its name, what the panel says, its buttons, and what has to come: 'open', 'close', or 'press' of a button."""
+    """Each step: its name, what the panel says, its buttons, and what has to come: 'open', 'close', or 'press' of a button. The last button
+    has the same place in each step, as in panel() of sidemenu.py: it keeps the focus. Not in the questions: nobody answers one by pressing twice."""
     SEEN = {"yes-moved": "Yes, and the controller worked", "yes": "Yes, but not the controller", "no": "No"}
     STEPS = (
         ("open", "", {}, ("open", "")),
         ("A", "1. Go right, then down to \"Press me\". Press A. If you cannot get there, wait a minute.", {"first": "Not me", "second": "Press me"}, ("press", "second")),
-        ("B", "2. Press B. This menu should stay open.", {"first": "Stay here and press B"}, ("press", "back")),
-        ("leave", "3. Go to another tab, then come back here.", {}, ("close", "")),
+        ("B", "2. Press B. This menu should stay open.", {"here": "Stay here and press B"}, ("press", "back")),
+        ("leave", "3. Go to another tab, then come back here.", {"left": "Now go left, to another tab"}, ("close", "")),
         ("return", "", {}, ("open", "")),
         ("game", "4. Start a game. In the game, open this page again and press the button.", {"game": "I am in the game"}, ("press", "game")),
         ("window", "5. Press the button and close this menu. Does a window come? Try the controller in it, then come back here.",
@@ -170,15 +181,20 @@ class Live:
         ("thanks", "Done, thank you! This page goes away by itself.", {}, None),
     )
 
-    def __init__(self, GLib, port: int, step: int):
-        self.GLib, self.loop, self.limit = GLib, GLib.MainLoop(), step
+    def __init__(self, GLib, port: int, step: int, stay: int):
+        self.GLib, self.loop, self.limit, self.stay = GLib, GLib.MainLoop(), step, stay
         self.steam = Steam(GLib, self.heard, lambda state, text: say(f"Side menu: {state} ({text})"), port)
         self.at, self.found, self.timer, self.child = -1, {}, 0, None
-        self.windows: dict[str, str] = {}               # what each window said of itself
+        self.on_screen = False                          # our page
+        self.pressed = "", 0.0                          # the place of the last button that was pressed, and when
+        self.windows: dict[str, str] = {}               # what each window that was opened said of itself
 
     def run(self, wait: int) -> None:
+        def by_hand() -> bool:                          # again and again, by somebody who cannot wait: it ends once, and in order
+            self.end("stopped by hand")
+            return True
         for number in (1, 2, 15):
-            self.GLib.unix_signal_add(self.GLib.PRIORITY_DEFAULT, number, self.end, "stopped by hand")
+            self.GLib.unix_signal_add(self.GLib.PRIORITY_DEFAULT, number, by_hand)
         self.steam.start()
         self.GLib.timeout_add_seconds(2, self.tick)
         self.timer = self.GLib.timeout_add_seconds(wait, self.end, "Steam's menu did not come: is this PC in Game Mode?")
@@ -191,16 +207,25 @@ class Live:
         say(f"The entry is in. Steam's component for the controller: {'found' if self.steam.looked.get('controller') else 'NOT FOUND, so there are plain buttons'}")
         say("Press the ... button, and go down to the icon with a heartbeat line. The page says what comes next.")
         self.next()
+        if self.on_screen:                              # somebody was faster than we
+            self.heard("open", "")
         return False
 
     def next(self) -> None:
+        if self.STEPS[self.at][0].endswith(" seen"):
+            self.close_window()
         self.at += 1
         if self.timer:
             self.GLib.source_remove(self.timer)
         name = self.STEPS[self.at][0]
-        self.timer = self.GLib.timeout_add_seconds(8, self.end, "") if name == "thanks" else \
-            self.GLib.timeout_add_seconds(min(self.limit, PRESS) if name in ("A", "B") else self.limit, self.late)
-        self.show()
+        # A game can take minutes to start.
+        limit = {"A": min(self.limit, PRESS), "B": min(self.limit, PRESS), "game": 3 * self.limit}.get(name, self.limit)
+        self.timer = self.GLib.timeout_add_seconds(8, self.end, "") if name == "thanks" else self.GLib.timeout_add_seconds(limit, self.late)
+        if name.endswith(" seen") and name.removesuffix(" seen") not in self.windows:
+            self.note(NO_WINDOW)
+            self.next()
+        else:
+            self.show()
 
     def late(self) -> bool:
         self.timer = 0
@@ -215,10 +240,14 @@ class Live:
 
     def show(self) -> None:
         name, text, buttons, _ = self.STEPS[self.at]
-        listed = [{"id": id_, "place": f"{name}-{id_}", "text": label, "off": False, "in": False} for id_, label in buttons.items()]
+        listed = [{"id": id_, "place": self.place(id_), "text": label, "off": False, "in": False} for id_, label in buttons.items()]
         listed += [{"id": "skip", "place": "skip", "text": "That does not work", "off": False, "in": False}] if text and name != "thanks" else []
         self.steam.show({"head": text or "LTFA test", "values": [["now", time.strftime("%H:%M:%S")]], "notes": [], "lines": [], "buttons": listed,
                          "back": name == "B", "foot": "The clock above has to run."}, lambda seen: None)
+
+    def place(self, id_: str) -> str:
+        buttons = self.STEPS[self.at][2]
+        return "main" if buttons and buttons is not self.SEEN and id_ == list(buttons)[-1] else id_
 
     def tick(self) -> bool:
         if 0 <= self.at:
@@ -226,13 +255,20 @@ class Live:
         return True
 
     def heard(self, what: str, name: str) -> None:
+        if what in ("open", "close"):
+            self.on_screen = what == "open"
         if not 0 <= self.at < len(self.STEPS) - 1:
             return
+        before, self.pressed = self.pressed, (self.place(name), time.monotonic()) if what == "press" and name != "back" else ("", 0.0)
+        if self.pressed[0] and self.pressed[0] == before[0] and self.pressed[1] - before[1] < TWICE:
+            self.pressed = before
+            say(f"  (press {name}, twice at once: the second does not count)")
+            return
         by = {"vgp_onok": "the controller's A", "vgp_oncancel": "the controller's B", "click": "a click"}.get(self.steam.kind, f"'{self.steam.kind}'")
-        step, _, _, wanted = self.STEPS[self.at]
+        step, _, buttons, wanted = self.STEPS[self.at]
         if name == "skip":
             self.note(f"SKIPPED by the person, by {by}")
-        elif (what, name) == wanted or wanted is None and what == "press":
+        elif (what, name) == wanted or wanted is None and name in buttons:
             self.note({"open": "our page is on the screen", "close": "our page left the screen"}.get(what, f"'{name}' by {by}"))
             if name == "open":
                 self.open_window(step)
@@ -248,29 +284,51 @@ class Live:
 
     def open_window(self, step: str) -> None:
         env = {k: v for k, v in os.environ.items() if k != "WAYLAND_DISPLAY"} | {"GDK_BACKEND": "x11"} | steams_screen()
-        self.child = subprocess.Popen([sys.executable, "-B", __file__, "--window", *(["--as-game"] if step == "second" else [])], env=env, stdin=subprocess.DEVNULL,
-                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        child = self.child
+        self.child = subprocess.Popen([sys.executable, "-B", __file__, "--window", "--stay", str(self.stay), *(["--as-game"] if step == "second" else [])], env=env,
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.windows[step] = ""
 
         def ended() -> bool:
-            if child.poll() is None:
-                return True
-            out, problem = child.communicate()
-            self.windows[step] = out.strip() or (problem.strip().splitlines() or ["nothing"])[-1]
-            say(f"  The window said: {self.windows[step]}")
-            return False
+            if self.child and self.child.poll() is not None:
+                self.close_window()
+            return self.child is not None
         self.GLib.timeout_add(500, ended)
 
+    def close_window(self) -> None:
+        """When there is one, and read what it says of itself as it ends."""
+        if not self.child:
+            return
+        child, self.child = self.child, None
+        child.terminate()
+        try:
+            out, problem = child.communicate(timeout=3)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            out, problem = child.communicate()
+        step = list(self.windows)[-1]
+        self.windows[step] = out.strip() or f"{NOTHING_SAID}: {(problem.strip().splitlines() or ['it was closed before it was there'])[-1]}"
+        say(f"  What reached the window: {self.windows[step]}")
+
     def end(self, why: str) -> bool:
+        if self.steam.ending:
+            return False
         if why:
             say(f"It ends: {why}")
-        if self.child and self.child.poll() is None:
-            self.child.terminate()
+        self.close_window()
         self.found["controller"] = ("Steam's component was NOT FOUND or did not take our buttons: a controller cannot reach them" if self.steam.without_controller()
                                     else "Steam's component has our buttons" if self.steam.looked.get("state") == "in" else "not known")
         self.at = -1
         self.steam.stop(self.loop.quit)
         return False
+
+    def report(self) -> dict[str, str]:
+        """Every step and both windows, also those that it did not come to."""
+        lines = {}
+        for name, _, buttons, _ in self.STEPS[:-1]:
+            lines[name] = self.found.get(name, "nothing came: it ended before that")
+            if "open" in buttons:
+                lines[f"{name}, what reached it"] = self.windows.get(name, NO_WINDOW)
+        return lines
 
 
 def entries(port: int) -> list[str]:
@@ -339,11 +397,12 @@ def main() -> int:
     this.add_argument("--port", type=int, default=sidemenu.PORT, help=argparse.SUPPRESS)
     this.add_argument("--step", type=int, default=STEP, help="seconds for each step (%(default)s)")
     this.add_argument("--wait", type=int, default=900, help="seconds to wait for Game Mode (%(default)s)")
+    this.add_argument("--stay", type=int, default=WINDOW, help="seconds that each window stays (%(default)s)")
     this.add_argument("--window", action="store_true", help=argparse.SUPPRESS)
     this.add_argument("--as-game", action="store_true", help=argparse.SUPPRESS)
     options = this.parse_args()
     if options.window:
-        return window(options.as_game)
+        return window(options.as_game, options.stay)
     if os.geteuid() == 0:
         print("Run this as yourself, without sudo.", file=sys.stderr)
         return 1
@@ -372,20 +431,23 @@ def main() -> int:
     except (Broken, LookupError, TypeError) as error:
         say(f"Steam's port does not answer as expected: {error}")
         return 1
-    live = Live(GLib, options.port, options.step)
+    live = Live(GLib, options.port, options.step, options.stay)
     used = time.process_time(), time.monotonic()
     live.run(options.wait)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)        # the entry is gone, and the report comes at once: Python's own end must not be cut off by it
     say(f"This program used {(time.process_time() - used[0]) / (time.monotonic() - used[1]) * 100:.2f}% of a processor core.")
     try:
         after = entries(options.port)
-        say(f"The menu's entries after: {' '.join(after) or 'no menu'}. Ours is {'STILL THERE' if str(998) in after else 'gone'}.")
-    except (Broken, LookupError, TypeError) as error:
+        ours = "STILL THERE" if str(998) in after else "gone" if after else "NOT KNOWN: no menu to look at"
+        say(f"The menu's entries after: {' '.join(after) or 'no menu'}. Ours is {ours}.")
+    except (Broken, LookupError, TypeError, ValueError) as error:
+        ours = f"NOT KNOWN: {error}"
         say(f"The menu could not be looked at afterwards: {error}")
     say("Look once more: does the menu work as before, with Decky's entry if it is installed?")
-    lines = port | live.found | {f"{step}, what reached it": text for step, text in live.windows.items()}
-    print("\nFor the report:\n" + "\n".join(f"  {name}: {clean(text)}" for name, text in lines.items()), flush=True)
-    steps = [live.found.get(name, "nothing came") for name, *_ in live.STEPS[:-1]]
-    return 1 if live.steam.without_controller() or any(bad in text for text in steps for bad in ("SKIPPED", "nothing came", "NO: ")) else 0
+    steps = live.report()
+    with contextlib.suppress(OSError):
+        print("\nFor the report:\n" + "\n".join(f"  {name}: {clean(text)}" for name, text in (port | steps | {"controller": live.found["controller"], "our entry afterwards": ours}).items()), flush=True)
+    return 1 if ours != "gone" or live.steam.without_controller() or any(bad in text for text in steps.values() for bad in ("SKIPPED", "nothing came", "NO: ", NOTHING_SAID)) else 0
 
 
 if __name__ == "__main__":

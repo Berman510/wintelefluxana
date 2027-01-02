@@ -73,21 +73,28 @@ class Install:
     tray: bool = True                       # the icon starts with the desktop
     version: str = ""
     side_menu: bool = False                 # LTFA's entry in Steam's menu
+    days: int | None = None                 # of history, as chosen for a first install that is not done, when the database may keep others
+    another_pc: bool = False                # that setup was to continue another PC, and has not asked yet which
 
 
 def installed() -> Install | None:
-    """None before the first install. Raises SettingsError for settings that cannot be used. Of a setup that was cut off it has what was
-    chosen, as that counts when it is finished."""
-    settings = store.load_settings()
+    """None before the first install. Raises SettingsError for settings that cannot be used. Of a setup that was cut off, and of a first install
+    that failed, it has what was chosen, as that counts when it is finished."""
+    settings, first, chosen, days = store.load_settings(), setup.chosen(), setup.unfinished(), None
+    secrets = store.load_secrets() if settings else first[1]
+    settings = settings or first[0]
     if settings is None:
         return None
-    pc, chosen = store.load_pc(), setup.unfinished()
-    if settings.mode == LOCAL and settings.days is None and not data_from_before():
+    pc = store.load_pc()
+    if settings.mode == LOCAL and settings.days is None and not setup._recorded(setup.Choices()):
         settings = replace(settings, days=chosen.get("days", localstack.DAYS))
+    elif first[0] and chosen.get("place") == [LOCAL, settings.database] and chosen.get("days") != settings.days:
+        days = chosen.get("days")
     there = [f.parent for f in tray.files() if f.exists()]
     starts = not there or paths.autostart_dir() in there        # a first install, which has none of them yet, makes it start
-    return Install(settings, store.load_secrets(), chosen.get("pc_name") or chosen.get("continue_pc") or (pc.name if pc else socket.gethostname()),
-                   chosen.get("tray", starts), program.current() or settings.version, chosen.get("side_menu", sidemenu.is_on()))
+    return Install(settings, secrets, chosen.get("pc_name") or chosen.get("continue_pc") or (pc.name if pc else socket.gethostname()),
+                   chosen.get("tray", starts), program.current() or settings.version, chosen.get("side_menu", sidemenu.is_on()),
+                   days, chosen.get("another_pc", False))
 
 
 Problem = tuple[str, str]                   # the field, and what is wrong with it
@@ -121,10 +128,11 @@ class Answers:
         """The settings of an install. Of a saved sign-in only the user name is filled in."""
         s, existing = was.settings, was.settings.mode == EXISTING
         users = {f"{kind}.user": getattr(was.secrets, kind).user for kind in ("influx_write", "influx_read", "grafana")} if existing else {}
-        return cls(was, s.mode, None, s.lan, s.influx_url if existing else "", s.influx_major if existing else 0, s.database, s.org,
-                   admin=not existing, send=bool(s.grafana_url),
+        return cls(was, s.mode, None if was.days is None else str(was.days), s.lan,
+                   s.influx_url if existing else "", s.influx_major if existing else 0, s.database, s.org, admin=not existing, send=bool(s.grafana_url),
                    grafana_url=s.grafana_url if existing else "", by_token=not (existing and was.secrets.grafana.user), services=s.system_services,
-                   tray=was.tray, side_menu=was.side_menu, dashboards={*s.dashboards, *(() if existing else ("AllPCs",))}, typed=users)
+                   naming=OTHER if was.another_pc else KEEP, tray=was.tray, side_menu=was.side_menu,
+                   dashboards={*s.dashboards, *(() if existing else ("AllPCs",))}, typed=users)
 
     def get(self, name: str) -> Any:
         if name == "days" and self.days is None:
@@ -241,19 +249,27 @@ class Answers:
 
     # ---- what they mean
     def choices(self) -> setup.Choices:
-        was, local = self.was, self.mode == LOCAL
+        """What nobody changed is left out. Setup then goes on with what it has: after one that did not get to its end also with what this window
+        sent the last time, so what is shown is then said as it is."""
+        was, local, now = self.was, self.mode == LOCAL, installed() if setup.unfinished() else None
+        name, then = self.name_now() or socket.gethostname(), replace(self, was=now)
+
+        def sign_in(kind: str) -> Login:
+            return self.login(kind) or (self.saved(kind) if now and self.saved(kind) != then.saved(kind) else Login())
         servers: dict[str, Any] = {"influx_url": self.influx_url.strip(), "database": self.database.strip(), "org": self.org.strip() if self.major == 2 else "",
                                    "grafana_url": self.grafana_url.strip() if self.send else ""}
         kinds = (("influx_admin",) if self.admin else ("influx_write", "influx_read")) + (("grafana",) if self.send else ())
         if local:
             days = self.get("days").strip()
-            servers, kinds = {"lan": self.lan, "days": None if days == self.days_now() else int(days)}, ()
+            servers, kinds = {"lan": self.lan, "days": None if not days or not now and days == self.days_now() else int(days)}, ()
         return setup.Choices(
-            mode=self.mode, **servers, **{kind: self.login(kind) for kind in kinds},
+            mode=self.mode, **servers, **{kind: sign_in(kind) for kind in kinds},
             dashboards=tuple(k for k in dashboards.KINDS if k in self.dashboards and self.offers(k)), system_services=self.services,
-            tray=None if was and was.tray == self.tray else self.tray,      # None keeps what was set in the desktop's own settings
-            side_menu=None if self.side_menu == bool(was and was.side_menu) else self.side_menu,
-            pc_name=self.name.strip() if self.naming == OWN else "", another_pc=self.naming == OTHER)
+            tray=None if not now and was and was.tray == self.tray else self.tray,      # None keeps what was set in the desktop's own settings
+            side_menu=None if not now and self.side_menu == bool(was and was.side_menu) else self.side_menu,
+            pc_name=self.name.strip() if self.naming == OWN else
+            name if self.naming == KEEP and now and (now.another_pc or now.name != name) else "",
+            another_pc=self.naming == OTHER)
 
     def summary(self) -> list[tuple[str, str, Page]]:
         """What was chosen, in words, and the page to change it. Of a secret only whether there is one."""
@@ -723,8 +739,9 @@ class Window:
         older = was and was.version != new
         options = [("change", "Change the settings of this install", "servers, system services, this PC's name, tray icon, side menu, dashboards"),
                    ("install", "Upgrade the existing install", f"same settings as last time; version {was.version} is installed, this setup is version {new}") if older else
-                   ("install", "Repair the existing install", "reinstall with the recorded settings, also to finish a setup that was cut off"),
-                   ("rescan", "Rescan hardware", "after adding or changing a graphics card, a fan controller, a drive...")] if was else []
+                   ("install", "Repair the existing install", "reinstall with the recorded settings, also to finish a setup that was cut off")] if was else []
+        if was and setup.installed():           # else a first install failed: there is only what was chosen for it
+            options.append(("rescan", "Rescan hardware", "after adding or changing a graphics card, a fan controller, a drive..."))
         options.append(("uninstall", "Uninstall", "remove LTFA, with or without what was recorded"))
         chosen = ["install" if older else options[0][0]]
         self.begin(Page.SERVERS.value)
@@ -746,7 +763,7 @@ class Window:
                 self.fields["do=install"].grab_focus()
             state = "is being set up" if status and setup.RUNNING in status["problems"] else \
                 {"working": "is working", "paused": "is paused"}.get(status["state"] if status else "", "needs attention")
-            lines = [f"LTFA {was.version} {state}. This PC records as {was.name}."] if was else []
+            lines = [f"LTFA {was.version} {state}. This PC records as {was.name}."] if was and setup.installed() else []
             if problems:
                 style.add_class("note")
             news.set_text("\n".join(lines + problems))

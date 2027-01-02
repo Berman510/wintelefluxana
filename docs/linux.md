@@ -318,8 +318,10 @@ A **benchmark** measures one game for a while, and you can compare two of them, 
   ```
 
   A name works in `compare` when only one benchmark has it. Otherwise take the id from `~/.local/bin/ltfa benchmark list`, or
-  `latest` for the newest. `~/.local/bin/ltfa benchmark --help` shows the rest. A benchmark that was cut short by a restart can be
-  finished afterwards.
+  `latest` for the newest. `~/.local/bin/ltfa benchmark --help` shows the rest.
+- A benchmark that was cut short by a restart, or that ended while InfluxDB could not be reached, stays open, and no other one can
+  start until it is closed. The tray and the side menu offer that. In Konsole, `~/.local/bin/ltfa benchmark finish` works out its
+  result, and `~/.local/bin/ltfa benchmark cancel` closes it also without InfluxDB, marked as aborted.
 
 Frame rates need the system services. Results are kept on this PC and sent to InfluxDB. On the dashboards, **Benchmark sessions**
 lists the completed ones, the graphs mark each one, and the Canvas overview says whether one runs. See [benchmarks](benchmarks.md)

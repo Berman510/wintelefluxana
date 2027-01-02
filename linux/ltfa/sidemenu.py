@@ -136,7 +136,8 @@ def panel(status: dict | None, live: dict, error: str = "", now: float = 0, pick
     button("resume" if paused else "pause", item.label, ("call", "Resume" if paused else "Pause", "", ()), item.enabled, place="pause")
     _benchmark_buttons(items, s, picks, button, unfold)
     if items[Id.EXPORT].visible and unfold("export", items[Id.EXPORT].label, items[Id.LAST_30].enabled):
-        about("export", "Hardware readings for a vendor or a forum: no names, serial numbers, messages or notes. Saved on this PC, and not uploaded.")
+        about("export", "For a vendor or a forum: hardware readings and the names of games, without notes. This PC's names, addresses and serial numbers are replaced "
+                        "where the check finds them. Look through it before you publish it. Saved on this PC, and not uploaded.")
         for seconds, text in RANGES:
             button(f"export-{seconds}", text, ("export", seconds), inside=True)
     if unfold("rescan", items[Id.RESCAN].label, items[Id.RESCAN].enabled):
@@ -380,7 +381,11 @@ def _steam_folder() -> Path:
 def _web_processes() -> Iterator[Path]:
     """The processes of this account that draw Steam's interface, as folders in /proc."""
     folders = tuple(f"{os.path.realpath(folder)}/" for folder in (_steam_folder(), paths.home() / ".local/share/Steam"))
-    for process in PROC.iterdir():
+    try:
+        there = list(PROC.iterdir())
+    except OSError:
+        return
+    for process in there:
         if process.name.isdecimal():
             with contextlib.suppress(OSError):                              # it has ended, or is somebody else's
                 if process.stat().st_uid == os.getuid() and (process / "comm").read_text().strip() == "steamwebhelper" \
@@ -916,8 +921,8 @@ def state() -> dict:
 # ---------------------------------------------------------------------- Steam's switch
 #
 # One that we made is never forgotten, and never left without saying so. It is noted before it gets its name, and the note goes after it, so an
-# end at any moment leaves nothing that is not noted. While the note is there and the side menu is off, state() says so, and the next run of
-# setup or uninstall tries again.
+# end at any moment leaves nothing that is not noted. The note says in which folder it is: ~/.steam/steam is a link, which people delete, and
+# Steam makes it anew. While the note is there and the side menu is off, state() says so, and the next run of setup or uninstall tries again.
 
 DECKY_UNIT = Path("/etc/systemd/system/plugin_loader.service")
 
@@ -940,6 +945,16 @@ def _made_file() -> Path:
     return paths.state_dir() / "sidemenu-switch.json"
 
 
+def _ours() -> Path:
+    """The switch that we made, where the note says; without one there, where Steam looks. Raises OSError when that cannot be seen."""
+    folder = _read(_made_file()).get("folder")
+    if isinstance(folder, str):
+        with contextlib.suppress(FileNotFoundError):
+            (there := Path(folder) / _switch().name).lstat()
+            return there
+    return _switch()
+
+
 def _has_decky() -> bool:
     try:
         return DECKY_UNIT.exists() or (paths.home() / "homebrew/services/PluginLoader").exists()
@@ -956,8 +971,8 @@ def _identity(file: Path) -> dict:
 def _is_ours() -> bool:
     """Whether the switch that is there is the one we made. Raises OSError when that cannot be seen."""
     try:
-        return json.loads(_made_file().read_text(encoding="utf-8")) == _identity(_switch())
-    except (FileNotFoundError, ValueError):
+        return _identity(_ours()).items() <= json.loads(_made_file().read_text(encoding="utf-8")).items()
+    except (FileNotFoundError, ValueError, AttributeError):
         return False
 
 
@@ -974,10 +989,12 @@ def _make_switch() -> bool:
         raise SideMenuError("Steam's folder was not found in this account. Start Steam once, then turn the side menu on.")
     if os.path.lexists(_switch()):
         return False
+    if _is_ours():                              # in the folder where Steam was before: the new note is not of that one
+        _ours().unlink()
     new = _new_switch()
     try:
         new.touch(0o644)
-        write_file(_made_file(), json.dumps(_identity(new)) + "\n")
+        write_file(_made_file(), json.dumps(_identity(new) | {"folder": os.path.realpath(new.parent)}) + "\n")
         try:
             os.link(new, _switch())
         except FileExistsError:                 # somebody else made it just now, and the note is not of that one
@@ -989,15 +1006,16 @@ def _make_switch() -> bool:
 
 def _remove_switch() -> str:
     """Delete it when it is the one we made and nobody else needs it. Returns what there is to say about it."""
+    switch = _ours()
     try:
-        _switch().lstat()
+        switch.lstat()
     except FileNotFoundError:
         return ""
     if _has_decky():
         return "Steam's debugging port stays open: Decky Loader uses it."
     if not _is_ours():
-        return f"Steam's debugging port stays open: its switch file was not made by LTFA. To close it, delete {_switch()} and restart Steam."
-    _switch().unlink()
+        return f"Steam's debugging port stays open: its switch file was not made by LTFA. To close it, delete {switch} and restart Steam."
+    switch.unlink()
     return "Steam's debugging port closes at Steam's next start."
 
 
@@ -1044,7 +1062,8 @@ WantedBy=default.target
 def install(on: bool | None = None) -> str:
     """
     on: turn it on; show warning() first. None: as it was, with the files of a newer version when it is on, and when it is off without a switch
-    of ours that was left. Returns what to do next, or ''. Raises SideMenuError, OSError or collector.CollectorError; then it is off as before.
+    of ours that was left. Turning it on or off may have been cut off, and has left the unit then: that counts as on, and is finished.
+    Returns what to do next, or ''. Raises SideMenuError, OSError or collector.CollectorError; then it is off as before.
     Call it after control.install().
     """
     from . import collector
@@ -1055,6 +1074,7 @@ def install(on: bool | None = None) -> str:
         return " ".join(said)
     try:
         made = _make_switch() if on else False
+        on = on or not (files()[1].exists() and _state_file().exists())        # not enabled, or its service has never run since
         write_file(files()[0], unit(), 0o644)
         collector.systemctl("daemon-reload")
         collector.systemctl("reset-failed", UNIT, check=False)
@@ -1078,6 +1098,8 @@ def remove(say: Callable[[str], object] = lambda text: None) -> list[str]:
     Returns what could not be removed; calling it again tries that again."""
     from . import collector
     was, problems = is_on(), []
+    with contextlib.suppress(OSError):          # before its service ends, so that state() never calls it ready without one; again below
+        _state_file().unlink(missing_ok=True)
     collector.systemctl("stop", UNIT, check=False)
     collector.systemctl("disable", UNIT, check=False)
     if was and not take_out():
@@ -1087,7 +1109,7 @@ def remove(say: Callable[[str], object] = lambda text: None) -> list[str]:
             say(text)
         note = [] if _is_ours() else [_made_file()]
     except OSError as error:
-        problems.append(f"{_switch()} ({error.strerror})")
+        problems.append(f"{error.filename or _switch()} ({error.strerror})")
         note = []
     for path in (_new_switch(), _state_file(), *note, *reversed(files())):          # the unit last: until then it counts as on
         try:

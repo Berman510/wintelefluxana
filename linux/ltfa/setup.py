@@ -9,6 +9,7 @@ report "undone" name what is still there; whoever adds a change adds it here, an
 
 Step        What changes                             Going back                                 When it stays
 download    settings.json, secrets.json              as they were                               the error says so; the next run tries again
+            what was chosen for a first install      stays, for the next run                    named
             downloads in tools/                      stay: checked, and the next run needs them (not named)
 program     app/<version>, the link, the command     as they were                               the error says so
 servers     here: the link to --data-folder          removed while nothing was recorded there   named, with the recorded data
@@ -47,10 +48,17 @@ leaves that note. The next run finishes it, and if it fails goes back to before 
 then that install works, and what is there now is what a later run goes back to. The note also has the choices that no settings hold (UNSAVED),
 and the next run goes on with those: _Run._go_on_as_chosen.
 
+A FIRST INSTALL. What a person chose for it holds until an install has worked with it, or they choose something else: in a terminal and in the
+window, for both kinds of servers, and through any number of runs that are cut off or fail. Going back deletes settings.json and the note, so
+it is in a file of its own (chosen), from before the first change until the last step is done, or an uninstall. The sign-ins in it are those
+of secrets.json, and its mode is 0600 too; an administrator's is never stored. A run that the checks refuse has changed nothing, here neither.
+The days belong to the database that they were chosen for: another one is something else.
+
 RECORDED DATA. Nothing that was recorded on this PC is deleted, and its history is not shortened, unless this very run was told to: by
 Choices.days, or by uninstall(remove_data). What asked for it has said before what is lost (deletes_older). So a number from before, in the
-settings or in the note of a run that was cut off, only counts for a database that is made now. Settings.days says how long the database keeps
-its data, as the database itself says it.
+settings or in the note of a run that was cut off, only counts for a database that is made now. That of a first install also counts for the
+database that this install made, and where it makes the history longer. Settings.days says how long the database keeps its data, as the database
+itself says it.
 
 Two rules, which tests/test_goback.py checks after every run:
 - No account is deleted while the settings on this PC, its collector or a datasource in Grafana name it. So this PC goes back first, then
@@ -75,7 +83,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import IO
 from urllib.parse import quote
@@ -95,7 +103,7 @@ except ImportError:      # not Linux: only the tests run here
     fcntl = None
 
 __all__ = ["Choices", "Step", "Result", "SetupError", "STEPS", "run", "rescan", "uninstall", "status", "pause", "resume",
-           "space_needed", "installed", "deletes_older", "busy", "cut_off", "unfinished", "ERRORS"]
+           "space_needed", "installed", "deletes_older", "busy", "cut_off", "chosen", "unfinished", "ERRORS"]
 
 STEPS = {
     "check": "Check this PC",
@@ -117,7 +125,8 @@ ROOM = 300_000_000                      # bytes for LTFA itself, the dashboards 
 ARRIVE = 60                             # seconds until the first values have to be in the database: an interval and a flush are 20
 FRESH = 60                              # seconds after which the newest value counts as old
 RUNNING = "Setup of LTFA is running. Wait until it is done."
-UNSAVED = ("days", "data_folder", "pc_name", "continue_pc", "tray", "side_menu")        # Choices that neither settings nor secrets hold
+# Choices that neither settings nor secrets hold, and the dashboards, as the settings of other servers begin with those that go with them.
+UNSAVED = ("days", "data_folder", "pc_name", "continue_pc", "tray", "side_menu", "dashboards")
 AHEAD = 60                              # seconds: a value from further ahead was stamped by a clock that was wrong
 # A user service manager, and what these folders' names go into, cannot hold these.
 _BAD_IN_A_PATH = re.compile(r'["\\$%`{}\x00-\x1f\x7f]')
@@ -204,6 +213,24 @@ def _sent_file() -> Path:
     return paths.data_dir() / "setup-undo.sent"
 
 
+def _chosen_file() -> Path:
+    return paths.data_dir() / "setup-chosen.json"
+
+
+def _keep_chosen(settings: Settings, secrets: Secrets, choices: dict) -> None:
+    store.write_file(_chosen_file(), json.dumps({"settings": asdict(settings), "secrets": asdict(secrets), "choices": choices}))
+
+
+def chosen() -> tuple[Settings | None, Secrets, dict]:
+    """What was chosen for a first install that is not done: settings, sign-ins, and the choices by the names in UNSAVED. The settings are None
+    without one. While there is a settings.json that one counts, which has the same."""
+    try:
+        data = json.loads(_chosen_file().read_text(encoding="utf-8"))
+        return store.read_settings(data["settings"]), store.read_secrets(data["secrets"]), dict(data["choices"])
+    except (OSError, ValueError, TypeError, LookupError, AttributeError, store.SettingsError):
+        return None, Secrets(), {}
+
+
 class _Before:
     """What was there before the first change, and what setup made since that is not on this PC: in a file of mode 0600, as it
     holds the sign-ins. older: a run left it that was cut off."""
@@ -236,7 +263,7 @@ class _Before:
             return cls(old, older=True)
         program.forget_older()
         # Of a run that was cut off once it worked: what its settings name is in use, what those of before it name no longer is.
-        settings, then = store.load_settings(), cls(old).settings() if old else None
+        settings, then, failed = store.load_settings(), cls(old).settings() if old else None, chosen()[0]
         used, place = settings.accounts if settings else (), (settings.influx_url, settings.database) if settings else ()
         units = {unit: (collector.systemctl("show", "--property=UnitFileState", "--value", unit, check=False).strip(),
                         collector.systemctl("show", "--property=ActiveState", "--value", unit, check=False).strip() in ("active", "activating"))
@@ -250,7 +277,8 @@ class _Before:
                 "unfinished": bool(old),        # what is there now is of a run that was cut off: status goes on saying so
                 "servers": False, "choices": old.get("choices", {}), "choices before": old.get("choices", {}),
                 # What was made elsewhere, or stays: accounts, datasources, dashboards, the names registered, where values went, and words.
-                "logins": [one for one in old.get("logins", []) if one["name"] not in used],
+                "logins": [one for one in old.get("logins", []) if one["name"] not in used] if settings or not failed else
+                          [{"url": failed.influx_url, "database": failed.database, "name": a, "older": True} for a in failed.accounts],
                 "datasources": [one for one in old.get("datasources", []) if (one["influx"], one["database"]) != place],
                 "retired": old.get("retired", []) + [{"url": then.influx_url, "database": then.database, "name": a}
                                                      for a in (then.accounts if then else ()) if a not in used],
@@ -366,6 +394,14 @@ class _Before:
         _delete_copies()
 
 
+def _written() -> list[Path]:
+    """Every file that setup writes, as store.write_file does it: beside itself first."""
+    from . import control, sidemenu, tray
+    files = _Before.files()
+    return [*files, *(store.kept(f, BY) for f in files), _note_file(), _sent_file(), _chosen_file(), *localstack.written(), *control.files(), *tray.files(),
+            sidemenu.files()[0]]
+
+
 def _delete_copies() -> None:
     for path in _Before.files():
         with contextlib.suppress(OSError):
@@ -466,6 +502,7 @@ class _Run:
         self.published: dashboards.Before | None = None         # what publish and commit changed, to take it back
         self.old_days: Callable[[], None] | None = None
         self.new_days: int | None = None                        # of history in a database that is made now, when somebody chose them
+        self.first = False                                      # the first install, which is not done: see chosen
 
     def report(self, state: str, detail: str = "", done: int = 0, size: int = 0) -> None:
         _tell(self.tell, Step(self.step, STEPS[self.step], state, detail, done, size))
@@ -477,6 +514,9 @@ class _Run:
     def go(self, steps: Sequence[str]) -> Result:
         for path in paths.data_dir().glob(".setup-*"):         # of a run that was killed: only one runs at a time
             shutil.rmtree(path, ignore_errors=True)
+        for path in store.drafts(_written()):
+            with contextlib.suppress(OSError):
+                path.unlink()
         with tempfile.TemporaryDirectory(prefix=".setup-", dir=paths.data_dir()) as stage:
             self.stage = Path(stage)
             try:
@@ -515,6 +555,8 @@ class _Run:
                 raise SetupError(f"{text or type(error).__name__} Going back to what was there failed too: {second} Run this again.",
                                  self.step, self.left) from error
             self._take_back_accounts()          # now that nothing on this PC names them
+            if self.first and not installed():
+                self.left.append(f"what was chosen for this setup{', with its sign-ins' if self.settings.mode == EXISTING else ''}, for the next one")
         if self.before or self.published:
             self.report("undone", "What was there before is back." + (f" Still there: {', '.join(self.left)}." if self.left else ""))
         if self.before:
@@ -584,6 +626,12 @@ class _Run:
         note["datasources"] = stay
         rest = self._drop_logins(note["logins"])
         self.left += [f"the InfluxDB account {login['name']}" for login in rest]
+        settings, secrets, choices = chosen()
+        gone = {login["name"] for login in note["logins"] if login not in rest} & {*(settings.accounts if settings else ())}
+        if gone:                                    # a full disk: the next run finds that they are no good
+            with contextlib.suppress(OSError):
+                _keep_chosen(replace(settings, accounts=tuple(a for a in settings.accounts if a not in gone)),
+                             replace(secrets, **{f"influx_{name.rpartition('_')[2]}": Login() for name in gone}), choices)
         with contextlib.suppress(OSError):          # a full disk: the next run finds that they are gone
             self.before.save(logins=rest)
 
@@ -671,6 +719,8 @@ class _Run:
         there = program.current() or (was.version if was else "")       # the settings can be those of an upgrade that was cut off early
         if _number(there) > _number(program.version()):
             raise SetupError(f"LTFA {there} is installed, which is newer than this one ({program.version()}). Nothing was changed.")
+        if was is None and (failed := chosen())[0]:
+            was, self.secrets, _ = failed
         self._merge(was)
         if _system_id() != "steamos":
             self.note("LTFA is made for SteamOS. On this system some parts may not work.")
@@ -844,34 +894,71 @@ class _Run:
 
     def _download(self) -> str:
         # The first change: from here on the next run can finish this one, and a failure goes back.
-        self.before = _Before.note()
+        new = not any(path.exists() for path in (paths.settings_file(), _note_file(), _chosen_file()))
+        try:
+            if new:
+                _keep_chosen(self.settings, self.secrets, self._given())
+            self.before = _Before.note()
+        except BaseException:
+            if new:
+                _chosen_file().unlink(missing_ok=True)
+            raise
         self._go_on_as_chosen()
-        store.save_settings(self.settings)
-        store.save_secrets(self.secrets)
+        self._save()
         for name in ("telegraf", "powershell"):
             downloads.fetch(name, paths.tools_dir(), lambda done, size, name=name: self.report("running", name, done, size))
         return "Telegraf and PowerShell are in place"
 
-    def _go_on_as_chosen(self) -> None:
-        """What was chosen for a run that was cut off, and nothing on this PC shows yet, counts as long as nothing else is chosen."""
-        c, place, then = self.choices, [self.settings.mode, self.settings.database], dict(self.before.data.get("choices", {}))
-        other = set()
-        if not self.before.older or c.pc_name or c.continue_pc or c.another_pc:
-            other |= {"pc_name", "continue_pc"}
-        if not self.before.older or place[0] != LOCAL:
-            other |= {"days", "data_folder"}
-        elif then.get("place") != place:            # another database
-            other.add("days")
+    def _keep_first(self) -> None:
+        """Once the install works this run changes it, and when that fails what was chosen before counts."""
+        if not self._has_install():
+            _keep_chosen(self.settings, self.secrets, self.before.data["choices"])
+
+    def _has_install(self) -> bool:
+        """Whether there is an install to go back to."""
+        return bool(self.before.data["files"].get(str(paths.settings_file())))
+
+    def _save(self) -> None:
+        """The sign-ins first: settings without theirs would be those of an install that needs none."""
+        self._keep_first()
+        store.save_secrets(self.secrets)
+        store.save_settings(self.settings)
+
+    def _chose(self, **more: object) -> None:
+        """What became known of the choices meanwhile."""
+        self.before.save(choices=self.before.data["choices"] | more)
+        self._keep_first()
+
+    def _given(self) -> dict:
+        """What this run was given of UNSAVED, as the note has it, and for which database."""
+        c = self.choices
         given = {name: value for name in UNSAVED if (value := getattr(c, name)) not in (None, "")}
         if c.data_folder:
             given["data_folder"] = str(c.data_folder)
+        return given | ({"another_pc": True} if c.another_pc else {}) | {"place": [self.settings.mode, self.settings.database]}
+
+    def _go_on_as_chosen(self) -> None:
+        """What was chosen for a run that was cut off, or for a first install that failed, and nothing on this PC shows yet, counts as long as
+        nothing else is chosen."""
+        c, given, then = self.choices, self._given(), dict(self.before.data.get("choices") or chosen()[2])
+        self.first = not self._has_install() or _chosen_file().exists()
+        other = set() if self.first else {"dashboards"}
+        if not self.before.older and self._has_install() or c.pc_name or c.continue_pc or c.another_pc:
+            other |= {"pc_name", "continue_pc", "another_pc"}
+        if not (self.before.older or self.first) or given["place"][0] != LOCAL:
+            other |= {"days", "data_folder"}
+        elif then.get("place") != given["place"]:   # another database
+            other.add("days")
         now = {name: value for name, value in then.items() if name not in other} | given
-        self.before.save(choices=now | {"place": place})
+        self.before.save(choices=now)
         self.new_days, folder = now.get("days"), now.get("data_folder")
         if folder and not c.data_folder:
             _check_folder(Path(folder))
-        # The days are not among them: they would shorten the history of a database that is there.
-        self.choices = replace(c, data_folder=Path(folder) if folder else None, **{n: now[n] for n in ("pc_name", "continue_pc", "tray", "side_menu") if n in now})
+        # The days are not among them: they could shorten the history of a database that is there. See _local_servers.
+        self.choices = replace(c, data_folder=Path(folder) if folder else None,
+                               **{n: now[n] for n in ("pc_name", "continue_pc", "another_pc", "tray", "side_menu") if n in now})
+        if self.first and "dashboards" in now:
+            self.settings = replace(self.settings, dashboards=tuple(k for k in dashboards.KINDS if k in now["dashboards"]))
 
     def _program(self) -> str:
         self.program, self.restart = program.install()
@@ -889,6 +976,7 @@ class _Run:
         def made(database: str) -> None:
             if self.before.data["data"]:            # a first install's data is named as a whole
                 self.before.add("stays", f"the new database {database} in InfluxDB on this PC")
+            self._chose(made=database)
         stack = localstack.install(s.lan, database=s.database, days=s.days if self.new_days is None else self.new_days, undoable=True, made=made,
                                    progress=lambda name, done, size: self.report("running", name, done, size))
         kept = Path(paths.influxdb_data_dir() / "secrets")
@@ -899,6 +987,9 @@ class _Run:
             write = Login(LOCAL_WRITER, random.token_urlsafe(24))
         self.settings = s = replace(s, influx_url=stack.influx_url, influx_major=1, database=stack.database, grafana_url=stack.grafana_url,
                                     datasource_uid=stack.datasource_uid, lan=stack.lan, days=stack.days)
+        then, now = self.new_days, stack.days
+        if self.first and c.days is None and None not in (then, now) and (self.before.data["choices"].get("made") == s.database or not then or 0 < now < then):
+            self.choices = replace(c, days=then)    # the last step sees to it: nothing from before this install is lost by that
         admin = self._influx(login[localstack.ADMIN])
         admin.create_user(write.user, write.password, s.database, "write", reset=True)
         self.secrets = Secrets(write, login[localstack.READER], Login(token=stack.grafana_token))
@@ -962,8 +1053,7 @@ class _Run:
         made = admin.create_user(name, random.token_urlsafe(24), self.settings.database, right)
         self.secrets = replace(self.secrets, **{f"influx_{right}": Login(made.user, made.password, made.token)})
         self.settings = replace(self.settings, accounts=(*(a for a in self.settings.accounts if not a.endswith("_" + right)), name))
-        store.save_secrets(self.secrets)
-        store.save_settings(self.settings)
+        self._save()
 
     def _may_read(self, login: Login) -> bool:
         try:
@@ -975,8 +1065,7 @@ class _Run:
         return True
 
     def _after_servers(self) -> None:
-        store.save_settings(self.settings)
-        store.save_secrets(self.secrets)
+        self._save()
         self.reader = self._find_reader()
         self._look()
 
@@ -1043,6 +1132,8 @@ class _Run:
         here = identity.Here(wanted, identity.new_id(), id=pc.id if pc else "", name=name, marks=tuple(self.marks), cpu=cpu, gpu=gpu)
         got = identity.answer(here, self.database, pc_name=c.pc_name, continue_pc=c.continue_pc, pick=c.another_pc, ask=self.ask,
                               again=self._read_pcs, say=lambda text: self.report("running", text))
+        if c.another_pc:                            # answered: the next run does not ask again
+            self._chose(another_pc=False, **{"continue_pc" if got.action == "continue" else "pc_name": got.name})
         if not got.checked:
             why = f"the look-up failed{identity.because(self.database.problem)}" if self.database.failed else "no sign-in here can read the database"
             self.note(f"Whether another PC already uses the name {got.name} could not be checked: {why}.")
@@ -1231,10 +1322,11 @@ class _Run:
             attempt(control.install, f"The control service, which the tray icon and the side menu use, {again}")
             attempt(lambda: tray.install(self.choices.tray), f"The tray icon {again}")
             attempt(self._side_menu, f"The side menu {menu[self.choices.side_menu]}")
+            attempt(lambda: _chosen_file().unlink(missing_ok=True))
             attempt(program.finish)
             attempt(_remove_old_tools)
             attempt(self._remove_prototype)
-            if not self.settings.system_services and rootpart.installed_version():
+            if not self.settings.system_services and rootpart.is_there():
                 self._remove_services()
         elif not self.services and self.settings.system_services:
             self.note(f"The system services are not installed. Run {paths.command_name()} setup to add them.")
@@ -1374,7 +1466,7 @@ def _has_data() -> bool:
 
 def _recorded(c: Choices) -> bool:
     """Whether a database is on this PC, also one that only the chosen folder has: this home folder may be new."""
-    folder = c.data_folder or _Before.read().get("choices", {}).get("data_folder")
+    folder = c.data_folder or (_Before.read().get("choices") or chosen()[2]).get("data_folder")
     try:
         return os.path.lexists(paths.influxdb_data_dir()) or bool(folder) and any(_database_in(Path(folder)).iterdir())
     except FileNotFoundError:
@@ -1662,8 +1754,9 @@ def cut_off() -> bool:
 
 
 def unfinished() -> dict:
-    """What was chosen for a setup that was cut off, by the names in UNSAVED: the next one goes on with it, see _go_on_as_chosen."""
-    return dict(_Before.read().get("choices", {})) if cut_off() else {}
+    """What was chosen for a setup that was cut off, or for a first install that failed, by the names in UNSAVED: the next one goes on with it,
+    see _go_on_as_chosen."""
+    return dict(cut_off() and _Before.read().get("choices") or chosen()[2])
 
 
 def pause() -> None:
@@ -1694,7 +1787,10 @@ def status() -> dict:
     """
     settings = store.load_settings()
     if settings is None:
-        return {"state": "not installed", "problems": [_not_installed()]}
+        again = chosen()[0] and not busy()
+        return {"state": "not installed", "problems": [
+            f"LTFA is not installed, as the last setup did not get to its end. What was chosen for it is kept. Run {paths.command_name()} setup to finish it."
+            if again else _not_installed()]}
     secrets, pc, paused, state = store.load_secrets(), store.load_pc(), collector.paused(), collector.state()
     problems, at_work = [], busy()
     if cut_off():
@@ -1773,9 +1869,7 @@ def uninstall(remove_data: bool = False, report: Report = lambda step: None) -> 
         port: list[str] = []                                # what there is to know about Steam's debugging port
         step("tray", "Side menu, tray icon and control service", lambda: sidemenu.remove(port.append) + tray.remove() + control.remove())
         step("collector", "Collector", collector.remove)
-        root_there = rootpart.installed_version() is not None or Path(paths.ROOT_DIR).exists() or any(
-            Path(paths.SYSTEM_UNITS_DIR / f"{name}.service").exists() for name in rootpart.SERVICES)
-        step("services", "System services (asks for your password)", rootpart.remove_root_part, "" if root_there else "not installed")
+        step("services", "System services (asks for your password)", rootpart.remove_root_part, "" if rootpart.is_there() else "not installed")
         local = localstack.installed() or any(paths.tools_dir().glob("grafana-*")) or any(paths.tools_dir().glob("influxdb-*"))
         has_data, places, results = _has_data(), _data_places(), any(_results().values())
 
@@ -1806,6 +1900,8 @@ def _stays_elsewhere(settings: Settings | None, note: dict) -> list[str]:
             texts.append(f"What was recorded stays in the database {s.database} at {web.address(s.influx_url)}"
                          + (f", and the dashboards in Grafana at {web.address(s.grafana_url)}." if s.grafana_url else "."))
             accounts.setdefault(s.influx_url, []).extend(s.accounts)
+    if failed := chosen()[0]:
+        accounts.setdefault(failed.influx_url, []).extend(failed.accounts)
     for login in (*note.get("logins", ()), *note.get("retired", ())):
         accounts.setdefault(login["url"], []).append(login["name"])
     texts += [_stay_on_server(list(dict.fromkeys(names)), url, "Their passwords are deleted here, and another setup makes new ones. An administrator can delete "
@@ -1824,7 +1920,8 @@ def _remove_empty(folder: Path) -> None:
 
 def _remove_files(remove_data: bool, keep_program: bool) -> list[str]:
     problems = []
-    gone = [paths.settings_file(), paths.secrets_file(), _note_file(), _sent_file(), *(store.kept(f, BY) for f in _Before.files()),
+    gone = [paths.settings_file(), paths.secrets_file(), _note_file(), _sent_file(), _chosen_file(), *(store.kept(f, BY) for f in _Before.files()),
+            *store.drafts(_written()),
             _dashboards_dir(), *_prototype_files(),
             *paths.data_dir().glob(".setup-*"), *(p for n in ("telegraf", "powershell") for p in paths.tools_dir().glob(f"{n}-*")),
             *paths.tools_dir().glob(".*")]

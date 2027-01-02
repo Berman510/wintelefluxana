@@ -106,8 +106,8 @@ def _benchmark_parser(parser: argparse.ArgumentParser) -> None:
     b.add_argument("--gpu", type=int, default=-1, metavar="NUMBER", help="the graphics card, when there are several")
     b.add_argument("--notes", default="", metavar="TEXT")
     action("stop", "End the one that runs, and keep its result.")
-    action("cancel", "End the one that runs, marked as aborted.")
-    action("finish", "Close one that was cut short.")
+    action("cancel", "End the one that runs, or close one that was left open, marked as aborted.")
+    action("finish", "Work out the result of one that was cut short or left open, and close it.")
     action("list", "Show what was measured.")
     c = action("compare", "Show two of them beside each other.")
     c.add_argument("baseline", help="an id from the list, its beginning, or latest")
@@ -244,7 +244,7 @@ def _choices(o: argparse.Namespace, asks: bool) -> setup.Choices:
     got = {field: _login(o, name, asks) for name, (field, _) in LOGINS.items()}
     mode, url, grafana_url, share = LOCAL if o.local else "", o.influx_url, o.grafana_url, o.share_grafana
     untouched = not (o.local or url or grafana_url is not None or any(got.values()) or share is not None or o.data_folder)
-    if asks and untouched and not setup.installed() and not paths.telegraf_env().exists():
+    if asks and untouched and not (setup.installed() or setup.chosen()[0]) and not paths.telegraf_env().exists():
         print("Where should the data go?\n  1. InfluxDB and Grafana on this PC (about 550 MB to download)\n  2. Servers that are there already")
         if _ask("Number", "1") == "2":
             mode, url = EXISTING, _ask("Address of InfluxDB, for instance http://server:8086")
@@ -366,10 +366,15 @@ def _benchmark(o: argparse.Namespace) -> int:
         request = {name: getattr(o, name) for name in ("name", "game", "seconds", "delay", "gpu", "notes")}
         _say(benchmark.run(request, stop, lambda text: _say(f"{text}...")))
     elif o.action in ("stop", "cancel"):
-        if not benchmark.stop(o.action == "cancel"):
-            _say("No benchmark is running.", error=True)
+        if benchmark.stop(o.action == "cancel"):
+            _say("The benchmark ends now.")
+        elif o.action == "cancel":
+            _say(benchmark.finish(cancel=True))         # one that was left open; that says so too when there is none
+        else:
+            there, ltfa = benchmark.state()["running"], paths.command_name()
+            _say(f"The benchmark {there['name']} has ended already, and is still open: {ltfa} benchmark finish works out its result, and "
+                 f"{ltfa} benchmark cancel closes it also without InfluxDB, marked as aborted." if there else "No benchmark is running.", error=True)
             return FAILED
-        _say("The benchmark ends now.")
     elif o.action == "finish":
         _say(benchmark.finish())
     elif o.action == "choose":

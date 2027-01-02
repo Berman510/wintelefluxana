@@ -26,6 +26,7 @@ import tempfile
 import threading
 import time
 import traceback
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -437,7 +438,8 @@ def taken_elsewhere(stack: localstack.Stack) -> None:
     with socket.socket() as other:
         other.bind(("127.0.0.2", port))             # as one on the home network's address would, without leaving this PC
         other.listen()
-        check("not shared: nothing moves", localstack.install(False) == stack)
+        was, now = replace(stack, days=7), localstack.install(False)        # the days of history that again() chose
+        check("not shared: nothing moves", now == was, "" if now == was else f"{was} became {now}")
         shared = localstack.install(True)
         moved = int(shared.grafana_url.rpartition(":")[2])
         check("shared: the next free port", moved != port and addresses(moved) == {"0.0.0.0"}, f"{port} to {moved}")

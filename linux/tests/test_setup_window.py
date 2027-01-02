@@ -9,7 +9,6 @@ import io
 import json
 import os
 import queue
-import select
 import shutil
 import signal
 import subprocess
@@ -224,6 +223,25 @@ class FilledIn(unittest.TestCase):
         store.write_file(sidemenu.files()[0], "")
         self.assertTrue(setup_window.installed().side_menu)
 
+    def test_a_first_install_that_failed_is_shown_as_it_was_chosen(self):
+        """Only its choices are on this PC. Nothing of an administrator's sign-in is, and no password is filled in."""
+        choices = dict(days=0, pc_name="deck-oled", tray=False, side_menu=True, place=[LOCAL, "pcmetrics"])
+        setup._keep_chosen(replace(HERE.settings, days=None, dashboards=("Phone",), version="2.2.0"), Secrets(), choices)
+        a = Answers.of(setup_window.installed())
+        self.assertEqual([a.get(n) for n in ("mode", "days", "tray", "side_menu", "naming")], [LOCAL, "0", False, True, KEEP])
+        self.assertEqual((a.name_now(), "Phone" in a.dashboards), ("deck-oled", True))
+        got = a.choices()
+        self.assertEqual((got.mode, got.days, got.tray, got.side_menu, got.pc_name), (LOCAL, 0, False, True, ""))
+        there = Settings("2.2.0", EXISTING, "http://10.0.0.5:8086", 1, grafana_url="http://10.0.0.5:3000")
+        setup._keep_chosen(there, Secrets(Login("w", "hidden-word"), Login("r", "hidden-word"), Login(token="hidden-word")),
+                           dict(another_pc=True, place=[EXISTING, "pcmetrics"]))
+        a = Answers.of(setup_window.installed())
+        self.assertEqual((a.mode, a.influx_url, a.naming, a.first_problem()), (EXISTING, there.influx_url, OTHER, None))
+        self.assertFalse([n for n in a.typed if not n.endswith(".user")])
+        self.assertEqual((a.choices().influx_write, a.choices().another_pc), (Login(), True))
+        a.put("naming", KEEP)
+        self.assertEqual((a.choices().another_pc, a.choices().pc_name), (False, setup_window.socket.gethostname()))
+
     def test_a_setting_has_a_way_of_its_own(self):
         a = Answers.of(HERE)
         self.assertEqual(a.way(Page.NAME), [Page.NAME, Page.SUMMARY])
@@ -421,9 +439,10 @@ class Screen:
                 out, into = os.pipe()
                 cls.process = subprocess.Popen(["Xvfb", "-displayfd", str(into), "-screen", "0", "1280x800x24"], pass_fds=[into], stderr=subprocess.DEVNULL)
                 os.close(into)
-                display = ":" + os.read(out, 20).decode().strip() if select.select([out], [], [], 20)[0] else ""
-                os.close(out)
-                if len(display) > 1:
+                with open(out) as told:
+                    number = told.readline()                    # the whole line: it ends when nobody reads its end
+                if number.endswith("\n"):
+                    display = f":{number.strip()}"
                     break
             os.environ.update(DISPLAY=display, GDK_BACKEND="x11", NO_AT_BRIDGE="1")
             os.environ.pop("WAYLAND_DISPLAY", None)
@@ -943,6 +962,29 @@ class OnScreen(Shown):
         self.assertEqual(setup_window.unpack(d.orders[0]["choices"]), replace(Answers.of(HERE).choices(), days=14))
         d.hear(DONE)
         self.assertEqual(d.title(), "The settings are applied")
+
+    def test_a_first_install_that_failed_can_be_finished(self):
+        """It says so, begins with the repair, and has no hardware to scan again."""
+        d = self.desk(status={"state": "not installed", "problems": [f"LTFA is not installed. What was chosen for it is kept. Run {paths.command_name()} setup to finish it."]})
+        setup._keep_chosen(replace(HERE.settings, days=None, version="2.2.0"), Secrets(), dict(days=0, tray=False, place=[LOCAL, "pcmetrics"]))
+        d.w.start()
+        d.wait()
+        self.assertIn("LTFA is not installed. What was chosen for it is kept. Repair the install to finish it.", d.text())
+        self.assertNotIn("needs attention", d.text())
+        self.assertEqual([n for n in d.w.fields if "=" in n], ["do=change", "do=install", "do=uninstall"])
+        self.assertTrue(d.w.fields["do=install"].get_active())
+        d.press("Next >")
+        d.press("Repair")
+        self.assertEqual(setup_window.unpack(d.orders[0]["choices"]), setup.Choices())
+        d.w.job = None
+        d.w.start()
+        d.wait()
+        d.choose("do=change")
+        d.press("Next >")
+        self.assertIn("forever", d.text())
+        d.press("Apply")
+        got = setup_window.unpack(d.orders[1]["choices"])
+        self.assertEqual((got.mode, got.days, got.tray), (LOCAL, 0, False))
 
     def test_from_this_pc_to_servers_nothing_is_left_out(self):
         d = self.desk(HERE)

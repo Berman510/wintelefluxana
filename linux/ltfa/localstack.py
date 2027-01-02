@@ -36,15 +36,15 @@ from . import downloads, paths
 from . import http as web
 from .grafana import DATASOURCE, Grafana
 from .influx import Influx, quote_ident, quote_string
-from .settings import keep, kept, problem, put_back
+from .settings import drafts, keep, kept, problem, put_back
 
 try:
     import fcntl
 except ImportError:      # not Linux: only the tests run here
     fcntl = None
 
-__all__ = ["Stack", "StackError", "install", "finish", "undo", "forget", "keep_days", "check_drives", "installed", "files", "versions", "newer", "start", "stop",
-           "remove", "free_port", "served_at"]
+__all__ = ["Stack", "StackError", "install", "finish", "undo", "forget", "keep_days", "check_drives", "installed", "files", "written", "versions", "newer",
+           "start", "stop", "remove", "free_port", "served_at"]
 
 INFLUXDB, GRAFANA = "ltfa-influxdb.service", "ltfa-grafana.service"
 PORT, PORT_PROXY = "ltfa-influxdb-port.socket", "ltfa-influxdb-port.service"
@@ -181,6 +181,12 @@ def forget() -> None:
 def files() -> list[Path]:
     """The settings files and units that an install writes."""
     return [paths.influxdb_conf(), paths.grafana_conf(), _datasource_file(), *(paths.user_units_dir() / unit for unit in UNITS)]
+
+
+def written() -> list[Path]:
+    """Every file that is written beside itself first, without those in folders that are deleted as a whole."""
+    passwords = {"influxdb": (ADMIN, WRITER, READER), "grafana": ("admin-password", "secret-key", "token")}
+    return [*_noted(), *(kept(path, NOTED) for path in _noted()), *(_data(name) / "secrets" / one for name, names in passwords.items() for one in names)]
 
 
 def versions() -> dict[str, str]:
@@ -1165,6 +1171,9 @@ def _locked() -> Iterator[None]:
                 fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
                 raise StackError("Another setup of InfluxDB and Grafana is running. Wait until it is done.") from None
+        for path in drafts(written()):              # of a run that was killed
+            with contextlib.suppress(OSError):
+                path.unlink()
         yield
 
 

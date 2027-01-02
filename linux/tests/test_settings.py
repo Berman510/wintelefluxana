@@ -54,6 +54,21 @@ class SettingsFiles(unittest.TestCase):
         settings.save_secrets(Secrets())              # nothing new to write, but closed again
         self.assertEqual(paths.secrets_file().stat().st_mode & 0o777, 0o600)
 
+    def test_what_is_left_of_writing_a_file(self):
+        """Exactly what write_file makes, and nothing of a similar name."""
+        file = paths.secrets_file()
+        left = []
+        with mock.patch.object(settings.os, "replace", side_effect=SystemExit), mock.patch.object(settings.os, "unlink", lambda path: left.append(Path(path))):
+            self.assertRaises(SystemExit, settings.write_file, file, "half of it")
+        self.assertEqual([p.parent for p in left], [file.parent])
+        for name in (".secrets.json.swp", ".secrets.json.ABCDEFGH", ".secrets.json.abcdefghi", "secrets.json.abcdefgh", ".secretsxjson.abcdefgh", "secrets.json"):
+            (file.parent / name).write_text("another's")
+        (file.parent / ".secrets.json.12345678").mkdir()
+        self.assertEqual(settings.drafts([file, file.parent / "not there/file"]), left)
+        if POSIX:
+            (file.parent / ".secrets.json.abcdefgh").symlink_to(file)
+            self.assertEqual(settings.drafts([file]), left)
+
     def test_damaged_and_newer_files_are_named_and_not_guessed(self):
         file = paths.settings_file()
         file.parent.mkdir(parents=True)
