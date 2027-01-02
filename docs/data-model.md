@@ -28,6 +28,7 @@ and group by. A **field** is the value itself.
 | `wtf_benchmark`, `wtf_benchmark_span` | [benchmark sessions](benchmarks.md#data-format) | `host`, `benchmark`, `session`, `status` | results; `title`, `text`, `time_end` |
 | `wtf_downtime` | times the PC was off or asleep | `host`, `kind` | `title`, `text`, `time_end` |
 | `wtf_collection_pause` | pauses from the tray | `host`, `scope` | `title`, `text`, `time_end` |
+| `wtf_pc`, `wtf_pc_key` | [which PC a name belongs to](#which-pc-is-this) | `host` | `id`, `platform`, `os_name`, `hardware`, `model`, `version`; `key`, `created` |
 | `hwinfo` | 1.x hardware readings | `host`, `sensorName`, `readingName` and more | one per kind of value (`temp`, `volt`, `current`, `other`, ...) |
 
 Windows counters and events come from Telegraf's own inputs (for example `cpu`, `mem`, `diskio`, `win_cpu`, `win_eventlog`,
@@ -97,7 +98,7 @@ wtf_sensor,component=cpu,coreIndex=3,cpuIndex=0,host=<pc>,reading=cpu_core_clock
 
 | Tag | Values | Notes |
 |---|---|---|
-| `host` | the PC's name | Added by Telegraf, as in 1.x; one PC per value. It is the Windows DNS host name, in its own case and in full, and InfluxDB tells `gaming-pc` from `GAMING-PC`: the scripts that write or query it spell it the same way, not as `%COMPUTERNAME%` does (usually capitals, at most 15 characters). |
+| `host` | the PC's name | Added by Telegraf, as in 1.x; one PC per value. It is the Windows DNS host name, in its own case and in full, or the name [chosen in setup](#which-pc-is-this), and InfluxDB tells `gaming-pc` from `GAMING-PC`: the scripts that write or query it spell it the same way, not as `%COMPUTERNAME%` does (usually capitals, at most 15 characters). |
 | `component` | `cpu`, `gpu`, `board`, `memory`, `dimm`, `drive`, `system`, `network`, `addon`, `psu`, `battery`, `other` | |
 | `sensor` | `cpu`, `gpu[0]`, `dimm[1]`, `drive[C:]`, `nic[ethernet]`, ... | One device; the index or id is in the name. |
 | `reading` | `cpu_core_clock`, `gpu_power`, `board_voltage`, ... | The quantity, from the equivalence table. |
@@ -122,6 +123,111 @@ cases is run through both (`tests/fixtures/line-protocol-cases.json`). They also
 a line break in a note stays in it, because InfluxDB 1, 2 and 3 and Telegraf read a line break between quotes as text
 (checked on 1.13.2, 2.10.3, 3.12.4 and 1.40.4). InfluxDB 3 alone refuses a tag with a backslash right before a comma or a
 space; the others store it.
+
+## Which PC is this
+
+The tag `host` is the key of all data: the name people see in the dashboards. Two PCs with one name would mix their data, and a
+PC that is installed afresh would start again from nothing. So each install also has a hidden ID, and the database says whose
+name is whose. This section is the contract for every setup, on Windows and on Linux;
+[`tests/fixtures/pc-identity.json`](../tests/fixtures/pc-identity.json) holds its cases, and each setup passes all of them.
+
+### The registration: `wtf_pc`
+
+| | Type | What it holds |
+|---|---|---|
+| tag `host` | | the name the PC's data is stored under |
+| `id` | text | the **PC ID**: a random UUID (version 4) in lowercase, made at install and kept in the install's settings |
+| `platform` | text | `windows` or `linux` |
+| `os_name` | text | the system's own name of the PC, which can differ from `host` |
+| `hardware` | text | the [hardware mark](#the-hardware-mark): 64 hexadecimal digits in lowercase; left out on a PC without a usable hardware ID |
+| `model` | text | CPU and GPU, for people: `<CPU>; <GPU>`; left out when neither is known |
+| `version` | text | the version of this program |
+
+Every install, upgrade and hardware rescan writes it, and the collector writes it again when it starts and once a day, so that
+it does not expire with the data. The latest point for a `host` and `id` counts. Registrations of one ID under several names
+are one PC that was renamed: only the newest of them can be continued without naming it.
+
+Data from before this existed has no registration. It is left as it is, and nothing is moved between names.
+
+### The hardware mark
+
+It recognises a PC after a reinstall, and is useless outside the database it is in: an HMAC-SHA-256 with a random key that is
+stored in the same database, written as 64 hexadecimal digits in lowercase.
+
+**The key** is in the measurement `wtf_pc_key`: tag `host` (the PC that wrote it), fields `key` (32 random bytes as 64
+hexadecimal digits in lowercase) and `created` (integer: when it was made, in nanoseconds since 1970 UTC).
+
+- A setup that finds none makes one, writes it, and reads again after a moment (Windows: 1.5 seconds).
+- Of several keys the one with the smallest `created` is **the** key; of two made in the same nanosecond, the smaller text.
+  So installs that each made one at the same moment choose the same.
+- New marks are made with the key. A PC is compared under **every** key in the database, so a mark made with the one that lost
+  is still found.
+- Each install writes the key again together with its registration, with the same `created`, so it does not expire either.
+- A setup that cannot read the database makes no key, and registers without a mark.
+
+**The message** that is hashed, in UTF-8, lines separated by one line feed and none at the end:
+
+1. When the system's UUID is usable: `wtf-pc-v1`, `uuid`, the UUID. Windows: `UUID` of `Win32_ComputerSystemProduct`; Linux:
+   `/sys/class/dmi/id/product_uuid` (root only). Trim spaces and braces, make it lowercase. It must have the form of a UUID.
+   Systems read its first three groups in one byte order or the other, so also take the text with the bytes of each of these
+   groups reversed (`4c4c4544-0051-3610-...` and `44454c4c-5100-1036-...`), and use the smaller of the two texts.
+2. Otherwise, when the mainboard's serial number is usable: `wtf-pc-v1`, `board`, vendor, product, serial number. Windows:
+   `Manufacturer`, `Product`, `SerialNumber` of `Win32_BaseBoard`; Linux: `board_vendor`, `board_name`, `board_serial`. Of each
+   text: runs of white space become one space, trim, make it uppercase. Vendor and product may be empty.
+3. Otherwise the PC has no mark.
+
+**Placeholders count as empty**, as they are the same on thousands of PCs:
+
+- a UUID whose 16 bytes are all the same (all zeros, all F), `03000200-0400-0500-0006-000700080009`,
+  `12345678-1234-5678-90ab-cddeefaabbcc` and `01234567-89ab-cdef-0123-456789abcdef`. The first is compared after choosing the
+  smaller text: `00020003-0004-0005-0006-000700080009`;
+- a serial number that, with only its letters A to Z and digits kept, has fewer than 4 characters or the same one throughout, is
+  a part of `0123456789` or `1234567890`, or is one of `NONE`, `DEFAULTSTRING`, `TOBEFILLED`, `TOBEFILLEDBYOEM`, `SERIALNUMBER`
+  (also after `SYSTEM`, `BASEBOARD`, `BOARD` or `CHASSIS`), `NOTAPPLICABLE`, `NOTSPECIFIED`, `NOTAVAILABLE`, `NOTDEFINED`,
+  `NOTSET`, `UNKNOWN`, `INVALID`, `EMPTY`, `BLANK`, `NULL`, `UNDEFINED`, `OEM`.
+
+### Names
+
+A name that people give, and one that is continued, has 1 to 64 characters: letters, digits, `-`, `_` and `.`, and starts and
+ends with a letter or a digit. Letters of every language are allowed, those outside Unicode's basic plane are not. The system's
+own name is used as it is when nobody is asked, as before.
+
+Names are compared without regard to capitals to see whether one is taken. InfluxDB does tell them apart, so a PC that is
+continued keeps the stored spelling.
+
+The **proposed name** is the system's own when it is free (characters a name cannot have become hyphens; `pc` when nothing is
+left). Otherwise it is that name with a hyphen and the first four characters of the PC ID: `steamdeck-7f3a`. While that is
+taken too, it gets a fifth character, and so on. A long name is cut so that the result has 64 characters at most.
+
+### The decision
+
+"Running" means that values for a name arrived in the last 2 minutes; those of the install on this very PC do not count. A
+platform other than `windows` and `linux` counts as another one, and a registration without a usable name or ID does not count.
+
+| What setup finds | With somebody to ask | Unattended |
+|---|---|---|
+| the ID of this install, registered or not | goes on with its name | the same |
+| an install from before IDs, and nobody else registered its name | registers the name silently | the same |
+| the same hardware and platform | asks; "continue" preselected, unless that PC is running | continues, unless it is running |
+| the same, under several names | asks; the system's own name preselected, else the newest | continues the one with the system's own name, else stops |
+| the same hardware, another platform | asks; "keep them apart" preselected | stops |
+| the name registered by other hardware | asks; the proposed name preselected | stops |
+| data under the name that was never registered | asks; "continue" preselected when its CPU and GPU match and it is not running | stops |
+| a PC without a hardware mark, and other PCs in the database | lists them; "new" preselected | registers the name when it is free |
+| nothing of this | registers the system's own name | the same |
+
+- **Continuing** takes over the name and its ID, in the stored spelling.
+- **PCs are listed** with the one that sent or registered last first; of two with the same time, or none, by name (its UTF-16 code
+  units). Those with this platform come before the others.
+- **A given PC to continue** (`-ContinuePc`, `--continue-pc`) is continued whatever its hardware is, also while it is running
+  (setup says so). It must be in the database, registered or with data.
+- **A given name** (`-PcName`, `--pc-name`) is registered when it is free, and continued when this very PC had it. It never
+  takes another PC's name, or one with data that nobody registered: that stops, and says which option does.
+- **CPU and GPU match** when the data names at least one of them and none that differs, leaving out trademark signs, makers,
+  clock speed, core count and the words CPU, processor and graphics.
+- **A login that cannot read** leaves the database unchecked: setup says so, and goes on with the install's own name, a given
+  one, or the system's. `-ContinuePc` stops.
+- Two installs that both registered a name within the last 3 days share it. Setup says so at the next run and changes nothing.
 
 ## The collector
 
