@@ -129,7 +129,13 @@ space; the others store it.
 The tag `host` is the key of all data: the name people see in the dashboards. Two PCs with one name would mix their data, and a
 PC that is installed afresh would start again from nothing. So each install also has a hidden ID, and the database says whose
 name is whose. This section is the contract for every setup, on Windows and on Linux;
-[`tests/fixtures/pc-identity.json`](../tests/fixtures/pc-identity.json) holds its cases, and each setup passes all of them.
+[`tests/fixtures/pc-identity.json`](../tests/fixtures/pc-identity.json) holds its cases, and each setup passes all of them. The
+file's `schemaVersion` is raised whenever a rule, an answer or a field changes, and each setup's tests name the one they were made
+for, so a change is noticed.
+
+**Capitals and white space** mean those of ASCII everywhere in this section: only A to Z and a to z change into each other, and
+white space is the space, tab, line feed, carriage return, form feed and vertical tab. Every other character stays as it is and
+is compared as it is (an accented letter written as one character and as two are different). So all languages give one answer.
 
 ### The registration: `wtf_pc`
 
@@ -160,7 +166,8 @@ hexadecimal digits in lowercase) and `created` (integer: when it was made, in na
 
 - A setup that finds none makes one, writes it, and reads again after a moment (Windows: 1.5 seconds).
 - Of several keys the one with the smallest `created` is **the** key; of two made in the same nanosecond, the smaller text.
-  So installs that each made one at the same moment choose the same.
+  So installs that each made one at the same moment choose the same. A key in capitals is made lowercase first. One that is not
+  exactly 64 hexadecimal digits, or whose `created` is missing or negative, does not count.
 - New marks are made with the key. A PC is compared under **every** key in the database, so a mark made with the one that lost
   is still found.
 - Each install writes the key again together with its registration, with the same `created`, so it does not expire either.
@@ -174,8 +181,11 @@ hexadecimal digits in lowercase) and `created` (integer: when it was made, in na
    groups reversed (`4c4c4544-0051-3610-...` and `44454c4c-5100-1036-...`), and use the smaller of the two texts.
 2. Otherwise, when the mainboard's serial number is usable: `wtf-pc-v1`, `board`, vendor, product, serial number. Windows:
    `Manufacturer`, `Product`, `SerialNumber` of `Win32_BaseBoard`; Linux: `board_vendor`, `board_name`, `board_serial`. Of each
-   text: runs of white space become one space, trim, make it uppercase. Vendor and product may be empty.
+   text: runs of white space become one space, trim, make a to z uppercase (`ß` and `é` stay). Vendor and product may be empty.
 3. Otherwise the PC has no mark.
+
+**No mark says nothing.** When a registration or this PC has none (or something that is not exactly 64 hexadecimal digits in
+lowercase), nobody can tell whether the hardware is the same: it is neither the same nor another PC.
 
 **Placeholders count as empty**, as they are the same on thousands of PCs:
 
@@ -190,45 +200,101 @@ hexadecimal digits in lowercase) and `created` (integer: when it was made, in na
 ### Names
 
 A name that people give, and one that is continued, has 1 to 64 characters: letters, digits, `-`, `_` and `.`, and starts and
-ends with a letter or a digit. Letters of every language are allowed, those outside Unicode's basic plane are not. The system's
-own name is used as it is when nobody is asked, as before.
+ends with a letter or a digit. Letters and digits of every language are allowed: Unicode's classes L (letters), M (combining
+marks, such as the accent in `e` + U+0301) and N (numbers, also `²` and `Ⅷ`), within the basic plane (up to U+FFFF). A name
+starts with one of L or N, and ends with one of L, M or N. The system's own name is used as it is when nobody is asked, as before,
+and so is the name of an install that is there.
 
-Names are compared without regard to capitals to see whether one is taken. InfluxDB does tell them apart, so a PC that is
-continued keeps the stored spelling.
+InfluxDB tells capitals apart, and two accented letters that only look the same. Setup does so too for an install that is
+there: only the exact spelling is its name. A **new** name, and a proposed one, is also taken when it differs from a known one in
+capitals only. A PC that is continued keeps the stored spelling.
 
-The **proposed name** is the system's own when it is free (characters a name cannot have become hyphens; `pc` when nothing is
-left). Otherwise it is that name with a hyphen and the first four characters of the PC ID: `steamdeck-7f3a`. While that is
-taken too, it gets a fifth character, and so on. A long name is cut so that the result has 64 characters at most.
+The **proposed name** is the system's own when it is free (each character a name cannot have becomes a hyphen, one outside the basic
+plane a single one; then everything that cannot start or end a name is cut off; `pc` when nothing is left). Otherwise it is that
+name with a hyphen and the first four characters of the PC ID: `steamdeck-7f3a`. While that is taken too, it gets a fifth
+character, and so on. A long name is cut so that the result has 64 characters at most.
+
+### What is shown
+
+Whoever can write to the database can put any text into it, and a setup runs with administrator rights. Before people see
+`model`, or a CPU or GPU of the data, runs of white space, control and format characters (Unicode's classes C and Z) become one
+space, and the text is trimmed and cut at 120 characters. `platform` is shown as Windows, Linux or "another system".
 
 ### The decision
 
-"Running" means that values for a name arrived in the last 2 minutes; those of the install on this very PC do not count. A
-platform other than `windows` and `linux` counts as another one, and a registration without a usable name or ID does not count.
+"Running" means that values for a name arrived in the last 2 minutes; those under the name of the install on this very PC do not
+count. A platform other than `windows` and `linux` counts as another one, and a registration without a usable name or ID does not
+count: its name counts only when there is data under it. Times are compared in whole microseconds.
 
 | What setup finds | With somebody to ask | Unattended |
 |---|---|---|
 | the ID of this install, registered or not | goes on with its name | the same |
-| an install from before IDs, and nobody else registered its name | registers the name silently | the same |
+| an install from before IDs, and nobody registered exactly its name | registers the name silently | the same |
+| the same, and this very PC registered it (an ID that was lost) | goes on with that ID | the same |
 | the same hardware and platform | asks; "continue" preselected, unless that PC is running | continues, unless it is running |
 | the same, under several names | asks; the system's own name preselected, else the newest | continues the one with the system's own name, else stops |
 | the same hardware, another platform | asks; "keep them apart" preselected | stops |
-| the name registered by other hardware | asks; the proposed name preselected | stops |
+| the name registered by other hardware (both have a mark, and they differ) | asks; the proposed name preselected | stops |
+| the name registered, and no mark on one side | asks; "continue" preselected when CPU and GPU and the platform match and it is not running | stops |
 | data under the name that was never registered | asks; "continue" preselected when its CPU and GPU match and it is not running | stops |
-| a PC without a hardware mark, and other PCs in the database | lists them; "new" preselected | registers the name when it is free |
+| a PC without a hardware mark, and other PCs in the database | lists them too; "new" preselected | registers the name when it is free |
 | nothing of this | registers the system's own name | the same |
+| the look-up failed, and no install is here | asks for a name; the proposed name preselected | stops, and says why |
 
-- **Continuing** takes over the name and its ID, in the stored spelling.
+- **An install that has its ID** never stops. Setup warns when another ID registered exactly its name in the last 3 days, or when
+  only other IDs did: both mix their data.
+- **An ID without an install** (kept from an install that failed after it registered) goes on with the name that ID registered,
+  the one that sent or registered last of several. When the database does not know it, the PC is a new one with that ID.
+- **Continuing** takes over the name and its ID, in the stored spelling. Of several IDs of one name the one registered last counts, and
+  of two registered at the same time the smaller one.
 - **PCs are listed** with the one that sent or registered last first; of two with the same time, or none, by name (its UTF-16 code
-  units). Those with this platform come before the others.
+  units). Those with this platform come before the others, and PCs of the name that was looked for before all others, the exact
+  spelling first.
 - **A given PC to continue** (`-ContinuePc`, `--continue-pc`) is continued whatever its hardware is, also while it is running
-  (setup says so). It must be in the database, registered or with data.
-- **A given name** (`-PcName`, `--pc-name`) is registered when it is free, and continued when this very PC had it. It never
-  takes another PC's name, or one with data that nobody registered: that stops, and says which option does.
-- **CPU and GPU match** when the data names at least one of them and none that differs, leaving out trademark signs, makers,
-  clock speed, core count and the words CPU, processor and graphics.
+  (setup says so). It must be in the database, registered or with data. Capitals do not matter, unless the database has the name in
+  several spellings and none is the one given: that stops.
+- **A given name** (`-PcName`, `--pc-name`) is registered when it is free. It is continued when this PC had it: when its own ID
+  registered it, or when the same hardware and platform did and is not running. It never takes another PC's name, or one that
+  nobody can tell about: that stops, and says which option does.
+- **CPU and GPU match** when at least one of them is named and none differs. Data names them by themselves; of a registration's `model`,
+  each part between semicolons has to be this PC's CPU or GPU. Names are compared in this order: make them lowercase; `(r)`, `(tm)`,
+  `(c)` and every character outside ASCII become a space; cut off ` @` and what follows, and the words `with radeon` and what
+  follows; take out the core count (`8-core`); then compare the words of a to z, 0 to 9 and `.` that are left, without `amd`, `ati`,
+  `intel`, `nvidia`, `corporation`, `cpu`, `processor` and `graphics`.
 - **A login that cannot read** leaves the database unchecked: setup says so, and goes on with the install's own name, a given
   one, or the system's. `-ContinuePc` stops.
-- Two installs that both registered a name within the last 3 days share it. Setup says so at the next run and changes nothing.
+- **A look-up that failed** although the login can read is tried once more. An install that is there goes on, with a warning, and so
+  does a given name. A new one without somebody to ask, and `-ContinuePc`, stop.
+
+### The answer
+
+The fixture's cases give what is known here and what the database holds, and name these fields of the answer:
+
+| Field | What it says |
+|---|---|
+| `action` | `keep` (go on with the install's name and ID), `register` (write this name with this ID), `continue` (take over this name and ID), `ask`, `stop` |
+| `reason` | see below |
+| `name`, `id` | what this PC's data gets; with `ask` and `stop`: the proposed name, and the ID it would get |
+| `options` | with `ask` and `stop`: the names of the PCs that can be continued, in the order in which they are listed |
+| `selected` | with `ask`: the preselected one of `options`; null: the new name |
+| `running` | the names among `options`, or the one that is continued, that are running |
+| `checked` | false when the database was not searched |
+| `shared` | with `keep`: another ID registers this name too (see above) |
+
+| `reason` | |
+|---|---|
+| `own-id` | the ID of this install, or one of its names |
+| `upgrade` | an install from before IDs registers its name |
+| `new` | the database knows neither this PC nor its name |
+| `given` | the name or PC was given |
+| `same-hardware`, `other-platform`, `no-hardware-id` | as in the table |
+| `name-taken` | registered by other hardware |
+| `unregistered-data` | the name is in the database, and nobody can tell whose it is: never registered, or registered with no mark on one side |
+| `still-running`, `several` | the same hardware, and why it is not continued unattended |
+| `not-found` | the PC to continue is not in the database, or in several spellings; `options`: those that are |
+| `bad-name` | the given name is not allowed |
+| `not-checked` | no login can read the database |
+| `look-up-failed` | the login can read, and the look-up failed |
 
 ## The collector
 

@@ -1,9 +1,9 @@
 {
-  "about": "Test cases for the PC names and IDs of docs/data-model.md (Which PC is this). Every setup, Windows and Linux, must pass all of them. hardwareMarks.board: vendor, product, serial number. A name that names.refused lists is left out when the database holds it. Made-up data.",
-  "schemaVersion": 1,
+  "about": "Test cases for the PC names and IDs of docs/data-model.md (Which PC is this). Every setup, Windows and Linux, must pass all of them, and checks schemaVersion: it is raised whenever a rule, an answer or a field here changes. hardwareMarks.board: vendor, product, serial number. A name that names.refused lists is left out when the database holds it. models: recorded.cpu and recorded.gpu from the data, or recorded.model of a registration. shownTexts: what people see of a text in the database. database.failed: the login can read, and the look-up failed all the same. Made-up data.",
+  "schemaVersion": 2,
   "names": {
-    "allowed": ["steamdeck", "deck-oled", "GAMING-PC", "PC_1", "pc.home.lan", "7f3a", "a", "M\u00dcLLER-PC", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],
-    "refused": ["", " ", "deck oled", " deck", "deck ", "-deck", "deck-", ".deck", "deck_", "a,b", "a=b", "a\"b", "a'b", "a\\b", "a/b", "a\nb", "a\tb", "a$b", "a*b", "a{b}", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "deck\ud83c\udfae", "\u00a0deck"],
+    "allowed": ["steamdeck", "deck-oled", "GAMING-PC", "PC_1", "pc.home.lan", "7f3a", "a", "M\u00dcLLER-PC", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "PC-e\u0301", "PC\u00b2", "\u2167-PC", "stra\u00dfe"],
+    "refused": ["", " ", "deck oled", " deck", "deck ", "-deck", "deck-", ".deck", "deck_", "a,b", "a=b", "a\"b", "a'b", "a\\b", "a/b", "a\nb", "a\tb", "a$b", "a*b", "a{b}", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "deck\ud83c\udfae", "\u00a0deck", "\u0301PC", "deck\n", "PC\u200d1", "\ud835\udc00-PC", "PC-\ud835\udc00"],
     "proposed": [
       {"name": "steamdeck", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "taken": ["steamdeck"], "expected": "steamdeck-7f3a"},
       {"name": "steamdeck", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "taken": ["STEAMDECK", "Steamdeck-7F3A"], "expected": "steamdeck-7f3ac"},
@@ -12,7 +12,14 @@
       {"name": "my deck!", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "taken": ["my-deck"], "expected": "my-deck-7f3a"},
       {"name": "***", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "taken": [], "expected": "pc"},
       {"name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "taken": ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"], "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-7f3a"},
-      {"name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-abcde", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "taken": ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-abcde"], "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-7f3a"}
+      {"name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-abcde", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "taken": ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-abcde"], "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-7f3a"},
+      {"name": "my\ud83c\udfaedeck", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "taken": [], "expected": "my-deck"},
+      {"name": "stra\u00dfe", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "taken": ["STRASSE"], "expected": "stra\u00dfe"},
+      {"name": "stra\u00dfe", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "taken": ["STRA\u00dfE"], "expected": "stra\u00dfe-7f3a"},
+      {"name": "\u00e4pc", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "taken": ["\u00c4PC"], "expected": "\u00e4pc"},
+      {"name": "PC-\u00e9", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "taken": ["PC-e\u0301"], "expected": "PC-\u00e9"},
+      {"name": "\ud83c\udfae\ud83c\udfae\ud83c\udfaedeck", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "taken": [], "expected": "deck"},
+      {"name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ud83c\udfaeab", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "taken": [], "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-a"}
     ]
   },
   "hardwareMarks": [
@@ -52,7 +59,11 @@
     {"name": "no usable ID at all: the serial number is '00000000'", "key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "systemUuid": "", "board": ["Example Boards Inc.", "X1-E", "00000000"], "message": null, "mark": null},
     {"name": "no usable ID at all: the serial number is 'XXXXXXXX'", "key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "systemUuid": "", "board": ["Example Boards Inc.", "X1-E", "XXXXXXXX"], "message": null, "mark": null},
     {"name": "no usable ID at all: the serial number is '........'", "key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "systemUuid": "", "board": ["Example Boards Inc.", "X1-E", "........"], "message": null, "mark": null},
-    {"name": "no usable ID at all: the serial number is 'A1'", "key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "systemUuid": "", "board": ["Example Boards Inc.", "X1-E", "A1"], "message": null, "mark": null}
+    {"name": "no usable ID at all: the serial number is 'A1'", "key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "systemUuid": "", "board": ["Example Boards Inc.", "X1-E", "A1"], "message": null, "mark": null},
+    {"name": "the mainboard's texts: only the letters a to z become capitals", "key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "systemUuid": "", "board": ["Stra\u00dfe \u00e9lan Boards", "x1-\u00fc", "example-0001"], "message": "wtf-pc-v1\nboard\nSTRA\u00dfE \u00e9LAN BOARDS\nX1-\u00fc\nEXAMPLE-0001", "mark": "9bb717ab9599f55bc39bd84d7aea03a8d531fd21f62948df1b22097eee3e7e6e"},
+    {"name": "the mainboard's texts: a no-break space is no white space", "key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "systemUuid": "", "board": ["Example\u00a0Boards", "X1-E", "\u00a0EXAMPLE-0001"], "message": "wtf-pc-v1\nboard\nEXAMPLE\u00a0BOARDS\nX1-E\n\u00a0EXAMPLE-0001", "mark": "338e7323d594b10f1436b8a2ab91c1455475564b13ad8da2a3edc1294e2f7166"},
+    {"name": "spaces, tabs and line breaks around a UUID do not count", "key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "systemUuid": "\t4c4c4544-0051-3610-8052-b4c04f4d3132\r\n", "board": ["", "", ""], "message": "wtf-pc-v1\nuuid\n44454c4c-5100-1036-8052-b4c04f4d3132", "mark": "89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"},
+    {"name": "no usable ID at all: a serial number without the letters A to Z and digits", "key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "systemUuid": "", "board": ["Example Boards Inc.", "X1-E", "\u00c4\u00d6\u00dc\u00c4\u00d6\u00dc"], "message": null, "mark": null}
   ],
   "keys": [
     {"name": "none yet", "points": [], "key": null, "all": []},
@@ -61,7 +72,8 @@
     {"name": "in the very same nanosecond: the smaller one", "points": [{"key": "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f", "created": 1000}, {"key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "created": 1000}], "key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "all": ["00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f"]},
     {"name": "written again every day, with the time it was made", "points": [{"key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "created": 1000}, {"key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "created": 1000}, {"key": "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f", "created": 2000}], "key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "all": ["00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f"]},
     {"name": "one key with two times: the earlier", "points": [{"key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "created": 5000}, {"key": "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f", "created": 2000}, {"key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "created": 1000}], "key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "all": ["00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f"]},
-    {"name": "what is no key is left out", "points": [{"key": "abc", "created": 1}, {"key": "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f", "created": null}, {"key": "F0E1D2C3B4A5968778695A4B3C2D1E0FF0E1D2C3B4A5968778695A4B3C2D1E0F", "created": 3000}, {"key": null, "created": 5}, {"key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "created": -1}], "key": "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f", "all": ["f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f"]}
+    {"name": "what is no key is left out", "points": [{"key": "abc", "created": 1}, {"key": "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f", "created": null}, {"key": "F0E1D2C3B4A5968778695A4B3C2D1E0FF0E1D2C3B4A5968778695A4B3C2D1E0F", "created": 3000}, {"key": null, "created": 5}, {"key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "created": -1}], "key": "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f", "all": ["f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f"]},
+    {"name": "a key with a line break at its end is none", "points": [{"key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\n", "created": 1}, {"key": "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f", "created": 3000}], "key": "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f", "all": ["f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f"]}
   ],
   "models": [
     {"here": {"cpu": "AMD Ryzen 7 9800X3D 8-Core Processor", "gpu": "NVIDIA GeForce RTX 5090"}, "recorded": {"cpu": "AMD Ryzen 7 9800X3D", "gpu": "GeForce RTX 5090"}, "same": true},
@@ -69,7 +81,28 @@
     {"here": {"cpu": "AMD Ryzen 7 5700G with Radeon Graphics", "gpu": "AMD Radeon Graphics"}, "recorded": {"cpu": "AMD Ryzen 7 5700G", "gpu": null}, "same": true},
     {"here": {"cpu": "AMD Ryzen 7 9800X3D", "gpu": "NVIDIA GeForce RTX 5090"}, "recorded": {"cpu": "AMD Ryzen 7 9700X", "gpu": "NVIDIA GeForce RTX 5090"}, "same": false},
     {"here": {"cpu": "AMD Ryzen 7 9800X3D", "gpu": "NVIDIA GeForce RTX 5090"}, "recorded": {"cpu": null, "gpu": null}, "same": false},
-    {"here": {"cpu": null, "gpu": "NVIDIA GeForce RTX 5090"}, "recorded": {"cpu": "AMD Ryzen 7 9800X3D", "gpu": "NVIDIA GeForce RTX 5090"}, "same": false}
+    {"here": {"cpu": null, "gpu": "NVIDIA GeForce RTX 5090"}, "recorded": {"cpu": "AMD Ryzen 7 9800X3D", "gpu": "NVIDIA GeForce RTX 5090"}, "same": false},
+    {"here": {"cpu": "AMD Ryzen 7 9800X3D 8-Core Processor", "gpu": "NVIDIA GeForce RTX 5090"}, "recorded": {"model": "AMD Ryzen 7 9800X3D; NVIDIA GeForce RTX 5090"}, "same": true},
+    {"here": {"cpu": "AMD Ryzen 7 9800X3D", "gpu": "NVIDIA GeForce RTX 5090"}, "recorded": {"model": "AMD Ryzen 7 9800X3D"}, "same": true},
+    {"here": {"cpu": "AMD Ryzen 7 9800X3D", "gpu": "NVIDIA GeForce RTX 5090"}, "recorded": {"model": "NVIDIA GeForce RTX 5090"}, "same": true},
+    {"here": {"cpu": "AMD Ryzen 7 9800X3D", "gpu": "NVIDIA GeForce RTX 5090"}, "recorded": {"model": ""}, "same": false},
+    {"here": {"cpu": "AMD Ryzen 7 9800X3D", "gpu": "NVIDIA GeForce RTX 5090"}, "recorded": {"model": " ; "}, "same": false},
+    {"here": {"cpu": "AMD Ryzen 7 9800X3D", "gpu": "NVIDIA GeForce RTX 5090"}, "recorded": {"model": "AMD Ryzen 7 9800X3D; GeForce RTX 4090"}, "same": false},
+    {"here": {"cpu": "AMD Ryzen 7 5700G with Radeon Graphics", "gpu": "AMD Radeon Graphics"}, "recorded": {"model": "AMD Ryzen 7 5700G with Radeon Vega Graphics"}, "same": true},
+    {"here": {"cpu": null, "gpu": null}, "recorded": {"model": "AMD Ryzen 7 9800X3D"}, "same": false},
+    {"here": {"cpu": "Intel\u00ae Core\u2122 i7-9700K CPU @ 3.60GHz", "gpu": null}, "recorded": {"cpu": "Intel(R) Core(TM) i7-9700K", "gpu": null}, "same": true}
+  ],
+  "shownTexts": [
+    {"text": "AMD Ryzen 7 9800X3D; NVIDIA GeForce RTX 5090", "expected": "AMD Ryzen 7 9800X3D; NVIDIA GeForce RTX 5090"},
+    {"text": "", "expected": ""},
+    {"text": "  two\u00a0 spaces\t ", "expected": "two spaces"},
+    {"text": "A\u001b[2J\u001b[1;1H\u001b]0;title\u0007All is well", "expected": "A [2J [1;1H ]0;title All is well"},
+    {"text": "line\r\nFAKE-PC: last seen now\u2028and\u2029more\u0085", "expected": "line FAKE-PC: last seen now and more"},
+    {"text": "left\u202eright\u200b", "expected": "left right"},
+    {"text": "GPU \ud83c\udfae 5", "expected": "GPU 5"},
+    {"text": "M\u00fcller \u00a9", "expected": "M\u00fcller \u00a9"},
+    {"text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx yy", "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},
+    {"text": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy", "expected": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"}
   ],
   "decisions": [
     {
@@ -200,7 +233,7 @@
     },
     {
       "row": "own-id",
-      "name": "its own ID, but another PC took the name meanwhile",
+      "name": "its own ID, and only another PC has registered the name: goes on, and says so",
       "here": {"id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "name": "TEST-DECK-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
       "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
       "database": {
@@ -212,11 +245,11 @@
           {"host": "TEST-DECK-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
         ]
       },
-      "expected": {"action": "ask", "reason": "name-taken", "name": "TEST-DECK-PC-1f0e", "id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+      "expected": {"action": "keep", "reason": "own-id", "name": "TEST-DECK-PC", "id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "options": [], "selected": null, "running": [], "checked": true, "shared": true}
     },
     {
       "row": "own-id",
-      "name": "its own ID, but another PC took the name meanwhile",
+      "name": "its own ID, and only another PC has registered the name: goes on, and says so",
       "here": {"id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "name": "TEST-DECK-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
       "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
       "database": {
@@ -228,7 +261,7 @@
           {"host": "TEST-DECK-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
         ]
       },
-      "expected": {"action": "stop", "reason": "name-taken", "name": "TEST-DECK-PC-1f0e", "id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+      "expected": {"action": "keep", "reason": "own-id", "name": "TEST-DECK-PC", "id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "options": [], "selected": null, "running": [], "checked": true, "shared": true}
     },
     {
       "row": "own-id",
@@ -871,8 +904,8 @@
       "expected": {"action": "ask", "reason": "name-taken", "name": "GAMING-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["gaming-pc"], "selected": null, "running": [], "checked": true, "shared": false}
     },
     {
-      "row": "name-taken",
-      "name": "registered without a hardware mark: other hardware as far as anyone can tell",
+      "row": "unknown-hardware",
+      "name": "registered without a hardware mark: nobody can tell",
       "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
       "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
       "database": {
@@ -884,7 +917,7 @@
           {"host": "TEST-DECK-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
         ]
       },
-      "expected": {"action": "stop", "reason": "name-taken", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+      "expected": {"action": "stop", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
     },
     {
       "row": "unregistered-data",
@@ -1122,7 +1155,7 @@
           {"host": "TEST-DECK-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
         ]
       },
-      "expected": {"action": "stop", "reason": "name-taken", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+      "expected": {"action": "stop", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
     },
     {
       "row": "no-hardware-id",
@@ -1140,7 +1173,7 @@
           {"host": "TEST-OLED-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
         ]
       },
-      "expected": {"action": "ask", "reason": "name-taken", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC", "TEST-OLED-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+      "expected": {"action": "ask", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC", "TEST-OLED-PC"], "selected": "TEST-DECK-PC", "running": [], "checked": true, "shared": false}
     },
     {
       "row": "no-hardware-id",
@@ -2089,6 +2122,926 @@
         ]
       },
       "expected": {"action": "register", "reason": "new", "name": "my deck!", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "own-id",
+      "name": "its own ID, and another PC registered the name long ago (attended)",
+      "here": {"id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "name": "TEST-DECK-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-02T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "keep", "reason": "own-id", "name": "TEST-DECK-PC", "id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "options": [], "selected": null, "running": [], "checked": true, "shared": true}
+    },
+    {
+      "row": "own-id",
+      "name": "its own ID, and another PC registered the name long ago (unattended)",
+      "here": {"id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "name": "TEST-DECK-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-02T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "keep", "reason": "own-id", "name": "TEST-DECK-PC", "id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "options": [], "selected": null, "running": [], "checked": true, "shared": true}
+    },
+    {
+      "row": "own-id",
+      "name": "its own ID, and another PC has the name in other capitals: another name (attended)",
+      "here": {"id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "name": "TEST-DECK-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "test-deck-pc", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "test-deck-pc", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "test-deck-pc", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null},
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "keep", "reason": "own-id", "name": "TEST-DECK-PC", "id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "own-id",
+      "name": "its own ID, and another PC has the name in other capitals: another name (unattended)",
+      "here": {"id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "name": "TEST-DECK-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "test-deck-pc", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "test-deck-pc", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "test-deck-pc", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null},
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "keep", "reason": "own-id", "name": "TEST-DECK-PC", "id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "own-id",
+      "name": "an ID kept without an install, which the database does not know: a new PC with that ID (attended)",
+      "here": {"id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [],
+        "names": []
+      },
+      "expected": {"action": "register", "reason": "new", "name": "TEST-DECK-PC", "id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "own-id",
+      "name": "an ID kept without an install, which the database does not know: a new PC with that ID (unattended)",
+      "here": {"id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [],
+        "names": []
+      },
+      "expected": {"action": "register", "reason": "new", "name": "TEST-DECK-PC", "id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "own-id",
+      "name": "the same, and another PC has the name (attended)",
+      "here": {"id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "ask", "reason": "name-taken", "name": "TEST-DECK-PC-1f0e", "id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "own-id",
+      "name": "the same, and another PC has the name (unattended)",
+      "here": {"id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "stop", "reason": "name-taken", "name": "TEST-DECK-PC-1f0e", "id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "upgrade",
+      "name": "another PC has the name in other capitals: both go on (attended)",
+      "here": {"id": null, "name": "gaming-pc", "systemName": "gaming-pc", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "windows", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "GAMING-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "windows", "os_name": "GAMING-PC", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "GAMING-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null},
+          {"host": "gaming-pc", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "register", "reason": "upgrade", "name": "gaming-pc", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "upgrade",
+      "name": "another PC has the name in other capitals: both go on (unattended)",
+      "here": {"id": null, "name": "gaming-pc", "systemName": "gaming-pc", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "windows", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "GAMING-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "windows", "os_name": "GAMING-PC", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "GAMING-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null},
+          {"host": "gaming-pc", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "register", "reason": "upgrade", "name": "gaming-pc", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "upgrade",
+      "name": "this very PC is registered in other capitals: a name of its own all the same (attended)",
+      "here": {"id": null, "name": "gaming-pc", "systemName": "gaming-pc", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "windows", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "GAMING-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "windows", "os_name": "GAMING-PC", "hardware": "89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "GAMING-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null},
+          {"host": "gaming-pc", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "register", "reason": "upgrade", "name": "gaming-pc", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "upgrade",
+      "name": "this very PC is registered in other capitals: a name of its own all the same (unattended)",
+      "here": {"id": null, "name": "gaming-pc", "systemName": "gaming-pc", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "windows", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "GAMING-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "windows", "os_name": "GAMING-PC", "hardware": "89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "GAMING-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null},
+          {"host": "gaming-pc", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "register", "reason": "upgrade", "name": "gaming-pc", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "upgrade",
+      "name": "registered without a hardware mark, the same CPU and GPU: its own values do not count as running (attended)",
+      "here": {"id": null, "name": "TEST-DECK-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": "", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "ask", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": "TEST-DECK-PC", "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "upgrade",
+      "name": "registered without a hardware mark, the same CPU and GPU: its own values do not count as running (unattended)",
+      "here": {"id": null, "name": "TEST-DECK-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": "", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "stop", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "upgrade",
+      "name": "registered by the other system of this very PC (attended)",
+      "here": {"id": null, "name": "TEST-DECK-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "windows", "os_name": "TEST-DECK-PC", "hardware": "89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "ask", "reason": "other-platform", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "upgrade",
+      "name": "registered by the other system of this very PC (unattended)",
+      "here": {"id": null, "name": "TEST-DECK-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "windows", "os_name": "TEST-DECK-PC", "hardware": "89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "stop", "reason": "other-platform", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "unknown-hardware",
+      "name": "registered without a hardware mark, the same CPU and GPU (attended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": "", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "ask", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": "TEST-DECK-PC", "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "unknown-hardware",
+      "name": "registered without a hardware mark, the same CPU and GPU (unattended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": "", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "stop", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "unknown-hardware",
+      "name": "registered without a hardware mark, another CPU (attended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": null, "model": "AMD Custom APU 0932; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "ask", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "unknown-hardware",
+      "name": "registered without a hardware mark, another CPU (unattended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": null, "model": "AMD Custom APU 0932; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "stop", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "unknown-hardware",
+      "name": "registered without a hardware mark and without CPU and GPU",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": "", "model": "", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "ask", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "unknown-hardware",
+      "name": "registered without a hardware mark, with the GPU only",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": "", "model": "AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "ask", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": "TEST-DECK-PC", "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "unknown-hardware",
+      "name": "registered without a hardware mark, the same CPU and GPU, still sending (attended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": "", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "ask", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": null, "running": ["TEST-DECK-PC"], "checked": true, "shared": false}
+    },
+    {
+      "row": "unknown-hardware",
+      "name": "registered without a hardware mark, the same CPU and GPU, still sending (unattended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": "", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "stop", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": null, "running": ["TEST-DECK-PC"], "checked": true, "shared": false}
+    },
+    {
+      "row": "unknown-hardware",
+      "name": "registered without a hardware mark, by another system (attended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "windows", "os_name": "TEST-DECK-PC", "hardware": "", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "ask", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "unknown-hardware",
+      "name": "registered without a hardware mark, by another system (unattended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "windows", "os_name": "TEST-DECK-PC", "hardware": "", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "stop", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "unknown-hardware",
+      "name": "registered without a hardware mark, in other capitals (attended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "test-deck-pc", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "test-deck-pc", "hardware": "", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "test-deck-pc", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "ask", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["test-deck-pc"], "selected": "test-deck-pc", "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "unknown-hardware",
+      "name": "registered without a hardware mark, in other capitals (unattended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "test-deck-pc", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "test-deck-pc", "hardware": "", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "test-deck-pc", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "stop", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["test-deck-pc"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "unknown-hardware",
+      "name": "in both spellings: the exact one first, registered or not",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "test-deck-pc", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "test-deck-pc", "hardware": "", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "test-deck-pc", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null},
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-01-02T12:00:00Z", "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"}
+        ]
+      },
+      "expected": {"action": "ask", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC", "test-deck-pc"], "selected": "TEST-DECK-PC", "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "unknown-hardware",
+      "name": "this PC has no hardware mark, the other one has (attended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": [], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0932; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "ask", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "unknown-hardware",
+      "name": "this PC has no hardware mark, the other one has (unattended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": [], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0932; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "stop", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "not-readable",
+      "name": "the look-up failed, a new PC (attended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": false, "failed": true,
+        "registrations": [],
+        "names": []
+      },
+      "expected": {"action": "ask", "reason": "look-up-failed", "name": "TEST-DECK-PC", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": false, "shared": false}
+    },
+    {
+      "row": "not-readable",
+      "name": "the look-up failed, a new PC (unattended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": false, "failed": true,
+        "registrations": [],
+        "names": []
+      },
+      "expected": {"action": "stop", "reason": "look-up-failed", "name": "TEST-DECK-PC", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": false, "shared": false}
+    },
+    {
+      "row": "not-readable",
+      "name": "the look-up failed, an install that is there: as it was (attended)",
+      "here": {"id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "name": "TEST-OLED-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": false, "failed": true,
+        "registrations": [],
+        "names": []
+      },
+      "expected": {"action": "keep", "reason": "not-checked", "name": "TEST-OLED-PC", "id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "options": [], "selected": null, "running": [], "checked": false, "shared": false}
+    },
+    {
+      "row": "not-readable",
+      "name": "the look-up failed, an install that is there: as it was (unattended)",
+      "here": {"id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "name": "TEST-OLED-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": false, "failed": true,
+        "registrations": [],
+        "names": []
+      },
+      "expected": {"action": "keep", "reason": "not-checked", "name": "TEST-OLED-PC", "id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "options": [], "selected": null, "running": [], "checked": false, "shared": false}
+    },
+    {
+      "row": "not-readable",
+      "name": "the look-up failed, an install from before (attended)",
+      "here": {"id": null, "name": "TEST-DECK-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": false, "failed": true,
+        "registrations": [],
+        "names": []
+      },
+      "expected": {"action": "register", "reason": "not-checked", "name": "TEST-DECK-PC", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": false, "shared": false}
+    },
+    {
+      "row": "not-readable",
+      "name": "the look-up failed, an install from before (unattended)",
+      "here": {"id": null, "name": "TEST-DECK-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": false, "failed": true,
+        "registrations": [],
+        "names": []
+      },
+      "expected": {"action": "register", "reason": "not-checked", "name": "TEST-DECK-PC", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": false, "shared": false}
+    },
+    {
+      "row": "not-readable",
+      "name": "the look-up failed, a name that is given (attended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": "TEST-OLED-PC", "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": false, "failed": true,
+        "registrations": [],
+        "names": []
+      },
+      "expected": {"action": "register", "reason": "not-checked", "name": "TEST-OLED-PC", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": false, "shared": false}
+    },
+    {
+      "row": "not-readable",
+      "name": "the look-up failed, a name that is given (unattended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": "TEST-OLED-PC", "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": false, "failed": true,
+        "registrations": [],
+        "names": []
+      },
+      "expected": {"action": "register", "reason": "not-checked", "name": "TEST-OLED-PC", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": false, "shared": false}
+    },
+    {
+      "row": "not-readable",
+      "name": "the look-up failed, continuing needs a look (attended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": "TEST-OLED-PC"}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": false, "failed": true,
+        "registrations": [],
+        "names": []
+      },
+      "expected": {"action": "stop", "reason": "look-up-failed", "name": "TEST-DECK-PC", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": false, "shared": false}
+    },
+    {
+      "row": "not-readable",
+      "name": "the look-up failed, continuing needs a look (unattended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": "TEST-OLED-PC"}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": false, "failed": true,
+        "registrations": [],
+        "names": []
+      },
+      "expected": {"action": "stop", "reason": "look-up-failed", "name": "TEST-DECK-PC", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": false, "shared": false}
+    },
+    {
+      "row": "pc-name",
+      "name": "the name it has, which only another PC registered (attended)",
+      "here": {"id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "name": "TEST-LCD-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": "TEST-LCD-PC", "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-LCD-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-LCD-PC", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-LCD-PC", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "keep", "reason": "own-id", "name": "TEST-LCD-PC", "id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "options": [], "selected": null, "running": [], "checked": true, "shared": true}
+    },
+    {
+      "row": "pc-name",
+      "name": "the name it has, which only another PC registered (unattended)",
+      "here": {"id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "name": "TEST-LCD-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": "TEST-LCD-PC", "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-LCD-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-LCD-PC", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-LCD-PC", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "keep", "reason": "own-id", "name": "TEST-LCD-PC", "id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "options": [], "selected": null, "running": [], "checked": true, "shared": true}
+    },
+    {
+      "row": "pc-name",
+      "name": "the name it has, never registered, and another PC has it in other capitals (attended)",
+      "here": {"id": null, "name": "TEST-LCD-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": "TEST-LCD-PC", "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "test-lcd-pc", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "test-lcd-pc", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "test-lcd-pc", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null},
+          {"host": "TEST-LCD-PC", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "register", "reason": "given", "name": "TEST-LCD-PC", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "pc-name",
+      "name": "the name it has, never registered, and another PC has it in other capitals (unattended)",
+      "here": {"id": null, "name": "TEST-LCD-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": "TEST-LCD-PC", "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "test-lcd-pc", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "test-lcd-pc", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "test-lcd-pc", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null},
+          {"host": "TEST-LCD-PC", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "register", "reason": "given", "name": "TEST-LCD-PC", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "pc-name",
+      "name": "the name it has, registered by this very PC: its own values do not count as running (attended)",
+      "here": {"id": null, "name": "TEST-LCD-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": "TEST-LCD-PC", "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-LCD-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-LCD-PC", "hardware": "89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-LCD-PC", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "continue", "reason": "same-hardware", "name": "TEST-LCD-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "pc-name",
+      "name": "the name it has, registered by this very PC: its own values do not count as running (unattended)",
+      "here": {"id": null, "name": "TEST-LCD-PC", "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": "TEST-LCD-PC", "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-LCD-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-LCD-PC", "hardware": "89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-LCD-PC", "lastSeen": "2027-02-01T11:59:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "continue", "reason": "same-hardware", "name": "TEST-LCD-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "pc-name",
+      "name": "a name registered without a hardware mark (attended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": "TEST-LCD-PC", "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-LCD-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-LCD-PC", "hardware": "", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-LCD-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "stop", "reason": "unregistered-data", "name": "TEST-LCD-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-LCD-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "pc-name",
+      "name": "a name registered without a hardware mark (unattended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": "TEST-LCD-PC", "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-LCD-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-LCD-PC", "hardware": "", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-LCD-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "stop", "reason": "unregistered-data", "name": "TEST-LCD-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-LCD-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "pc-name",
+      "name": "a name of the other system of this very PC (attended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": "TEST-LCD-PC", "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-LCD-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "windows", "os_name": "TEST-LCD-PC", "hardware": "89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-LCD-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "stop", "reason": "other-platform", "name": "TEST-LCD-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-LCD-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "pc-name",
+      "name": "a name of the other system of this very PC (unattended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": "TEST-LCD-PC", "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-LCD-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "windows", "os_name": "TEST-LCD-PC", "hardware": "89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-LCD-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "stop", "reason": "other-platform", "name": "TEST-LCD-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-LCD-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "pc-name",
+      "name": "only the letters A to Z have capitals when names are compared (attended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": "STRASSE-\u00c4", "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "stra\u00dfe-\u00e4", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "stra\u00dfe-\u00e4", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "stra\u00dfe-\u00e4", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "register", "reason": "given", "name": "STRASSE-\u00c4", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "pc-name",
+      "name": "only the letters A to Z have capitals when names are compared (unattended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": "STRASSE-\u00c4", "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "stra\u00dfe-\u00e4", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "stra\u00dfe-\u00e4", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "stra\u00dfe-\u00e4", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "register", "reason": "given", "name": "STRASSE-\u00c4", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "pc-name",
+      "name": "a letter with its accent in one character and in two: two names (attended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": "PC-e\u0301", "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "PC-\u00e9", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "PC-\u00e9", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "PC-\u00e9", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "register", "reason": "given", "name": "PC-e\u0301", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "pc-name",
+      "name": "a letter with its accent in one character and in two: two names (unattended)",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": "PC-e\u0301", "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "PC-\u00e9", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "PC-\u00e9", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "PC-\u00e9", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "register", "reason": "given", "name": "PC-e\u0301", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "bad-data",
+      "name": "an ID with a line break at its end is none",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f\n", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": []
+      },
+      "expected": {"action": "register", "reason": "new", "name": "TEST-DECK-PC", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "bad-data",
+      "name": "a hardware mark with a line break at its end is none",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-OLED-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-OLED-PC", "hardware": "89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d\n", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-OLED-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "register", "reason": "new", "name": "TEST-DECK-PC", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "bad-data",
+      "name": "a platform with other characters is another one",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux\u001b[2J", "os_name": "TEST-DECK-PC", "hardware": "89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "stop", "reason": "other-platform", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "bad-data",
+      "name": "a model with control characters",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": null}, "attended": true, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": "", "model": "AMD Custom APU 0405; \u001b[2JAMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "ask", "reason": "unregistered-data", "name": "TEST-DECK-PC-7f3a", "id": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "options": ["TEST-DECK-PC"], "selected": null, "running": [], "checked": true, "shared": false}
+    },
+    {
+      "row": "bad-data",
+      "name": "two IDs registered a name in the same microsecond: the smaller one",
+      "here": {"id": null, "name": null, "systemName": "TEST-DECK-PC", "newId": "7f3ac0de-2e84-4fa1-8d43-6e428e3f5071", "platform": "linux", "hardware": ["89c1ac2df845e96f9f2ff8fc69a95feb78fb0098498b23c347c7029a4182229d"], "cpu": "AMD Custom APU 0405", "gpu": "AMD Custom GPU 0405"},
+      "given": {"pcName": null, "continuePc": "TEST-DECK-PC"}, "attended": false, "now": "2027-02-01T12:00:00Z",
+      "database": {
+        "readable": true,
+        "registrations": [
+          {"host": "TEST-DECK-PC", "id": "2a7b9d3c-0c62-4d8f-8b21-4c206c1d3e5f", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00.123456999Z"},
+          {"host": "TEST-DECK-PC", "id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "platform": "linux", "os_name": "TEST-DECK-PC", "hardware": "1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b", "model": "AMD Custom APU 0405; AMD Custom GPU 0405", "version": "2.2.0", "time": "2027-01-29T12:00:00.123456001Z"}
+        ],
+        "names": [
+          {"host": "TEST-DECK-PC", "lastSeen": "2027-01-29T12:00:00Z", "cpu": null, "gpu": null}
+        ]
+      },
+      "expected": {"action": "continue", "reason": "given", "name": "TEST-DECK-PC", "id": "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "options": [], "selected": null, "running": [], "checked": true, "shared": false}
     }
   ]
 }

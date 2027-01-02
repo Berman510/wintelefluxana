@@ -6,6 +6,7 @@ BeforeDiscovery {
     $marks = @($fixture.hardwareMarks | ForEach-Object { @{ Name = $_.name; Case = $_ } })
     $keys = @($fixture.keys | ForEach-Object { @{ Name = $_.name; Case = $_ } })
     $proposed = @($fixture.names.proposed | ForEach-Object { @{ Name = $_.name; Expected = $_.expected; Case = $_ } })
+    $shown = @($fixture.shownTexts | ForEach-Object { @{ Case = $_ } })
 }
 BeforeAll {
     $script:Repo = Split-Path -Parent $PSScriptRoot
@@ -13,9 +14,15 @@ BeforeAll {
     foreach ($m in 'Wtf.Common', 'PcIdentity') { Import-Module (Join-Path $script:Scripts "$m.psm1") -Force }
     Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
     $script:Fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fixtures\pc-identity.json')) | ConvertFrom-Json
+    # Everything but ASCII as its number: PowerShell takes some different texts for the same.
+    $script:Ascii = { param([string]$s) [regex]::Replace($s, '[^\x20-\x7e]', [Text.RegularExpressions.MatchEvaluator] { param($m) '\u{0:x4}' -f [int]$m.Value[0] }) }
     # Everything of an answer, as one line: a difference shows itself.
-    $script:Line = { param($d) ('action={0} reason={1} name={2} id={3} options=[{4}] selected={5} running=[{6}] checked={7} shared={8}' -f $d.action, $d.reason, $d.name, $d.id,
+    $script:Line = { param($d) & $Ascii ('action={0} reason={1} name={2} id={3} options=[{4}] selected={5} running=[{6}] checked={7} shared={8}' -f $d.action, $d.reason, $d.name, $d.id,
             (@($d.options) -join ', '), $(if ($null -eq $d.selected) { '(new name)' } else { $d.selected }), (@($d.running) -join ', '), $d.checked, $d.shared) }
+}
+
+Describe 'The test cases' {
+    It 'are of the version this setup was made for' { $Fixture.schemaVersion | Should -Be 2 -Because 'it is raised when a rule changes: look through the changes of the cases and of docs/data-model.md, then raise it here' }
 }
 
 Describe 'The decision (Resolve-PcIdentity)' {
@@ -25,7 +32,7 @@ Describe 'The decision (Resolve-PcIdentity)' {
         & $Line $d | Should -BeExactly (& $Line $Case.expected)
     }
     It 'covers every row of the design, both with somebody to ask and without' {
-        foreach ($row in 'own-id', 'upgrade', 'same-hardware', 'other-platform', 'name-taken', 'unregistered-data', 'nothing', 'no-hardware-id', 'not-readable', 'pc-name', 'continue-pc') {
+        foreach ($row in 'own-id', 'upgrade', 'same-hardware', 'other-platform', 'name-taken', 'unknown-hardware', 'unregistered-data', 'nothing', 'no-hardware-id', 'not-readable', 'pc-name', 'continue-pc') {
             foreach ($attended in $true, $false) { @($Fixture.decisions | Where-Object { $_.row -ceq $row -and $_.attended -eq $attended }).Count | Should -BeGreaterThan 0 -Because "$row, attended $attended" }
         }
         @($Fixture.decisions | Where-Object row -eq 'bad-data').Count | Should -BeGreaterThan 5
@@ -54,7 +61,7 @@ Describe 'Names' {
     }
     It 'proposes <Expected> for <Name>' -TestCases $proposed {
         param($Name, $Expected, $Case)
-        Get-ProposedPcName -Name $Case.name -Id $Case.id -Taken @($Case.taken) | Should -BeExactly $Expected
+        & $Ascii (Get-ProposedPcName -Name $Case.name -Id $Case.id -Taken @($Case.taken)) | Should -BeExactly (& $Ascii $Expected)
     }
 }
 
@@ -62,7 +69,7 @@ Describe 'The hardware mark' {
     It '<Name>' -TestCases $marks {
         param($Name, $Case)
         $text = Get-PcHardwareText -SystemUuid $Case.systemUuid -BoardVendor $Case.board[0] -BoardProduct $Case.board[1] -BoardSerial $Case.board[2]
-        "$text" | Should -BeExactly "$($Case.message)"
+        & $Ascii "$text" | Should -BeExactly (& $Ascii "$($Case.message)")
         "$(Get-PcHardwareMark -Key $Case.key -Text $text)" | Should -BeExactly "$($Case.mark)"
     }
     It 'the key of the database: <Name>' -TestCases $keys {
@@ -72,7 +79,10 @@ Describe 'The hardware mark' {
         @($k.All) -join ' ' | Should -BeExactly (@($Case.all) -join ' ')
     }
     It 'CPU and GPU match across the ways programs write them' {
-        foreach ($m in $Fixture.models) {
+        foreach ($m in $Fixture.models | Where-Object { $_.recorded.PSObject.Properties['model'] }) {
+            Test-PcModelMatch -Cpu $m.here.cpu -Gpu $m.here.gpu -Model $m.recorded.model | Should -Be $m.same -Because ($m | ConvertTo-Json -Compress)
+        }
+        foreach ($m in $Fixture.models | Where-Object { -not $_.recorded.PSObject.Properties['model'] }) {
             Test-PcPartMatch -Cpu $m.here.cpu -Gpu $m.here.gpu -RecordedCpu $m.recorded.cpu -RecordedGpu $m.recorded.gpu | Should -Be $m.same -Because ($m | ConvertTo-Json -Compress)
         }
     }
@@ -159,18 +169,38 @@ Describe 'This PC' {
 }
 
 Describe 'What people read' {
+    It 'a text of the database without control characters, in one line, and cut (<_.Case.text>)' -TestCases $shown {
+        param($Case)
+        & $Ascii (ConvertTo-PcShownText $Case.text) | Should -BeExactly (& $Ascii $Case.expected)
+    }
+    It 'nothing of the database reaches a console or a window as it is' {
+        $evil = "$([char]27)[2J$([char]27)]0;title$([char]7)All is well`r`nFAKE-PC: last seen now$([char]0x2028)x"
+        $mark = '1b857f2d5b97debfac40e37445c3e0535cfbd382b614fef3ad041239b169cc0b'
+        $db = @{ readable = $true; problem = ''; keys = (Select-PcKey); names = @(@{ host = 'TEST-DECK-PC'; lastSeen = '2027-01-29T12:00:00Z'; cpu = $evil; gpu = $evil }, @{ host = 'TEST-DATA-PC'; lastSeen = '2027-01-29T12:00:00Z'; cpu = $evil; gpu = ('y' * 3000) })
+            registrations = @(@{ host = 'TEST-DECK-PC'; id = '1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e'; platform = $evil; hardware = $mark; model = "$evil$('x' * 3000)"; time = '2027-01-29T12:00:00Z' }) }
+        $here = @{ id = $null; name = $null; systemName = 'TEST-DECK-PC'; newId = '7f3ac0de-2e84-4fa1-8d43-6e428e3f5071'; platform = 'windows'; hardware = @($mark); cpu = 'a'; gpu = 'b' }
+        $o = Get-PcOverview -Here $here -Database $db -Now ([DateTimeOffset]::Parse('2027-02-01T12:00:00Z').UtcDateTime)
+        $texts = @($o.lines) + @($o.question, $o.choose | Where-Object { $_ } | ForEach-Object { $_.title; $_.text; $_.new.description; $_.options | ForEach-Object { $_.label; $_.description } })
+        $texts.Count | Should -BeGreaterThan 8
+        foreach ($t in $texts) { $t | Should -Not -Match '[\p{Cc}\u2028\u2029]'; $t.Length | Should -BeLessThan 400 }
+        "$texts" | Should -Match 'another system'
+    }
     It 'every question and every stop names the PC, the choices and the options' {
         $now = [DateTimeOffset]::Parse('2027-02-01T12:00:00Z').UtcDateTime
         foreach ($c in $Fixture.decisions) {
             $e = $c.expected
             if ($e.action -eq 'ask') {
-                $q = Get-PcQuestion -Decision $e -Known @(Get-KnownPc -Database $c.database -Now $now) -Now $now
+                $q = Get-PcQuestion -Decision $e -Known @(Get-KnownPc -Database $c.database -Now $now) -Now $now -Problem 'timeout reached'
                 $q.Title | Should -Not -BeNullOrEmpty; $q.Text | Should -Not -BeNullOrEmpty
                 @($q.Options).Count | Should -Be @($e.options).Count -Because $c.name
+                if ($e.reason -eq 'look-up-failed') { $q.Text | Should -Match 'timeout reached' }
+                if ($c.row -eq 'unknown-hardware') { "$($q.Title) $($q.Text)" | Should -Not -Match '[Aa]nother PC (already )?stores' -Because $c.name }
                 foreach ($o in $q.Options) { $o.Label | Should -BeExactly "Continue $($o.Name)"; $o.Description | Should -Match '^last seen ' }
                 $q.New.Description | Should -Match ([regex]::Escape($e.name))
             } elseif ($e.action -eq 'stop') {
-                $m = Get-PcStopMessage -Decision $e -Given "$($c.given.pcName)$($c.given.continuePc)"
+                $m = Get-PcStopMessage -Decision $e -Given "$($c.given.pcName)$($c.given.continuePc)" -Problem 'timeout reached'
+                if ($e.reason -in 'look-up-failed', 'not-checked') { $m | Should -Match 'timeout reached' -Because $c.name }
+                if ($c.row -eq 'unknown-hardware') { $m | Should -Not -Match 'Another PC stores' -Because $c.name }
                 $m | Should -Match '\.$' -Because $c.name
                 $m | Should -Not -Match 'could not be decided' -Because $c.name
                 if ($e.reason -ne 'not-found') { $m | Should -Match '-PcName|-ContinuePc' -Because $c.name }

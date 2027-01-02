@@ -14,6 +14,8 @@ BeforeAll {
     $script:Board = @{ SystemUuid = '4C4C4544-0051-3610-8052-B4C04F4D3132'; BoardVendor = ''; BoardProduct = ''; BoardSerial = '' }
     $script:Part = [pscustomobject]@{ Cpu = 'AMD Ryzen 7 9800X3D'; Gpu = 'NVIDIA GeForce RTX 5090' }
     function New-Here($Settings) { Get-PcHere -Settings $Settings -SystemName 'TEST-PC' -HardwareId $script:Board -Part $script:Part }
+    # The same, in a database whose key gives this PC a mark that no registration below has: those are other PCs.
+    function New-MarkedHere($Settings) { $h = New-Here $Settings; $h.hardware = [string[]]@('ef' * 32); $h }
     function New-Database([object[]]$Names = @(), [object[]]$Registrations = @()) { [pscustomobject]@{ readable = $true; registrations = $Registrations; names = $Names; keys = (Select-PcKey); problem = '' } }
     function New-Name([string]$HostName, [double]$SecondsAgo) { [pscustomobject]@{ host = $HostName; lastSeen = [DateTime]::UtcNow.AddSeconds(-$SecondsAgo); cpu = $null; gpu = $null } }
     function New-Registration([string]$HostName, [string]$PcId, [string]$Hardware, [double]$SecondsAgo = 7200) {
@@ -47,12 +49,27 @@ Describe 'The decision carried through (Get-PcAnswer)' {
     }
     It 'asks, and continues the PC that is picked, with its ID' {
         $db = New-Database -Names (New-Name 'TEST-PC' 7200) -Registrations (New-Registration 'TEST-PC' $Other $Mark)
-        $a = Get-PcAnswer -Here (New-Here $null) -Database $db -Attended -Say $Say -Ask { param($q, $d) $script:Asked++; $q.Title | Should -Be 'The name is taken'; $d.selected | Should -BeNullOrEmpty; @{ ContinuePc = 'TEST-PC' } }
+        $a = Get-PcAnswer -Here (New-MarkedHere $null) -Database $db -Attended -Say $Say -Ask { param($q, $d) $script:Asked++; $q.Title | Should -Be 'The name is taken'; $d.selected | Should -BeNullOrEmpty; @{ ContinuePc = 'TEST-PC' } }
         $a.Decision.action | Should -Be 'continue'; $a.Decision.id | Should -BeExactly $Other; $Asked | Should -Be 1
+    }
+    It 'registered without a hardware mark, as a login that can only write does: no word of another PC, and its history preselected' {
+        $db = New-Database -Names (New-Name 'TEST-PC' 7200) -Registrations (New-Registration 'TEST-PC' $Other '')
+        $a = Get-PcAnswer -Here (New-MarkedHere $null) -Database $db -Attended -Say $Say -Ask { param($q, $d) $script:Shown = $q; @{ ContinuePc = $d.selected } }
+        $Shown.Title | Should -Be 'There is data under this name'; $Shown.Text | Should -Match 'If it is this PC, continue its history'
+        $a.Decision.action | Should -Be 'continue'; $a.Decision.name | Should -BeExactly 'TEST-PC'; $a.Decision.id | Should -BeExactly $Other
+    }
+    It 'a look-up that failed: asks for a name, or stops without somebody to ask, and says why; an install that is there goes on' {
+        $db = New-Database; $db.readable = $false; $db.problem = 'timeout reached'; $db | Add-Member failed $true
+        $a = Get-PcAnswer -Here (New-Here $null) -Database $db -Attended -Say $Say -Ask { param($q, $d) $script:Shown = $q; $d.options | Should -BeNullOrEmpty; @{ PcName = $d.name } }
+        $Shown.Text | Should -Match 'timeout reached'; $a.Decision.action | Should -Be 'register'; $a.Decision.name | Should -BeExactly 'TEST-PC'
+        $a = Get-PcAnswer -Here (New-Here $null) -Database $db -Say $Say
+        $a.Stop | Should -Match 'could not be looked up \(timeout reached\)'; $a.Stop | Should -Match '-PcName TEST-PC'
+        $a = Get-PcAnswer -Here (New-Here ([pscustomobject]@{ pcId = $Id; pcName = $null })) -Database $db -Say $Say
+        $a.Stop | Should -BeNullOrEmpty; $a.Decision.action | Should -Be 'keep'
     }
     It 'asks again when the name typed is another PC''s, and says so' {
         $db = New-Database -Names (New-Name 'TEST-PC' 7200), (New-Name 'GAMING-PC' 7200) -Registrations (New-Registration 'TEST-PC' $Other $Mark), (New-Registration 'GAMING-PC' $Id $Mark)
-        $a = Get-PcAnswer -Here (New-Here $null) -Database $db -Attended -Say $Say -Ask { $script:Asked++; @{ PcName = $(if ($script:Asked -eq 1) { 'GAMING-PC' } else { 'TEST-NEW-PC' }) } }
+        $a = Get-PcAnswer -Here (New-MarkedHere $null) -Database $db -Attended -Say $Say -Ask { $script:Asked++; @{ PcName = $(if ($script:Asked -eq 1) { 'GAMING-PC' } else { 'TEST-NEW-PC' }) } }
         $a.Decision.action | Should -Be 'register'; $a.Decision.name | Should -BeExactly 'TEST-NEW-PC'; $a.PcName | Should -BeExactly 'TEST-NEW-PC'
         $Asked | Should -Be 2; "$Said" | Should -Match 'Another PC stores its data as GAMING-PC'
     }
@@ -101,9 +118,14 @@ Describe 'What the windows and -ListPcs get (Get-PcOverview)' {
         (Get-PcOverview -Here (New-Here $null) -Database (New-Database)).choose | Should -BeNullOrEmpty
     }
     It 'a name that is taken, one that is free, and a database nobody here can read' {
-        (Get-PcOverview -Here (New-Here $null) -Database $Db -PcName 'GAMING-PC').message | Should -Match 'Another PC stores its data as GAMING-PC'
+        (Get-PcOverview -Here (New-MarkedHere $null) -Database $Db -PcName 'GAMING-PC').message | Should -Match 'Another PC stores its data as GAMING-PC'
         $o = Get-PcOverview -Here (New-Here $null) -Database $Db -PcName 'TEST-FREE-PC'; $o.message | Should -BeNullOrEmpty; $o.action | Should -Be 'register'
         $o = Get-PcOverview -Here (New-Here $null) -Database ([pscustomobject]@{ readable = $false; registrations = @(); names = @() }); $o.checked | Should -BeFalse; $o.action | Should -Be 'register'; "$($o.lines)" | Should -Match 'cannot be shown'
+    }
+    It 'a look-up that failed: what went wrong, and a question without a PC to continue' {
+        $o = Get-PcOverview -Here (New-Here $null) -Database ([pscustomobject]@{ readable = $false; failed = $true; problem = "timeout$([char]27)[2J reached"; registrations = @(); names = @() })
+        $o.checked | Should -BeFalse; $o.action | Should -Be 'ask'; $o.reason | Should -Be 'look-up-failed'; $o.question.proposed | Should -BeExactly 'TEST-PC'; @($o.question.options).Count | Should -Be 0; $o.choose | Should -BeNullOrEmpty
+        $o.question.text | Should -Match 'timeout'; "$($o.lines)" | Should -Match 'timeout'; "$($o.lines)$($o.question.text)" | Should -Not -Match '[\p{Cc}]'; "$($o.lines)" | Should -Not -Match 'No login here'
     }
     It 'holds no ID, no mark and no key' { Get-PcOverview -Here (New-Here $null) -Database $Db | ConvertTo-Json -Depth 6 | Should -Not -Match "$Id|$Other|$Mark|$Key" }
 }
