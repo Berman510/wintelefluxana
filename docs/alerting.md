@@ -17,7 +17,7 @@ Run the script from PowerShell in the setup folder (`C:\Program Files\winteleflu
 2. Run the script and paste the token when asked:
 
 ```powershell
-.\scripts\New-GrafanaAlerts.ps1 -GrafanaUrl http://192.168.1.10:3000 -GrafanaToken (Read-Host 'Token' -AsSecureString)
+.\scripts\New-GrafanaAlerts.ps1 -GrafanaUrl http://my-server:3000 -GrafanaToken (Read-Host 'Token' -AsSecureString)
 ```
 
 - The rules go to the **WTFA** folder, group **PC health**. A folder that an earlier version made keeps its old name,
