@@ -1,15 +1,34 @@
 #!/usr/bin/env python3
-"""LTFA spike: frame rates and frame times of running games, measured from outside them (ltfa-frames.service, root).
+"""LTFA: frame rates and frame times of running games, measured from outside them (ltfa-frames.service, root).
 
 Nothing is loaded into a game and no launch option is needed. Two kernel events are read, in a trace instance of our own:
   sched_waking of a thread that Mesa or vkd3d-proton wakes once per presented frame   -> presented frames, per process
   amdgpu's display commits                                                            -> displayed frames (one screen only)
 and the kernel's per-process GPU time (fdinfo) gives GPU busy. Every 2 seconds the statistics of the last 10 seconds go to
 /run/ltfa-frames/games.json. They are calculated as Wtf.Core/GameStatistics.cs does (docs/data-model.md, Game readings).
-"""
-import collections, glob, json, math, os, re, signal, sys, time
 
-OUT = os.environ.get("RUNTIME_DIRECTORY", "/run/ltfa-frames") + "/games.json"
+Every frame, for benchmarks: /run/ltfa-frames/reports/<number>.json, the last 15, one about every 2 seconds:
+  run      the same as long as recording went on without a stop; number goes up by one, across runs too
+  from, to the time the report covers, in seconds of the monotonic clock: in one run each begins where the one before ended,
+           so a reader that finds another "from" has missed something
+  time     the wall clock at "to"
+  lost     kernel events dropped because they were not read in time; when it is not 0, frames may be missing
+  games    process, pid, and ms: for each frame presented in that time, in order, the milliseconds since the game's frame before it,
+           however long ago that was: a freeze, or a time in which the game drew nothing, is one long interval when it goes on.
+           When a game replaces the thread that presents, frames can come some reports later than their time. Only when it does so twice
+           within seconds, or is slower than 3 FPS right after it, several frames can be in one interval or the last ones be missing
+
+While the collector (the user's unit ltfa-telegraf) is stopped, nothing is recorded and the kernel events are off.
+"""
+import collections, contextlib, glob, json, math, os, re, shutil, signal, sys, time
+
+RUNTIME = os.environ.get("RUNTIME_DIRECTORY", "/run/ltfa-frames")
+OUT, REPORTS = RUNTIME + "/games.json", RUNTIME + "/reports"
+KEPT = 15
+# The kernel's own answer to whether a unit runs: systemd keeps every unit in a folder here. All a user's program can do by faking one is
+# to have this service work.
+COLLECTOR = "/sys/fs/cgroup/user.slice/user-*.slice/user@*.service/*.slice/ltfa-telegraf.service/cgroup.events"
+IDLE, GRACE = 5.0, 15.0        # seconds between two looks for it; how long it may be gone (systemd restarts it after 10)
 INSTANCE = "/sys/kernel/tracing/instances/ltfa_frames"
 PROC = "/proc"
 WINDOW, EVERY = 10.0, 2.0
@@ -22,12 +41,32 @@ MIN_FPS = 3                    # as on Windows: a program that draws less is not
 # Who wakes it matters: the thread that presents does so once per frame, the GPU's interrupt (task 0 or any other) when work is done.
 WAKE = re.compile(r"-(\d+)\s+\[\d+\]\s+\S+\s+([\d.]+): sched_waking: comm=(.+) pid=(\d+) prio=")
 SAME_FRAME = 0.0005            # seconds: two wake-ups this close are of one frame
+LOST = re.compile(r"CPU:\d+ \[LOST (?:(\d+) )?EVENTS\]")
 COMMIT = re.compile(r"([\d.]+): amdgpu_dm_atomic_commit_tail_begin:")
 
 
 def write(path, value):
     with open(path, "w") as f:
         f.write(value)
+
+
+def write_json(path, value):
+    """In one step, so that a reader sees the old file or the new one."""
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(value, f)
+    os.replace(path + ".tmp", path)
+
+
+def collecting():
+    """Whether the collector of whoever is signed in runs."""
+    for path in glob.glob(COLLECTOR):
+        try:
+            with open(path) as f:
+                if "populated 1" in f.read().splitlines():
+                    return True
+        except OSError:
+            pass                                           # stopped in this moment
+    return False
 
 
 def percentile(s, share):
@@ -66,11 +105,16 @@ def launched_by_steam(pid):
 
 
 class Frames:
-    def __init__(self):
+    """One recording without a stop."""
+
+    def __init__(self, number=1, since=0.0):
+        self.run = os.urandom(4).hex()
+        self.number, self.since, self.lost = number, since, 0  # of the next report
         self.presents = {}                                 # (thread id, id of the thread that woke it) -> (marker, times)
         self.commits = collections.deque()
         self.owner = {}                                    # thread id -> (process id, program)
         self.gpu = {}                                      # process id -> times and GPU nanoseconds
+        self.last = {}                                     # process id -> (key in presents, time) of its last frame in a report
 
     def line(self, text):
         if m := WAKE.search(text):
@@ -81,6 +125,8 @@ class Frames:
                     times.append(t)
         elif m := COMMIT.search(text):
             self.commits.append(float(m[1]))
+        elif m := LOST.match(text):
+            self.lost += int(m[1] or 1)
 
     def program(self, tid):
         """The game a thread belongs to, or None. A Windows program is one; a native program only when Steam launched it as a game."""
@@ -119,6 +165,7 @@ class Frames:
         return (n1 - n0) / 1e9 / (t1 - t0) if t1 - t0 > 1 and n1 >= n0 else None
 
     def publish(self, now):
+        """Write the statistics; return what to report the frames of: process id, program, key in presents and times."""
         for times in [self.commits] + [t for _, t in self.presents.values()]:
             while times and times[0] < now - WINDOW:
                 times.popleft()
@@ -132,12 +179,16 @@ class Frames:
             if who:
                 rank = (-MARKERS.index(marker), len(times))
                 if who[0] not in best or rank > best[who[0]][0]:
-                    best[who[0]] = (rank, who[1], times)
+                    best[who[0]] = (rank, who[1], times, (tid, waker))
         self.gpu = {p: v for p, v in self.gpu.items() if p in best}
-        games = []
-        for pid, (_, exe, times) in sorted(best.items(), key=lambda x: -len(x[1][2]))[:4]:
+        games, playing = [], []
+        for pid, (_, exe, times, key) in sorted(best.items(), key=lambda x: -len(x[1][2]))[:4]:
             s = intervals(times)
-            if len(s) < 2 or 1000 * len(s) / sum(s) < MIN_FPS:
+            drawing = len(s) > 1 and 1000 * len(s) / sum(s) >= MIN_FPS
+            # A game in the reports stays there when it gets slower: those are the frames that matter most.
+            if drawing or key == self.last.get(pid, (None,))[0]:
+                playing.append((pid, exe, key, times))
+            if not drawing:
                 continue
             fps, ms = rates("presented", s), {"frame_time_presented_avg": sum(s) / len(s), "frame_time_presented_99": percentile(s, .99),
                                               "frame_time_presented_1": percentile(s, .01), "frame_time_presented_0_1": percentile(s, .001)}
@@ -152,14 +203,35 @@ class Frames:
                 screens += f.read().strip() == "connected"
         if len(games) == 1 and screens == 1 and len(shown) > 2:
             games[0]["fps"].update(rates("displayed", shown))
-        with open(OUT + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(dict(time=time.time(), games=games), f)
-        os.replace(OUT + ".tmp", OUT)
+        write_json(OUT, dict(time=time.time(), games=games))
+        return playing
+
+    def report(self, now, playing):
+        """Write every frame that is in no report yet, until now. All kernel events before now must have been read."""
+        since = max(self.since, now - WINDOW)
+        if since > self.since:                             # older frames are gone: "from" shows the gap, and it is nobody's long frame
+            self.last = {}
+        self.last = {pid: v for pid, v in self.last.items() if os.path.exists(f"{PROC}/{pid}")}        # its number can be given again
+        games = []
+        for pid, exe, key, times in playing:
+            t = sorted(x for x in times if x < now)
+            # The frame before the first new one. It can be older than the window, and of a thread that is gone.
+            before = self.last[pid][1] if pid in self.last else max((x for x in t if x < since), default=None)
+            if before is not None:
+                t = [before] + [x for x in t if x > before + SAME_FRAME]
+            games.append(dict(process=exe, pid=pid, ms=[round((b - a) * 1000, 3) for a, b in zip(t, t[1:])]))
+            if t and t[-1] != before:
+                self.last[pid] = (key, t[-1])
+        write_json(f"{REPORTS}/{self.number}.json", {"run": self.run, "number": self.number, "from": since, "to": now,
+                                                     "time": time.time() - (time.monotonic() - now), "lost": self.lost, "games": games})
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(f"{REPORTS}/{self.number - KEPT}.json")
+        self.number, self.since, self.lost = self.number + 1, now, 0
 
 
-def main():
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    os.umask(0o022)
+@contextlib.contextmanager
+def trace():
+    """The kernel events, on as long as this is open. Gives the file descriptor to read them from."""
     if os.path.isdir(INSTANCE):
         os.rmdir(INSTANCE)                                 # left by a run that was killed
     os.mkdir(INSTANCE)
@@ -173,29 +245,56 @@ def main():
         if os.path.isdir(INSTANCE + "/events/amdgpu_dm"):
             write(INSTANCE + "/events/amdgpu_dm/amdgpu_dm_atomic_commit_tail_begin/enable", "1")
         fd = os.open(INSTANCE + "/trace_pipe", os.O_RDONLY | os.O_NONBLOCK)
-        frames, rest, due = Frames(), "", time.monotonic() + EVERY
-        while True:
-            # Not woken for every frame: the buffer holds many seconds, and it is emptied a few times a second.
-            time.sleep(0.25)
-            while True:
-                try:
-                    data = os.read(fd, 65536)
-                except BlockingIOError:
-                    break
-                if not data:
-                    break
-                lines = (rest + data.decode("utf-8", "replace")).split("\n")
-                rest = lines.pop()
-                for text in lines:
-                    frames.line(text)
-            if time.monotonic() >= due:
-                due = time.monotonic() + EVERY
-                frames.publish(time.monotonic())
+        yield fd
     finally:
         if fd is not None:
             os.close(fd)
         write(INSTANCE + "/events/enable", "0")
         os.rmdir(INSTANCE)
+
+
+def record(fd, frames):
+    """Read the kernel events and write the results until the collector has been stopped for a while."""
+    rest, seen = "", time.monotonic()
+    due = seen + EVERY
+    while True:
+        # Not woken for every frame: the buffer holds many seconds, and it is emptied a few times a second.
+        time.sleep(0.25)
+        now = time.monotonic()                             # before reading: what comes later is of the next report
+        while True:
+            try:
+                data = os.read(fd, 65536)
+            except BlockingIOError:
+                break
+            if not data:
+                break
+            lines = (rest + data.decode("utf-8", "replace")).split("\n")
+            rest = lines.pop()
+            for text in lines:
+                frames.line(text)
+        if now >= due:
+            due = now + EVERY
+            frames.report(now, frames.publish(now))
+            if collecting():
+                seen = now
+            elif now - seen > GRACE:
+                return
+
+
+def main():
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    os.umask(0o022)
+    shutil.rmtree(REPORTS, ignore_errors=True)
+    os.mkdir(REPORTS)
+    number = 1
+    while True:
+        write_json(OUT, dict(time=time.time(), games=[]))  # no game, rather than the last one for ever
+        while not collecting():
+            time.sleep(IDLE)
+        with trace() as fd:
+            frames = Frames(number, time.monotonic())
+            record(fd, frames)
+        number = frames.number
 
 
 if __name__ == "__main__":

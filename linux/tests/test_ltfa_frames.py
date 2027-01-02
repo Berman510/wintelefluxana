@@ -1,8 +1,8 @@
 """Tests of ltfa-frames.py's frame counting. Run: python linux/tests/test_ltfa_frames.py"""
-import importlib.util, json, os, tempfile, unittest
+import contextlib, importlib.util, json, os, tempfile, unittest
 from unittest import mock
 
-spec = importlib.util.spec_from_file_location("ltfa_frames", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ltfa-frames.py"))
+spec = importlib.util.spec_from_file_location("ltfa_frames", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "root", "ltfa-frames.py"))
 lf = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lf)
 GAME, PRESENTER, MESA, VKD3D = 100, 101, 102, 103
@@ -80,6 +80,255 @@ class WhichProgramsAreGames(unittest.TestCase):
             20: (10, ["/home/u/reaper", "SteamLaunch", "AppId=1", "--", "/games/My Game/bin/game"]), 21: (20, ["/usr/bin/bwrap"]),
             22: (21, ["/games/My Game/bin/game"]), 30: (1, ["/usr/bin/firefox"]), 40: (1, ["S:\\common\\A Game\\A Game.exe", "-x"]),
         }), {1: None, 10: None, 11: None, 20: None, 21: "bwrap", 22: "game", 30: None, 40: "A Game.exe"})
+
+
+class EveryFrame(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.dir = d.name
+        os.mkdir(d.name + "/reports")
+        for name, value in (("OUT", d.name + "/games.json"), ("REPORTS", d.name + "/reports"), ("COLLECTOR", d.name + "/user@*.service/cgroup.events"),
+                            ("INSTANCE", d.name + "/instance")):
+            p = mock.patch.object(lf, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def frames(self, *args):
+        f = lf.Frames(*args)
+        f.program = {MESA: (GAME, "game.exe"), 202: (200, "other.exe")}.get
+        f.gpu_busy = lambda pid, now: None
+        return f
+
+    def reports(self):
+        found = []
+        for name in os.listdir(self.dir + "/reports"):
+            with open(f"{self.dir}/reports/{name}", encoding="utf-8") as r:
+                found.append(json.load(r))
+            self.assertEqual(name, f"{found[-1]['number']}.json")
+        return sorted(found, key=lambda r: r["number"])
+
+    def test_the_reports_together_hold_every_frame_once(self):
+        f = self.frames(1, 50.0)
+        times = [50 + i * 0.01 + (0.15 if i >= 500 else 0) for i in range(1100)]      # 100 FPS, and one frame of 160 ms
+        now = 50.0
+        while times:
+            now += 2.013
+            while times and times[0] < now + 0.004:        # some come between the clock and the reading
+                f.line(wake(times.pop(0), "vkd3d_queue", PRESENTER, "WSI swapchain q", MESA))
+            f.report(now, f.publish(now))
+        got = self.reports()
+        ms = [x for r in got for g in r["games"] for x in g["ms"]]
+        self.assertEqual(len(ms), 1099)
+        self.assertEqual([x for x in ms if abs(x - 10) > 0.01], [160.0])
+        self.assertEqual([r["from"] for r in got], [50.0] + [r["to"] for r in got[:-1]])
+        self.assertEqual({(r["run"], r["lost"]) for r in got}, {(f.run, 0)})
+        self.assertEqual({(g["process"], g["pid"]) for r in got for g in r["games"]}, {("game.exe", GAME)})
+
+    def alive(self, *pids):
+        """These processes run, and no others."""
+        proc = tempfile.TemporaryDirectory(dir=self.dir)
+        self.addCleanup(proc.cleanup)
+        for pid in pids:
+            os.mkdir(f"{proc.name}/{pid}")
+        p = mock.patch.object(lf, "PROC", proc.name)
+        p.start()
+        self.addCleanup(p.stop)
+        return proc.name
+
+    def play(self, f, wakes, end, start=50.0, at=None):
+        """Feed (time, waker, thread) in order, with a report about every 2 seconds. at: what to do when a time has come."""
+        wakes, now = sorted(wakes), start
+        while now < end:
+            now += 2.013
+            while wakes and wakes[0][0] < now + 0.004:     # some come between the clock and the reading
+                t, waker, thread = wakes.pop(0)
+                f.line(wake(t, "a", waker, "WSI swapchain q", thread))
+            if at and now >= at[0]:
+                at[1]()
+            f.report(now, f.publish(now))
+
+    def all_ms(self, pid=GAME):
+        return [x for r in self.reports() for g in r["games"] if g["pid"] == pid for x in g["ms"]]
+
+    def expect(self, got, times):
+        """Exactly the intervals between these times, in their order."""
+        want = [(b - a) * 1000 for a, b in zip(times, times[1:])]
+        self.assertEqual(len(got), len(want), (max(got, default=None), max(want)))
+        for a, b in zip(got, want):
+            self.assertAlmostEqual(a, b, 1)
+
+    def test_a_freeze_of_any_length_is_one_long_interval(self):
+        self.alive(GAME)
+        # Also with the game coming back just before a report (few frames then), and with few frames before it.
+        for freeze in (0.5, 1, 2.9, 3.1, 5, 7.9, 8, 9.5, 9.9, 10, 10.1, 12, 20, 21.9):
+            for begin in (0.1, 1.0, 1.95, 2.1, 3.3):
+                with self.subTest(freeze=freeze, begin=begin), mock.patch.object(lf, "KEPT", 99):
+                    for name in os.listdir(self.dir + "/reports"):
+                        os.remove(f"{self.dir}/reports/{name}")
+                    lead = [50 + i / 60 for i in range(360)]                           # known as a game before it freezes
+                    times = [t for t in lead + [56 + i / 60 for i in range(int(begin * 60))]]
+                    times += [times[-1] + freeze + i / 60 for i in range(240)]
+                    self.play(self.frames(1, 50.0), [(t, PRESENTER, MESA) for t in times], times[-1] + 1)
+                    self.expect(self.all_ms(), times)
+                    got = self.reports()
+                    self.assertEqual([r["from"] for r in got], [50.0] + [r["to"] for r in got[:-1]])
+
+    def test_a_thread_that_wakes_the_presenter_now_and_then_does_not_cut_a_freeze(self):
+        self.alive(GAME)
+        times = [50 + i / 60 for i in range(360)]
+        times += [times[-1] + 15 + i / 60 for i in range(360)]
+        others = [(50.005 + i * 0.49, 555, MESA) for i in range(50)]
+        self.play(self.frames(1, 50.0), [(t, PRESENTER, MESA) for t in times] + others, times[-1] + 1)
+        self.expect(self.all_ms(), times)
+
+    def test_a_game_that_gets_very_slow_keeps_its_frames(self):
+        self.alive(GAME)
+        times = [50 + i / 60 for i in range(360)]
+        times += [times[-1] + 0.7 * i for i in range(1, 44)]                           # below 2 FPS for 30 s
+        times += [times[-1] + i / 60 for i in range(1, 240)]
+        with mock.patch.object(lf, "KEPT", 99):
+            self.play(self.frames(1, 50.0), [(t, PRESENTER, MESA) for t in times], times[-1] + 1)
+        self.expect(self.all_ms(), times)
+
+    def test_a_new_presentation_thread_of_the_same_game_goes_on_where_the_old_one_stopped(self):
+        """As after a change of the resolution: Mesa ends its thread and starts another."""
+        self.alive(GAME)
+        for gap in (0.05, 1, 4, 12):
+            with self.subTest(gap=gap), mock.patch.object(lf, "KEPT", 99):
+                for name in os.listdir(self.dir + "/reports"):
+                    os.remove(f"{self.dir}/reports/{name}")
+                f = self.frames(1, 50.0)
+                f.program = {MESA: (GAME, "game.exe"), 303: (GAME, "game.exe")}.get
+                old = [50 + i / 60 for i in range(600)]
+                new = [old[-1] + gap + i / 60 for i in range(600)]
+                self.play(f, [(t, PRESENTER, MESA) for t in old] + [(t, PRESENTER, 303) for t in new], new[-1] + 4)
+                self.expect(self.all_ms(), old + new)
+
+    def test_another_program_with_the_number_of_one_that_ended_starts_anew(self):
+        proc = self.alive(GAME)
+        old, new = [50 + i / 60 for i in range(300)], [70 + i / 60 for i in range(300)]
+        f = self.frames(1, 50.0)
+        self.play(f, [(t, PRESENTER, MESA) for t in old] + [(t, PRESENTER, MESA) for t in new], 80,
+                  at=(58, lambda: os.path.isdir(f"{proc}/{GAME}") and os.rmdir(f"{proc}/{GAME}")))
+        got = self.all_ms()
+        self.assertEqual(len(got), 299 + 299)
+        self.assertLess(max(got), 17)
+        self.assertEqual(f.last, {})                       # nothing is kept of a program that is gone
+
+    def test_time_that_was_not_covered_is_not_called_a_freeze(self):
+        self.alive(GAME)
+        f = self.frames(1, 50.0)
+        times = [50 + i / 60 for i in range(1500)]
+        for now in (52, 54, 72, 74):                       # the reading stood still for 18 s, the game did not
+            while times and times[0] < now:
+                f.line(wake(times.pop(0), "a", PRESENTER, "WSI swapchain q", MESA))
+            f.report(now, f.publish(now))
+        self.assertEqual([(r["from"], r["to"]) for r in self.reports()], [(50.0, 52), (52, 54), (62.0, 72), (72, 74)])
+        self.assertLess(max(self.all_ms()), 17)
+
+    def test_two_games_are_kept_apart(self):
+        f = self.frames(1, 50.0)
+        for i in range(200):
+            f.line(wake(50 + i * 0.01, "a", PRESENTER, "WSI swapchain q", MESA))
+            if i % 2:
+                f.line(wake(50 + i * 0.01, "b", 201, "WSI swapchain q", 202))
+        f.report(52, f.publish(52))
+        self.assertEqual({g["process"]: (len(g["ms"]), set(g["ms"])) for g in self.reports()[0]["games"]},
+                         {"game.exe": (199, {10.0}), "other.exe": (99, {20.0})})
+
+    def test_the_last_15_are_kept_and_a_late_reader_sees_what_it_missed(self):
+        f = self.frames(1, 50.0)
+        for i in range(1, 21):
+            f.report(50 + 2 * i, f.publish(50 + 2 * i))
+        self.assertEqual([r["number"] for r in self.reports()], list(range(6, 21)))
+
+    def test_after_standing_still_too_long_the_report_does_not_claim_the_time_it_cannot_cover(self):
+        f = self.frames(1, 50.0)
+        f.report(52, f.publish(52))
+        f.report(70, f.publish(70))
+        self.assertEqual([(r["from"], r["to"]) for r in self.reports()], [(50.0, 52), (60.0, 70)])
+
+    def test_lost_events_are_reported_once(self):
+        f = self.frames(1, 50.0)
+        for text in ("CPU:3 [LOST 54 EVENTS]", "CPU:4 [LOST EVENTS]", wake(51, "[LOST 9 EVENTS]", PRESENTER, "WSI swapchain q", MESA)):
+            f.line(text)
+        f.report(52, f.publish(52))
+        f.report(54, f.publish(54))
+        self.assertEqual([r["lost"] for r in self.reports()], [55, 0])
+
+    def test_the_collector_reads_the_statistics(self):
+        spec = importlib.util.spec_from_file_location("ltfa_collect", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ltfa-collect.py"))
+        lc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lc)
+        f = self.frames(1, 50.0)
+        for i in range(200):
+            f.line(wake(50 + i * 0.01, "a", PRESENTER, "WSI swapchain q", MESA))
+        f.publish(52)
+        c = object.__new__(lc.Collector)
+        c.out = []
+        with mock.patch.object(lc, "GAMES", lf.OUT):
+            c.games()
+        got = {r["reading"]: (round(r["value"], 3), r["tags"]["process"]) for r in c.out}
+        self.assertEqual(got["framerate_presented_avg"], (100.0, "game.exe"))
+        self.assertEqual(got["frame_time_presented_99"], (10.0, "game.exe"))
+
+    def collector(self, populated):
+        os.makedirs(self.dir + "/user@1.service", exist_ok=True)
+        with open(self.dir + "/user@1.service/cgroup.events", "w") as w:
+            w.write(f"populated {populated}\nfrozen 0\n")
+
+    def test_the_collector_runs_only_when_its_unit_has_processes(self):
+        self.assertFalse(lf.collecting())
+        self.collector(0)
+        self.assertFalse(lf.collecting())
+        self.collector(1)
+        self.assertTrue(lf.collecting())
+
+    def test_the_kernel_events_are_on_only_while_the_collector_runs(self):
+        clock, log, state = [1000.0], [], {"on": False}
+        # When the collector runs: from 20 s on, away for 10 s as after a crash, and stopped at 100 s.
+        runs = lambda t: 20 <= t < 50 or 60 <= t < 100 or t >= 200
+
+        class End(Exception):
+            pass
+
+        def sleep(seconds):
+            clock[0] += seconds
+            if clock[0] > 1250:
+                raise End
+            if state["on"] and os.path.exists(lf.OUT):
+                log[-1][1] = clock[0] - 1000
+
+        @contextlib.contextmanager
+        def trace():
+            state["on"] = True
+            log.append([clock[0] - 1000, None])
+            r, w = os.pipe()
+            os.close(w)
+            try:
+                yield r
+            finally:
+                os.close(r)
+                state["on"] = False
+
+        with mock.patch.object(lf, "trace", trace), mock.patch.object(lf, "collecting", lambda: runs(clock[0] - 1000)), \
+                mock.patch.object(lf.time, "sleep", sleep), mock.patch.object(lf.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(lf.signal, "signal"), mock.patch.object(lf.os, "umask"):
+            self.assertRaises(End, lf.main)
+        self.assertEqual(len(log), 2, log)                                          # not off for the 10 s away
+        self.assertTrue(20 <= log[0][0] <= 20 + lf.IDLE and 200 <= log[1][0] <= 200 + lf.IDLE, log)
+        self.assertTrue(100 + lf.GRACE - 2.5 <= log[0][1] <= 100 + lf.GRACE + 2.5, log)
+        got = self.reports()
+        self.assertEqual(len({r["run"] for r in got}), 1)                           # 15 of the second run
+        self.assertEqual([b["number"] - a["number"] for a, b in zip(got, got[1:])], [1] * 14)
+
+    def test_before_the_collector_runs_there_is_an_answer_without_games(self):
+        with mock.patch.object(lf.time, "sleep", side_effect=SystemExit), mock.patch.object(lf.signal, "signal"), mock.patch.object(lf.os, "umask"):
+            self.assertRaises(SystemExit, lf.main)
+        with open(lf.OUT, encoding="utf-8") as r:
+            self.assertEqual(json.load(r)["games"], [])
+        self.assertFalse(os.path.exists(lf.INSTANCE))
 
 
 if __name__ == "__main__":

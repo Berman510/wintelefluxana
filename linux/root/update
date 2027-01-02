@@ -1,0 +1,46 @@
+#!/usr/bin/env -S -i PATH=/usr/bin:/usr/sbin LC_ALL=C /usr/bin/bash -p
+# shellcheck shell=bash
+# /opt/ltfa/update VERSION: downloads the package of a release from GitHub itself, compares its checksum and installs its root part.
+# Takes a version number and nothing else, so a program that gets someone to enter the password can only have a real release installed.
+set -euo pipefail
+umask 077
+work=/opt/.ltfa-new
+releases=https://github.com/Berman510/wintelefluxana/releases/download
+package=wintelefluxana-linux-x64.tar.gz
+number='(0|[1-9][0-9]{0,5})'
+
+fail() { echo "$2" >&2 || :; exit "$1"; }
+older() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]; }
+get() {
+    curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 \
+        --connect-timeout 20 --max-time 900 --max-filesize "$1" --output "$work/$3" "$releases/v$2/$3" || exit 14
+}
+
+main() {
+    if [ $# != 1 ] || ! [[ $1 =~ ^$number\.$number\.$number$ ]]; then fail 15 "usage: /opt/ltfa/update VERSION, for example 2.2.0"; fi
+    local installed want
+    cd /
+    exec 9>/run/ltfa-install.lock
+    flock -n 9 || fail 12 "another installation is running"
+    installed=$(cat /opt/ltfa/VERSION 2>/dev/null) || installed=
+    if [[ $installed =~ ^$number\.$number\.$number$ ]] && older "$1" "$installed"; then
+        fail 11 "version $installed is installed, $1 is older"
+    fi
+    trap 'trap "" HUP INT TERM QUIT PIPE; rm -rf "$work"' EXIT
+    trap 'exit 1' HUP INT TERM
+    rm -rf "$work"
+    mkdir "$work"
+    get 1000 "$1" "$package.sha256"
+    get 300000000 "$1" "$package"
+    read -r want _ < "$work/$package.sha256" || [ -n "$want" ]
+    [[ $want =~ ^[0-9a-f]{64}$ ]] || fail 10 "the release has no valid checksum"
+    [ "$(sha256sum < "$work/$package")" = "$want  -" ] || fail 10 "the package does not match its checksum"
+    [ "$(tar -tvzf "$work/$package" root | grep -cv '^[-d]')" = 0 ] || fail 13 "the package contains links or special files"
+    tar -xzf "$work/$package" -C "$work" --no-same-owner --no-same-permissions root
+    [ "$(cat "$work/root/VERSION")" = "$1" ] || fail 10 "the package is not of version $1"
+    # From here on this shell only waits: $work holds the old version, and a signal to all processes must not have it removed too early.
+    trap : HUP INT TERM
+    bash -p "$work/root/install"
+}
+# Read to its end before anything runs: the installation replaces this file.
+main "$@"; exit

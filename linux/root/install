@@ -1,0 +1,75 @@
+#!/bin/bash
+# Installs LTFA's root part: /opt/ltfa and the two services. Run as root by the fixed command in ltfa/rootpart.py or by /opt/ltfa/update,
+# from /opt/.ltfa-new/root, which only root can write, after the package's checksum was compared there. Whoever runs it holds the lock
+# and removes /opt/.ltfa-new.
+set -euo pipefail
+umask 022
+work=/opt/.ltfa-new from=/opt/.ltfa-new/root to=/opt/ltfa units=/etc/systemd/system
+services=(ltfa-sensors ltfa-frames)
+number='(0|[1-9][0-9]{0,5})'
+
+older() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]; }
+there() { [ -e "$1" ] || [ -L "$1" ]; }
+say() { echo "$1" >&2 || :; }
+
+# A closed terminal, Ctrl-C and a shutdown signal this script and the program it is running. The program ends, this script only notes it:
+# then the step counts as failed, and the old version is put back. Nobody may be reading the messages any more, which must not end it either.
+ended=''
+trap 'ended=1' HUP INT TERM
+trap '' PIPE
+step() { "$@"; [ -z "$ended" ]; }
+
+version=$(< "$from/VERSION")
+[[ $version =~ ^$number\.$number\.$number$ ]] || { say "the package has no valid version"; exit 1; }
+installed=$(cat "$to/VERSION" 2>/dev/null) || installed=
+if [[ $installed =~ ^$number\.$number\.$number$ ]] && older "$version" "$installed"; then
+    say "version $installed is installed, $version is older"
+    exit 11
+fi
+
+# Everything that needs space is written first, beside its place. From then on files are only renamed.
+mkdir "$work/ltfa" "$work/old"
+install -m 755 "$from/ltfa-sensors.sh" "$from/update" "$work/ltfa/"
+install -m 644 "$from/ltfa-frames.py" "$from/VERSION" "$work/ltfa/"
+clean() { trap '' HUP INT TERM QUIT PIPE; for s in "${services[@]}"; do rm -f "$units/.$s.service.new"; done; }
+trap clean EXIT
+earlier_units=' '
+for s in "${services[@]}"; do
+    install -m 644 "$from/$s.service" "$units/.$s.service.new"
+    if there "$units/$s.service"; then cp -P "$units/$s.service" "$work/old/"; earlier_units+="$s "; fi
+done
+sync "$work/ltfa/"* "$units"/.ltfa-*.service.new
+
+undo() {
+    set +e
+    trap '' HUP INT TERM QUIT PIPE      # also for the programs started here
+    # The renames backwards. What was there is known from before the first of them, not guessed from what is missing now.
+    if [ -z "$earlier" ] || there "$work/old/ltfa"; then
+        [ -e "$work/ltfa" ] || mv -T "$to" "$work/ltfa"
+        [ -z "$earlier" ] || mv -T "$work/old/ltfa" "$to"
+    fi
+    for s in "${services[@]}"; do
+        if [[ $earlier_units == *" $s "* ]]; then
+            mv -fT "$work/old/$s.service" "$units/$s.service"
+        else
+            systemctl disable --now "$s.service"
+            rm -f "$units/$s.service"
+        fi
+    done
+    clean
+    systemctl daemon-reload
+    for s in "${services[@]}"; do [ ! -e "$units/$s.service" ] || systemctl restart "$s.service"; done
+    say "the installation did not finish, what was there before was put back"
+}
+earlier=''
+if there "$to"; then earlier=1; fi
+[ -z "$ended" ]
+trap undo EXIT
+if [ -n "$earlier" ]; then step mv -T "$to" "$work/old/ltfa"; fi
+step mv -T "$work/ltfa" "$to"
+for s in "${services[@]}"; do step mv -fT "$units/.$s.service.new" "$units/$s.service"; done
+step systemctl daemon-reload
+step systemctl enable "${services[@]/%/.service}"
+# Not a start: a service of the older version may be running.
+step systemctl restart "${services[@]/%/.service}"
+trap - EXIT
