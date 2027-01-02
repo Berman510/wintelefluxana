@@ -142,7 +142,7 @@ Tick **Case display** in setup or in the settings window, and choose a layout. F
 | `Wide` | one row of tiles | bar screens such as 1920x480 or 1280x400 |
 | `Tall` | one column | the same screens mounted upright (480x1920) |
 | `Small` | two rows | 800x480, 1024x600 and similar panels, tablets |
-| `None` | no case display (the default of a new install) | |
+| `None` | no case display (the default of a new install) | none |
 
 Signed in, open it as `<Grafana>/d/wintelefluxana-case?kiosk&autofitpanels`: `kiosk` hides
 Grafana's menus and `autofitpanels` stretches the tiles to the screen, whatever its resolution. Add
@@ -412,5 +412,5 @@ What the 1.x dashboard reads. For 2.0 see the [data model](data-model.md#query-y
 | `nvidia_smi` | nvidia-smi (NVIDIA only) | `name`, `index`, `uuid`, `pstate`, ... | clocks, power and `power_limit`, temps and `temperature_slow_threshold`, `memory_total`, PCIe link, `driver_version`, ... |
 | `wtf_annotation` | `Add-Annotation.ps1`, `Watch-ConfigChanges.ps1` | `host`, `kind`, `category` | `title`, `text` |
 | `wtf_benchmark` | benchmark scripts | `host`, `benchmark`, `session`, `status` | `text`, [session values](data-model.md#a-benchmarks-result) |
-| `cpu`, `mem`, `disk`, `diskio`, `system`, `win_*` | Telegraf / Windows performance counters | | |
+| `cpu`, `mem`, `disk`, `diskio`, `system`, `win_*` | Telegraf / Windows performance counters | `host` and the instance | [per input](data-model.md#measurements) |
 | `win_services` | service state | `service_name` | `state`, `startup_mode` |
