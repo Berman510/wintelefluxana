@@ -71,7 +71,10 @@ NVIDIA. `linux/test_ltfa_frames.py` tests the counting.
   utilities and apps that are only a tray icon. The sandbox does see `/sys/class` and `/sys/devices`, read-only. The
   per-user tarball with its own installer stays the plan; an app with a real window could be a Flatpak later.
 - Python 3, smartctl, MangoHud and `amdgpu.ids` (GPU names) are part of the system.
-- Not tested yet: a reboot, a system update, suspend and resume.
+- A reboot into Game Mode: both root services started 9 s after boot and Telegraf 1 s later, nothing had to be restarted by hand, the
+  sensor driver was loaded again and the first values arrived within 30 s of boot, with all 124 readings while a game ran.
+- Telegraf is a user unit without lingering, so it runs while the user is signed in. SteamOS signs in by itself.
+- Not tested yet: a system update, suspend and resume.
 
 ## Limits found
 
