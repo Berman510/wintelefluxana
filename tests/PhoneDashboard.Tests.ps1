@@ -62,7 +62,11 @@ Describe 'Phone overview: <Name>' -ForEach $Cases {
         foreach ($f in $all | ForEach-Object { Get-FieldOf $_ } | Select-Object -Unique) { $left | Should -Not -Contain $f }
     }
     It 'asks within the time range and for this PC only' {
-        foreach ($t in @((Get-Canvas $d).targets | Where-Object { $_.PSObject.Properties['query'] })) {
+        # The one without a time and a PC only asks whether the database answers.
+        $asks = @((Get-Canvas $d).targets | Where-Object { $_.PSObject.Properties['query'] -and $_.query -ne 'SHOW MEASUREMENTS LIMIT 1' })
+        $asks.Count | Should -BeGreaterThan 5
+        foreach ($t in $asks) {
+            $t.query | Should -Match '"host" (=|=~) ' -Because $t.refId
             $t.query | Should -Not -Match '__url|var-' -Because $t.refId
             $t.query | Should -Match '\$timeFilter|time [<>]' -Because $t.refId
         }
