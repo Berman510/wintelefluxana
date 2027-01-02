@@ -656,38 +656,6 @@ try {
         Ok "App $($staged.Manifest.version)+$($staged.Manifest.commit) staged and checked: every file's SHA-256; $($staged.Trust) ($($staged.Detail))"
     }
     if ($SensorSource -and -not $Validate) { foreach ($line in Get-SensorSourceNote -Source $SensorSource) { Info $line } }      # HWiNFO is the default; LibreHardwareMonitor alone can show fewer sensors
-    # LibreHardwareMonitor's driver, before the scan so that it finds the driver's sensors. Optional: the install goes on without it.
-    $pawnOffer = $null
-    if ($SensorSource -eq 'lhm' -and ($installing -or $Plan)) {
-        $saidNo = [bool]($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['pawnIODeclined'] -and $manifest.settings.pawnIODeclined) -or ($PSBoundParameters.ContainsKey('InstallPawnIO') -and -not $InstallPawnIO)      # -InstallPawnIO:$false is a no, too
-        $pawnOffer = Invoke-PawnIOOffer -CanPrompt:(-not $NonInteractive -and (Test-TuiAvailable)) -AllowInstall:$InstallPawnIO -Declined:$saidNo -Plan:$Plan
-        if ($pawnOffer.Planned) { Planned $pawnOffer.Planned }
-        if ($pawnOffer.Message) { Info $pawnOffer.Message }
-    }
-    $needHwinfo = -not $ProfilePath -and -not $Validate -and $SensorSource -ne 'lhm'   # the lhm collector reads Windows sensors itself: no HWiNFO
-    $hwinfoSetup = $null
-    if ($needHwinfo) {
-        # Found, running and publishing fresh readings; otherwise offers (asks before) install, settings and start.
-        # -WhatIf and -GenerateOnly only report. Everything changed is listed and recorded in the manifest.
-        if ($HWiNFOPath -and -not (Test-Path -LiteralPath $HWiNFOPath)) { Fail 2 "-HWiNFOPath '$HWiNFOPath' does not exist." }
-        $hwinfoSetup = Invoke-HwinfoPrerequisite -Path $HWiNFOPath -CanPrompt:(-not $NonInteractive -and (Test-TuiAvailable)) `
-            -AllowInstall:$InstallHWiNFO -AllowConfigure:$ConfigureHWiNFO -Plan:$Plan -ReadOnly:$GenerateOnly
-        foreach ($a in $hwinfoSetup.Planned) { Planned "HWiNFO: $a" }
-        foreach ($c in $hwinfoSetup.Changes) { Info "Changed: $c" }
-        if ($hwinfoSetup.Backup) { Info "HWiNFO settings backup: $($hwinfoSetup.Backup)" }
-        if (-not $hwinfoSetup.Ok) { Fail 2 "$($hwinfoSetup.Message) Or pass -ProfilePath to generate from a saved hardware profile." }
-        Ok $hwinfoSetup.Message
-        if ($hwinfoSetup.Status.Ini -and "$($hwinfoSetup.Status.Ini['MinimalizeSensorsClose'])" -ne '1') { Info "Tip: in HWiNFO's settings, turn on 'Minimize Sensors instead of closing'. Otherwise clicking the sensors window's X quits HWiNFO and collection stops until it is started again." }
-        if ($hwinfoSetup.Status.PresentMon -eq 'unavailable') { Info "No PresentMon sensors in HWiNFO: game FPS and frame times are not collected. To get them, turn on PresentMon support in HWiNFO's settings (recent HWiNFO versions); wintelefluxana does not change that setting." }
-    }
-    if (($installing -or $Plan) -and $SensorSource -ne 'lhm') {
-        # Checked now, not from the status above: HWiNFO registers its logon task when it starts.
-        $hwPaths = @(if ($hwinfoSetup -and $hwinfoSetup.Status) { $hwinfoSetup.Status.Installations | ForEach-Object Path })
-        $hwAuto = Get-HwinfoAutostart -InstalledPaths $hwPaths -ConsoleUser "$((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName)"
-        $hwAutoMsg = Get-HwinfoAutostartMessage -Autostart $hwAuto
-        if ($hwAutoMsg) { Write-Warning $hwAutoMsg }
-    }
-
     # ---- ownership: the target service, and the pre-manifest "telegraf" service
     $current = Get-ServiceInfo $ServiceName
     if ($current -and $installing -and -not (Test-RestorableServiceAccount $current.Account)) {
@@ -721,6 +689,293 @@ try {
         }
     }
 
+    # Moving a -Local install to a remote InfluxDB: the local InfluxDB and Grafana are no longer used.
+    # Removed by default once the new install has committed (their data folder is kept, as uninstall
+    # does); kept on request. Either way they stay in the manifest until they are gone, so uninstall
+    # still finds them.
+    $oldStack = $null
+    $mp = if ($manifest) { $manifest.paths }
+    $hasStack = $manifest -and ($manifest.mode -eq 'local' -or ($mp -and $mp.PSObject.Properties['localInfluxDb'] -and $mp.localInfluxDb))
+    if ($hasStack -and -not $Local -and -not $GenerateOnly -and -not $Validate) {
+        $oldStack = [ordered]@{
+            Tasks = @(@($manifest.scheduledTasks) | Where-Object { $_ -and $_ -ne $TrayTask })
+            Rules = @(@($manifest.firewallRules) | Where-Object { $_ })
+            InfluxHome = $(if ($mp.PSObject.Properties['localInfluxDb']) { $mp.localInfluxDb }); GrafanaHome = $(if ($mp.PSObject.Properties['localGrafana']) { $mp.localGrafana })
+            DataRoot = $(if ($mp.PSObject.Properties['localData']) { $mp.localData })
+            Remove = $true
+        }
+        if ($PSBoundParameters.ContainsKey('KeepLocalStack')) { $oldStack.Remove = -not $KeepLocalStack }
+        elseif ($manifest.mode -ne 'local') { $oldStack.Remove = -not $KeepLocalStack }   # kept by an earlier upgrade: stays kept unless -KeepLocalStack:$false
+        elseif ($Interactive -and -not $Plan) {
+            $ans = Read-TuiConfirm -Prompt 'This install moves from the InfluxDB and Grafana on this PC to your server. Remove the local InfluxDB and Grafana? (their collected data is kept on disk)' -Default $true
+            if ($null -eq $ans) { Write-Host ''; Write-Host 'Cancelled: nothing was changed.'; exit 0 }
+            $oldStack.Remove = [bool]$ans
+        }
+        if ($oldStack.Remove) { Planned "remove the local InfluxDB and Grafana no longer used (scheduled tasks, firewall rule, program folders); keep their data in $($oldStack.DataRoot)" }
+        else { Planned 'keep the local InfluxDB and Grafana running (-KeepLocalStack); uninstall still removes them' }
+    }
+    # The local InfluxDB and Grafana an earlier uninstall kept: a -Local install takes them over (Install-LocalStack
+    # upgrades them in place, with their data); any other install records them again, still kept unless
+    # -KeepLocalStack:$false, so uninstall can remove them.
+    $keptStack = if ($keptRecord) { Get-KeptStack $keptRecord } else { $null }
+    if ($keptStack -and -not $Local -and -not $GenerateOnly -and -not $Validate) {
+        $oldStack = $keptStack
+        if ($PSBoundParameters.ContainsKey('KeepLocalStack')) { $oldStack.Remove = -not $KeepLocalStack }
+        if ($oldStack.Remove) { Planned "remove the local InfluxDB and Grafana an earlier uninstall kept; keep their data in $($oldStack.DataRoot)" }
+        else { Planned 'keep the local InfluxDB and Grafana an earlier uninstall kept (running); uninstall can still remove them' }
+    }
+    # ============================================================== the database: a login, and which PC this is
+    # Before anything is installed, so a stop leaves this PC as it was: HWiNFO or a driver may be added below. Only with -Local it
+    # comes after the local stack, which has to run first.
+    $pawnOffer = $null; $hwinfoSetup = $null
+    $whatChanged = {
+        $made = @(if ($hwinfoSetup -and @($hwinfoSetup.Changes).Count) { 'the HWiNFO changes listed above' }; if ($pawnOffer -and $pawnOffer.Installed) { 'the PawnIO driver, which is installed now' })
+        if ($made.Count) { "Apart from $($made -join ' and '), nothing was changed." } elseif ($installing -and $nothingChanged) { $nothingChanged } else { 'Nothing was changed.' }
+    }
+    $useDatabase = {
+        if (Test-InsecureTransport $InfluxUrl) {
+            Write-Warning "$InfluxUrl is plain HTTP: InfluxDB credentials and metrics cross your network unencrypted. Use https:// if your InfluxDB supports it (see docs/security.md)."
+        }
+
+        # ============================================================== InfluxDB version + credentials
+        Step "Checking InfluxDB at $InfluxUrl"
+        $ver = $null
+        if ($InfluxVersion -eq 'auto' -or -not $GenerateOnly) {
+            try { $ver = Get-InfluxVersion -Url $InfluxUrl }
+            catch {
+                if ($GenerateOnly) { Fail 2 "Could not reach $InfluxUrl to detect its version ($($_.Exception.Message)). Pass -InfluxVersion 1, 2 or 3 to generate offline." }
+                if (-not ($Plan -and $Local)) { Fail 3 $_.Exception.Message }
+                Info 'Not there yet: a real run installs it first'
+            }
+            if ($ver) { Ok "InfluxDB is reachable$(if ($ver.Major) { " (version $($ver.Version))" })" }
+        } else { Info "Offline: using InfluxDB $InfluxVersion.x as given" }
+        $major = if ($InfluxVersion -ne 'auto') { [int]$InfluxVersion } else { $ver.Major }
+        if (-not $major) { Fail 2 "Could not detect the InfluxDB version at $InfluxUrl ($($ver.Product)). Re-run with -InfluxVersion 1, 2 or 3." }
+
+        $plainPw = ''; $plainToken = ''; $canRead = $false
+        if (-not $GenerateOnly) {
+            # Re-use the secret of the installed (or legacy) config when none is given (upgrade/repair/migration): only for the
+            # server and account it was given for. For another one it is asked for, or a run without a console stops here.
+            $existingConf = @((Join-Path $DataDir 'telegraf.conf'), $legacyConf) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+            $existing = $null; $notSent = ''; $orReuse = ''
+            if ($existingConf -and $isAdmin -and -not $Local -and -not $(if ($major -eq 1) { $Password } else { $Token })) {
+                try { $existing = Get-TelegrafSecret -ConfigPath $existingConf -AllowEmpty } catch { Write-Verbose "Could not read the existing credentials from ${existingConf}: $_" }
+            }
+            if ($existing) {
+                $userGiven = $given.ContainsKey('Username')
+                $check = @{ Stored = $existing; Url = $InfluxUrl; Major = $major; Username = $(if ($userGiven) { $Username }); Organization = $Organization }
+                $notSent = Get-InfluxCredentialProblem @check
+                if ($notSent -and -not (Get-InfluxCredentialProblem @check -AnyServer)) {
+                    if ($ReuseInfluxCredential) { Write-Warning "-ReuseInfluxCredential: $InfluxUrl gets the InfluxDB $($existing.Kind) of the installed config, which was given for another server or account."; $notSent = '' }
+                    else { $orReuse = ', or -ReuseInfluxCredential to use the installed one all the same' }
+                }
+                if (-not $notSent) {      # the account goes with it: a record without one leaves the default user name here
+                    if ($major -eq 1 -and -not $userGiven -and $null -ne $existing.Username) { $Username = $existing.Username }
+                    if ($major -eq 2 -and -not $Organization) { $Organization = $existing.Organization }
+                } else { if ($existing.Value) { $notSent += ' ' } else { $notSent = $orReuse = '' }; $existing = $null }
+            }
+            if ($major -eq 1) {
+                if ($Password) { $plainPw = ConvertFrom-SecureStringPlain $Password }
+                elseif ($existing -and $existing.Kind -eq 'password') { $plainPw = $existing.Value; Info $(if ($plainPw) { "Re-using the InfluxDB password from $existingConf" } else { "No InfluxDB password, as in $existingConf" }) }
+                elseif ($Username) { $plainPw = ConvertFrom-SecureStringPlain (Read-Answer "${notSent}InfluxDB 1.x password for user '$Username'" -Secure -Flag "-Password$orReuse") }
+            } else {
+                if ($Token) { $plainToken = ConvertFrom-SecureStringPlain $Token }
+                elseif ($existing -and $existing.Kind -eq 'token') { $plainToken = $existing.Value; Info "Re-using the InfluxDB token from $existingConf" }
+                else { $plainToken = ConvertFrom-SecureStringPlain (Read-Answer "${notSent}InfluxDB $major.x API token (needs write access to '$Database')" -Secure -Flag "-Token$orReuse") }
+                if ($major -eq 2 -and -not $Organization) { $Organization = Read-Answer 'InfluxDB 2.x organization name' -Flag '-Organization' }
+            }
+            foreach ($x in $plainPw, $plainToken) { if ($x) { $secretsToScrub.Add($x) } }
+            $influxHeaders = New-InfluxHeaders -Major $major -Username $Username -Password $plainPw -Token $plainToken
+            $readHeaders = $influxHeaders
+            if ($ReadToken) { $readHeaders = New-InfluxHeaders -Major ([math]::Max($major, 2)) -Token (ConvertFrom-SecureStringPlain $ReadToken) }
+            elseif ($ReadUsername) { $readHeaders = New-InfluxHeaders -Major 1 -Username $ReadUsername -Password (ConvertFrom-SecureStringPlain $ReadPassword) }
+            if ($major -eq 3 -and $ver -and $ver.Version -eq '3.x') {
+                try { $v3 = Get-InfluxVersion -Url $InfluxUrl -Headers $influxHeaders; if ($v3.Major -eq 3) { Info "Version $($v3.Version) ($($v3.Product))" } } catch { Write-Verbose "InfluxDB 3 version query failed: $_" }
+            }
+            Info "Using the InfluxDB $major.x API"
+        }
+
+        # ============================================================== connectivity (not in -GenerateOnly / -WhatIf)
+        if (-not $GenerateOnly -and -not $Plan) {
+            Step 'Test write to InfluxDB'
+            $who = if ($major -eq 1) { "User '$Username'" } else { 'The token' }
+            $store = if ($major -eq 2) { "bucket '$Database' (organization '$Organization')" } else { "database '$Database'" }
+            if ($major -eq 3) {
+                # InfluxDB 3 silently creates a missing database on write, so check the name first.
+                $names = @()
+                try {
+                    $dbs = Invoke-InfluxRequest -Rest @{ Uri = $InfluxUrl + '/api/v3/configure/database?format=json'; Headers = $influxHeaders; TimeoutSec = 15 }
+                    $names = @($dbs | ForEach-Object { $_.'iox::database' } | Where-Object { $_ -and $_ -ne '_internal' })
+                } catch { Write-Verbose "Could not list InfluxDB 3 databases (the token may not allow it): $_" }
+                if ($names.Count -and $names -notcontains $Database) {
+                    Fail 3 "Database '$Database' does not exist on this InfluxDB 3 server (found: $($names -join ', ')). Create it with setup-influxdb.ps1, or pass -Database with the right name."
+                }
+            }
+            try {
+                Invoke-InfluxWrite -Url $InfluxUrl -Major $major -Database $Database -Organization $Organization -Headers $influxHeaders `
+                    -Lines "wintelefluxana_install,host=$pcHost ok=1i"
+                Ok "$who can write to $store"
+            } catch {
+                $e = Get-HttpErrorText $_
+                switch ($e.Code) {
+                    401 { Fail 3 "InfluxDB rejected the $(if ($major -eq 1) { "credentials for '$Username'" } else { 'token' }) (401): $($e.Message)" }
+                    403 { Fail 3 "$who has no write permission on $store (403): $($e.Message)" }
+                    404 { Fail 3 "Not found (404): $($e.Message). Create the $(if ($major -eq 2) { 'bucket' } else { 'database' }) with setup-influxdb.ps1, or check -Database$(if ($major -eq 2) { ' / -Organization' })." }
+                    default { Fail 3 "Test write to InfluxDB failed: $($e.Message)" }
+                }
+            }
+            try { $null = Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Query 'SHOW MEASUREMENTS LIMIT 1' -Headers $readHeaders; $canRead = $true } catch { Write-Verbose "No read access: $_" }
+            if ($canRead) { Ok 'Read access available: delivery will be verified end to end' }
+            else { Info 'No read access with these credentials: delivery can only be checked through the Telegraf log (pass -ReadUsername/-ReadPassword or -ReadToken to verify end to end).' }
+            if ($Validate) { Step 'Done (validate only: nothing was changed on this PC)'; exit 0 }
+        }
+
+        # ============================================================== Grafana (remote): check before changing anything
+        $grafanaConn = $null
+        if ($ForgetGrafanaToken -and (Test-Path -LiteralPath $grafanaTokenFile)) {
+            if ($installing) { Remove-Item -LiteralPath $grafanaTokenFile -Force; Info "Deleted the saved Grafana token ($grafanaTokenFile)" }
+            else { Info "An install would delete the saved Grafana token ($grafanaTokenFile)" }
+        }
+        # The token saved by an earlier install (admin-only), only for the Grafana it was given for: upgrades and the tray's
+        # refresh send this PC's dashboard without asking for it again.
+        if (-not $Local -and $GrafanaUrl -and -not $GrafanaToken -and -not $GrafanaCredential -and -not $ForgetGrafanaToken -and -not $GenerateOnly -and (Test-Path -LiteralPath $grafanaTokenFile)) {
+            try {
+                $saved = Get-Content -LiteralPath $grafanaTokenFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ((Test-SameServer "$($saved.url)" $GrafanaUrl) -and "$($saved.token)") {
+                    $GrafanaToken = New-Object Security.SecureString; foreach ($ch in "$($saved.token)".ToCharArray()) { $GrafanaToken.AppendChar($ch) }; $GrafanaToken.MakeReadOnly()
+                    $savedGrafanaToken = $true
+                } else { Info "The saved Grafana token is for another Grafana ($(Protect-Url "$($saved.url)")): not used" }
+            } catch { Write-Warning "Could not read the saved Grafana token ($grafanaTokenFile): $($_.Exception.Message)" }
+        }
+        if (-not $Local -and $GrafanaUrl -and ($GrafanaToken -or $GrafanaCredential) -and -not $GenerateOnly) {
+            Step "Checking Grafana at $(Protect-Url $GrafanaUrl)"
+            $problems = @(); $gCheck = $null
+            try {
+                $grafanaConn = if ($GrafanaToken) { New-GrafanaConnection -Url $GrafanaUrl -Token $GrafanaToken } else { New-GrafanaConnection -Url $GrafanaUrl -Credential $GrafanaCredential }
+                $gCheck = Test-GrafanaConnection $grafanaConn -Datasource $GrafanaDatasource
+                $problems = @($gCheck.Problems)
+            } catch { $problems = @($_.Exception.Message) }
+            if ($problems.Count) {
+                $grafanaConn = $null
+                foreach ($p in $problems) { Write-Warning $p }
+                # Grafana did not get to see the token when there was no connection: then it is not the token's fault.
+                if ($savedGrafanaToken -and $gCheck) { Info "That was the Grafana token saved by an earlier install: give a new one with -GrafanaToken (or -ForgetGrafanaToken)." }
+                elseif ($savedGrafanaToken) { Info 'The saved Grafana token is kept: run .\install.ps1 -Upgrade again once Grafana can be reached, and the dashboard is sent.' }
+                Info 'Going on without sending the dashboard: the end of this run says where it is and how to import it.'
+            } else {
+                if ($grafanaConn.Root -ne "$($grafanaConn.Given)".TrimEnd('/')) { Info "Grafana's API is at $(Protect-Url $grafanaConn.Root) (found from the address given)" }
+                Ok "Grafana $($gCheck.Version): '$($gCheck.Identity)' may create dashboards and use '$GrafanaDatasource'"
+                $orgNote = Get-GrafanaOrgAdvice $gCheck; if ($orgNote) { Info $orgNote }
+            }
+        }
+
+        # ============================================================== which PC this is (docs/data-model.md#which-pc-is-this)
+        $pc = [pscustomobject]@{ Id = $(if ("$($pcHere.id)") { "$($pcHere.id)" } else { $pcHere.newId }); Chosen = $(if ($pcHere.chosen -or $PcName) { $pcHost } else { '' }); Key = $null; KeyCreated = 0L; Mark = '' }
+        if (-not $GenerateOnly) {
+            Step 'Which PC this is'
+            $attended = -not $NonInteractive -and -not $Plan -and (Test-TuiAvailable)
+            # An install from before the manifest (the old 'telegraf' service) has its name already, as one from before registrations.
+            if ($legacy -and -not $manifest) { $pcHere.name = $pcHere.systemName }
+            # With this PC's own login when it can read, else the way Grafana reads: its data source has a login that can.
+            $readPcs = { param($Reader) Read-PcDatabase -Reader $Reader -Major $major -SystemName $pcHere.systemName -Gpu $pcHere.gpu }
+            $pcReader = $null; $pcDb = $null
+            if ($ver) { $pcReader = New-PcReader -Url $InfluxUrl -Database $Database -Headers $readHeaders; $pcDb = & $readPcs $pcReader }
+            if (-not ($pcDb -and $pcDb.readable) -and $grafanaConn -and $gCheck.DatasourceUid) {
+                $viaGrafana = New-PcGrafanaReader -Connection $grafanaConn -DatasourceUid $gCheck.DatasourceUid -Database $Database -Call { param($Connection, $Path) Invoke-GrafanaApi $Connection $Path }
+                $found = & $readPcs $viaGrafana
+                if ($found.readable) { Info "Looked up through Grafana: $(if ($pcDb -and $pcDb.failed) { 'the login of this PC got no answer' } else { 'the login of this PC can only write' })" }
+                # A look-up that failed says more than a login that cannot read.
+                if (-not $pcDb -or $found.readable -or ($found.failed -and -not $pcDb.failed)) { $pcReader = $viaGrafana; $pcDb = $found }
+            }
+            if (-not ($pcDb -and ($pcDb.readable -or $pcDb.failed)) -and $attended -and (-not $manifest -or $ContinuePc -or $choosePc)) {
+                # A first install: the database may know this PC from before. Only a login that can read tells.
+                $lookup = Read-PcLookupLogin -Major $major -Url $InfluxUrl -Database $Database -Read $readPcs
+                if ($lookup) { $pcReader = $lookup.Reader; $pcDb = $lookup.Database }
+            }
+            if (-not $pcDb) { $pcDb = [pscustomobject]@{ readable = $false; failed = $false; registrations = @(); names = @(); keys = (Select-PcKey); problem = ''; lookedBack = $null } }
+            $pcHere.hardware = [string[]]@($pcDb.keys.All | ForEach-Object { Get-PcHardwareMark -Key $_ -Text $pcHere.text })
+            # The local InfluxDB an uninstall here kept, from before PCs were registered: nothing but this PC writes to it, so the data is its own.
+            if ($Local -and $keptRecord -and $pcDb.readable -and -not $manifest -and -not @($pcDb.registrations).Count) { $pcHere.name = $pcHere.systemName }
+            # The ID of an install that failed here after it had registered this PC.
+            $pcKept = Get-WtfPendingPc; $pcHadId = "$($pcHere.id)"
+            $pcAsked = Use-PcKept -Here $pcHere -Kept $pcKept -Database $pcDb -PcName $PcName -ContinuePc $ContinuePc
+            if (-not $pcHadId -and "$($pcHere.id)") { Info "An install of this PC that failed had registered it as $($pcKept.Name): this one goes on with its ID" }
+            if ($ListPcs) {
+                $list = Get-PcOverview -Here $pcHere -Database $pcDb -PcName $pcAsked -ContinuePc $ContinuePc
+                foreach ($line in $list.lines) { Info $line }
+                Write-Information -MessageData $list -Tags 'wtf-pcs'      # for Invoke-Setup.ps1, which has the windows' question from it
+                exit 0
+            }
+            $pcBack = Get-PcLookBackText $pcDb.lookedBack
+            if ($pcBack -and (-not "$($pcHere.id)" -or $ContinuePc -or $choosePc)) { Info $pcBack }
+            $answer = Get-PcAnswer -Here $pcHere -Database $pcDb -PcName $pcAsked -ContinuePc $ContinuePc -Attended:$attended -Choose:$choosePc -Preview:$Plan -Say { param($m) Info $m } `
+                -Ask { param($Question, $Decision) Read-PcChoice -Question $Question -Proposed $Decision.name -Selected $Decision.selected } `
+                -Again { & $readPcs $pcReader }
+            $decision = $answer.Decision
+            if ($answer.Cancelled) { Fail 2 "Cancelled. $(& $whatChanged)" }
+            if ($answer.Stop -and $Plan) { Write-Warning "An install would $(if (-not $NonInteractive -and (Test-TuiAvailable)) { 'ask here, and without a console stop' } else { 'stop here' }) (exit code 2): $($answer.Stop)" }
+            elseif ($answer.Stop) {
+                Write-Information -MessageData (Get-PcOverview -Here $pcHere -Database $pcDb) -Tags 'wtf-pcs'      # so that a window can ask it
+                Fail 2 "$($answer.Stop) $(& $whatChanged)"
+            }
+            if ($decision.action -ne 'stop') { $pcHost = $decision.name; $pc.Id = $decision.id }
+            # A name that only the failed install had is not one that was given now.
+            if (Test-PcNameChosen -Name $pcHost -Here $pcHere -PcName $(if ($PcName -or $answer.PcName -cne $pcAsked) { $answer.PcName })) { $pc.Chosen = $pcHost } else { $pc.Chosen = '' }
+            if ($pcHost -cne $pcFormer) { . $nameDashboards }
+            switch ($decision.action) {
+                'continue' { if ($decision.name -cne $pcFormer -or -not $manifest) { Ok "Continuing the history of $pcHost" } else { Ok "This PC is $pcHost" } }
+                'register' { if ($decision.checked) { Ok "This PC's data is stored as $pcHost" } else { Info "This PC's data is stored as $pcHost" } }
+                'keep' { Ok "This PC is $pcHost" }
+            }
+            if ($decision.action -ne 'stop' -and $decision.running.Count) { Write-Warning "Values for $pcHost arrived within the last 2 minutes. If another PC or install still sends them, stop it: their data would mix." }
+            if ($decision.shared) { Write-Warning "Another PC is registered as $pcHost, too: when both send, their data is mixed. Give one of them a name of its own: .\install.ps1 -Upgrade -PcName <name>" }
+            if ($pcDb.failed) { Write-Warning "The PCs the database knows could not be looked up$(Get-PcProblemText $pcDb.problem): whether another PC stores its data as $pcHost, too, was not checked." }
+            elseif (-not $decision.checked -and -not "$($pcHere.id)") { Info "Whether the database knows this PC, or another one of that name, could not be checked: no login here can read it$(Get-PcProblemText $pcDb.problem). Pass -ReadUsername and -ReadPassword, -ReadToken, or a Grafana token." }
+            # The mark that recognises this PC after a reinstall needs the database's key; the first install makes it.
+            if ($installing -and $pcDb.readable -and $pcHere.text) {
+                try {
+                    $pcKeys = Initialize-PcKey -Reader $pcReader -Writer { param($Lines) Invoke-InfluxWrite -Url $InfluxUrl -Major $major -Database $Database -Organization $Organization -Headers $influxHeaders -Lines $Lines } -Major $major -HostName $pcHost
+                    $pc.Key = $pcKeys.Key; $pc.KeyCreated = $pcKeys.Created; $pc.Mark = Get-PcHardwareMark -Key $pcKeys.Key -Text $pcHere.text
+                } catch { Write-Warning "This PC is registered without the mark that recognises it after a reinstall: $((Get-HttpErrorText $_).Message)" }
+            } elseif ($installing -and $pcHere.text) {
+                # The key an earlier run could read, from the registration the collector repeats: else this one would take the mark away.
+                $pcWas = Read-PcRegistrationKey -Path (Join-Path $DataDir 'pc-registration.lp')
+                if ($pcWas.Key) { $pc.Key = $pcWas.Key; $pc.KeyCreated = $pcWas.Created; $pc.Mark = Get-PcHardwareMark -Key $pcWas.Key -Text $pcHere.text }
+            } elseif ($pcDb.readable -and -not $pcHere.text) { Info 'This PC has no usable hardware ID, so it will not be recognised by itself after a reinstall: setup then lists the PCs the database knows' }
+        }
+    }
+    if (-not $Local) { . $useDatabase }
+
+    # LibreHardwareMonitor's driver, before the scan so that it finds the driver's sensors. Optional: the install goes on without it.
+    if ($SensorSource -eq 'lhm' -and ($installing -or $Plan)) {
+        $saidNo = [bool]($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['pawnIODeclined'] -and $manifest.settings.pawnIODeclined) -or ($PSBoundParameters.ContainsKey('InstallPawnIO') -and -not $InstallPawnIO)      # -InstallPawnIO:$false is a no, too
+        $pawnOffer = Invoke-PawnIOOffer -CanPrompt:(-not $NonInteractive -and (Test-TuiAvailable)) -AllowInstall:$InstallPawnIO -Declined:$saidNo -Plan:$Plan
+        if ($pawnOffer.Planned) { Planned $pawnOffer.Planned }
+        if ($pawnOffer.Message) { Info $pawnOffer.Message }
+    }
+    $needHwinfo = -not $ProfilePath -and -not $Validate -and $SensorSource -ne 'lhm'   # the lhm collector reads Windows sensors itself: no HWiNFO
+    if ($needHwinfo) {
+        # Found, running and publishing fresh readings; otherwise offers (asks before) install, settings and start.
+        # -WhatIf and -GenerateOnly only report. Everything changed is listed and recorded in the manifest.
+        if ($HWiNFOPath -and -not (Test-Path -LiteralPath $HWiNFOPath)) { Fail 2 "-HWiNFOPath '$HWiNFOPath' does not exist." }
+        $hwinfoSetup = Invoke-HwinfoPrerequisite -Path $HWiNFOPath -CanPrompt:(-not $NonInteractive -and (Test-TuiAvailable)) `
+            -AllowInstall:$InstallHWiNFO -AllowConfigure:$ConfigureHWiNFO -Plan:$Plan -ReadOnly:$GenerateOnly
+        foreach ($a in $hwinfoSetup.Planned) { Planned "HWiNFO: $a" }
+        foreach ($c in $hwinfoSetup.Changes) { Info "Changed: $c" }
+        if ($hwinfoSetup.Backup) { Info "HWiNFO settings backup: $($hwinfoSetup.Backup)" }
+        if (-not $hwinfoSetup.Ok) { Fail 2 "$($hwinfoSetup.Message) Or pass -ProfilePath to generate from a saved hardware profile." }
+        Ok $hwinfoSetup.Message
+        if ($hwinfoSetup.Status.Ini -and "$($hwinfoSetup.Status.Ini['MinimalizeSensorsClose'])" -ne '1') { Info "Tip: in HWiNFO's settings, turn on 'Minimize Sensors instead of closing'. Otherwise clicking the sensors window's X quits HWiNFO and collection stops until it is started again." }
+        if ($hwinfoSetup.Status.PresentMon -eq 'unavailable') { Info "No PresentMon sensors in HWiNFO: game FPS and frame times are not collected. To get them, turn on PresentMon support in HWiNFO's settings (recent HWiNFO versions); wintelefluxana does not change that setting." }
+    }
+    if (($installing -or $Plan) -and $SensorSource -ne 'lhm') {
+        # Checked now, not from the status above: HWiNFO registers its logon task when it starts.
+        $hwPaths = @(if ($hwinfoSetup -and $hwinfoSetup.Status) { $hwinfoSetup.Status.Installations | ForEach-Object Path })
+        $hwAuto = Get-HwinfoAutostart -InstalledPaths $hwPaths -ConsoleUser "$((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName)"
+        $hwAutoMsg = Get-HwinfoAutostartMessage -Autostart $hwAuto
+        if ($hwAutoMsg) { Write-Warning $hwAutoMsg }
+    }
+
     # ---- the games' readings with LibreHardwareMonitor, which has none: the collector runs Intel's PresentMon for them
     $useGames = $SensorSource -eq 'lhm' -and (Get-GameReadingChoice -Requested $(if ($PSBoundParameters.ContainsKey('PresentMon')) { [bool]$PresentMon } else { $null }) -Settings $(if ($manifest) { $manifest.settings }))
     # What is recorded: the choice, also when the collector cannot (yet); with HWiNFO what was chosen before stays.
@@ -738,15 +993,14 @@ try {
     }
 
     # ============================================================== 2.0: the sensor scan
-    # Before the local stack and the test write, so a PC the collector finds nothing on is left as it was. With a new
+    # Before the local stack, so a PC the collector finds nothing on is left as it was. With a new
     # package the checked, staged copy runs; without one the collector already installed, checked against the manifest.
     if ($SensorSource -and $installing -and -not $ProfilePath) {
         Step "Scanning this PC's sensors ($(if ($SensorSource -eq 'lhm') { 'LibreHardwareMonitor; no HWiNFO needed' } else { 'HWiNFO' }); about 15 seconds)"
         $scanDir = New-CollectorStagingDirectory -InstallRoot $InstallRoot       # administrators-only: the collector writes nowhere else when elevated
         try { $scan = New-CollectorProfile -Directory $(if ($collectorStaged) { $collectorStaged } else { $kept }) -Source $SensorSource -WorkDirectory $scanDir -ManifestSha256 $collectorCheck.ManifestSha256 }
         catch {
-            $unchanged = if ($hwinfoSetup -and @($hwinfoSetup.Changes).Count) { 'Apart from the HWiNFO changes listed above, nothing was changed.' } else { $nothingChanged }
-            Fail 2 "$($_.Exception.Message) $unchanged$(if ($current) { ' The installed version keeps running.' })"
+            Fail 2 "$($_.Exception.Message) $(& $whatChanged)$(if ($current) { ' The installed version keeps running.' })"
         }
         foreach ($w in $scan.Warnings) { Info "Collector: $w" }
         Ok "Found $(@($scan.Profile.Readings).Count) sensor readings"
@@ -754,15 +1008,15 @@ try {
 
     # Refused while nothing is changed yet: choices that leave nothing to collect, and a collector that does not know them.
     if ($SensorSource -and -not $Validate) {
-        $unchanged = if ($hwinfoSetup -and @($hwinfoSetup.Changes).Count) { 'Apart from the HWiNFO changes listed above, nothing was changed.' } elseif ($installing) { $nothingChanged } else { 'Nothing was changed.' }
+        $unchanged = & $whatChanged
         $why = if ($installing) { Get-CollectorChoiceProblem -Directory $(if ($collectorStaged) { $collectorStaged } else { $kept }) -ManifestSha256 $collectorCheck.ManifestSha256 }
         if ($why) { Fail 2 "$why $unchanged" }
         $known = if ($scan) { $scan.Profile } elseif ($ProfilePath) { Read-SensorProfile -Path $ProfilePath }
         if ($known) {
             $why = Get-SensorChoiceProblem -SensorProfile $known -NotCollected $choices.NotCollected
             if ($why) { Fail 2 "$why $unchanged" }
-            $given = @(if ('ExcludeSensor' -in $choicesGiven) { $choices.NotCollected }; if ('HideSensor' -in $choicesGiven) { $choices.HiddenSensors })
-            $unknown = @(Get-UnknownChoice -SensorProfile $known -Id $given | Select-Object -Unique)
+            $chosenIds = @(if ('ExcludeSensor' -in $choicesGiven) { $choices.NotCollected }; if ('HideSensor' -in $choicesGiven) { $choices.HiddenSensors })
+            $unknown = @(Get-UnknownChoice -SensorProfile $known -Id $chosenIds | Select-Object -Unique)
             if ($unknown.Count) { Write-Warning "$($unknown.Count) of the sensors given are not on this PC (now); they are kept for when they are: $(($unknown | Select-Object -First 3) -join ', ')$(if ($unknown.Count -gt 3) { ', ...' })" }
         }
     }
@@ -801,246 +1055,15 @@ try {
         }
         if ($GrafanaDatasource -ne 'PC Metrics') { Info "Local Grafana's datasource is named 'PC Metrics'; using that for the dashboard."; $GrafanaDatasource = 'PC Metrics' }
     }
-    # Moving a -Local install to a remote InfluxDB: the local InfluxDB and Grafana are no longer used.
-    # Removed by default once the new install has committed (their data folder is kept, as uninstall
-    # does); kept on request. Either way they stay in the manifest until they are gone, so uninstall
-    # still finds them.
-    $oldStack = $null
-    $mp = if ($manifest) { $manifest.paths }
-    $hasStack = $manifest -and ($manifest.mode -eq 'local' -or ($mp -and $mp.PSObject.Properties['localInfluxDb'] -and $mp.localInfluxDb))
-    if ($hasStack -and -not $Local -and -not $GenerateOnly -and -not $Validate) {
-        $oldStack = [ordered]@{
-            Tasks = @(@($manifest.scheduledTasks) | Where-Object { $_ -and $_ -ne $TrayTask })
-            Rules = @(@($manifest.firewallRules) | Where-Object { $_ })
-            InfluxHome = $(if ($mp.PSObject.Properties['localInfluxDb']) { $mp.localInfluxDb }); GrafanaHome = $(if ($mp.PSObject.Properties['localGrafana']) { $mp.localGrafana })
-            DataRoot = $(if ($mp.PSObject.Properties['localData']) { $mp.localData })
-            Remove = $true
-        }
-        if ($PSBoundParameters.ContainsKey('KeepLocalStack')) { $oldStack.Remove = -not $KeepLocalStack }
-        elseif ($manifest.mode -ne 'local') { $oldStack.Remove = -not $KeepLocalStack }   # kept by an earlier upgrade: stays kept unless -KeepLocalStack:$false
-        elseif ($Interactive -and -not $Plan) {
-            $ans = Read-TuiConfirm -Prompt 'This install moves from the InfluxDB and Grafana on this PC to your server. Remove the local InfluxDB and Grafana? (their collected data is kept on disk)' -Default $true
-            if ($null -eq $ans) { Write-Host ''; Write-Host 'Cancelled: nothing was changed.'; exit 0 }
-            $oldStack.Remove = [bool]$ans
-        }
-        if ($oldStack.Remove) { Planned "remove the local InfluxDB and Grafana no longer used (scheduled tasks, firewall rule, program folders); keep their data in $($oldStack.DataRoot)" }
-        else { Planned 'keep the local InfluxDB and Grafana running (-KeepLocalStack); uninstall still removes them' }
-    }
-    # The local InfluxDB and Grafana an earlier uninstall kept: a -Local install takes them over (Install-LocalStack
-    # upgrades them in place, with their data); any other install records them again, still kept unless
-    # -KeepLocalStack:$false, so uninstall can remove them.
-    $keptStack = if ($keptRecord) { Get-KeptStack $keptRecord } else { $null }
-    if ($keptStack -and -not $Local -and -not $GenerateOnly -and -not $Validate) {
-        $oldStack = $keptStack
-        if ($PSBoundParameters.ContainsKey('KeepLocalStack')) { $oldStack.Remove = -not $KeepLocalStack }
-        if ($oldStack.Remove) { Planned "remove the local InfluxDB and Grafana an earlier uninstall kept; keep their data in $($oldStack.DataRoot)" }
-        else { Planned 'keep the local InfluxDB and Grafana an earlier uninstall kept (running); uninstall can still remove them' }
-    }
-    if (Test-InsecureTransport $InfluxUrl) {
-        Write-Warning "$InfluxUrl is plain HTTP: InfluxDB credentials and metrics cross your network unencrypted. Use https:// if your InfluxDB supports it (see docs/security.md)."
-    }
-
-    # ============================================================== InfluxDB version + credentials
-    Step "Checking InfluxDB at $InfluxUrl"
-    $ver = $null
-    if ($InfluxVersion -eq 'auto' -or -not $GenerateOnly) {
-        try { $ver = Get-InfluxVersion -Url $InfluxUrl }
-        catch {
-            if ($GenerateOnly) { Fail 2 "Could not reach $InfluxUrl to detect its version ($($_.Exception.Message)). Pass -InfluxVersion 1, 2 or 3 to generate offline." }
-            if (-not ($Plan -and $Local)) { Fail 3 $_.Exception.Message }
-            Info 'Not there yet: a real run installs it first'
-        }
-        if ($ver) { Ok "InfluxDB is reachable$(if ($ver.Major) { " (version $($ver.Version))" })" }
-    } else { Info "Offline: using InfluxDB $InfluxVersion.x as given" }
-    $major = if ($InfluxVersion -ne 'auto') { [int]$InfluxVersion } else { $ver.Major }
-    if (-not $major) { Fail 2 "Could not detect the InfluxDB version at $InfluxUrl ($($ver.Product)). Re-run with -InfluxVersion 1, 2 or 3." }
-
-    $plainPw = ''; $plainToken = ''; $canRead = $false
-    if (-not $GenerateOnly) {
-        # Re-use the secret of the installed (or legacy) config when none is given (upgrade/repair/migration): only for the
-        # server and account it was given for. For another one it is asked for, or a run without a console stops here.
-        $existingConf = @((Join-Path $DataDir 'telegraf.conf'), $legacyConf) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
-        $existing = $null; $notSent = ''; $orReuse = ''
-        if ($existingConf -and $isAdmin -and -not $Local -and -not $(if ($major -eq 1) { $Password } else { $Token })) {
-            try { $existing = Get-TelegrafSecret -ConfigPath $existingConf -AllowEmpty } catch { Write-Verbose "Could not read the existing credentials from ${existingConf}: $_" }
-        }
-        if ($existing) {
-            $userGiven = $PSBoundParameters.ContainsKey('Username')
-            $check = @{ Stored = $existing; Url = $InfluxUrl; Major = $major; Username = $(if ($userGiven) { $Username }); Organization = $Organization }
-            $notSent = Get-InfluxCredentialProblem @check
-            if ($notSent -and -not (Get-InfluxCredentialProblem @check -AnyServer)) {
-                if ($ReuseInfluxCredential) { Write-Warning "-ReuseInfluxCredential: $InfluxUrl gets the InfluxDB $($existing.Kind) of the installed config, which was given for another server or account."; $notSent = '' }
-                else { $orReuse = ', or -ReuseInfluxCredential to use the installed one all the same' }
-            }
-            if (-not $notSent) {      # the account goes with it: a record without one leaves the default user name here
-                if ($major -eq 1 -and -not $userGiven -and $null -ne $existing.Username) { $Username = $existing.Username }
-                if ($major -eq 2 -and -not $Organization) { $Organization = $existing.Organization }
-            } else { if ($existing.Value) { $notSent += ' ' } else { $notSent = $orReuse = '' }; $existing = $null }
-        }
-        if ($major -eq 1) {
-            if ($Password) { $plainPw = ConvertFrom-SecureStringPlain $Password }
-            elseif ($existing -and $existing.Kind -eq 'password') { $plainPw = $existing.Value; Info $(if ($plainPw) { "Re-using the InfluxDB password from $existingConf" } else { "No InfluxDB password, as in $existingConf" }) }
-            elseif ($Username) { $plainPw = ConvertFrom-SecureStringPlain (Read-Answer "${notSent}InfluxDB 1.x password for user '$Username'" -Secure -Flag "-Password$orReuse") }
-        } else {
-            if ($Token) { $plainToken = ConvertFrom-SecureStringPlain $Token }
-            elseif ($existing -and $existing.Kind -eq 'token') { $plainToken = $existing.Value; Info "Re-using the InfluxDB token from $existingConf" }
-            else { $plainToken = ConvertFrom-SecureStringPlain (Read-Answer "${notSent}InfluxDB $major.x API token (needs write access to '$Database')" -Secure -Flag "-Token$orReuse") }
-            if ($major -eq 2 -and -not $Organization) { $Organization = Read-Answer 'InfluxDB 2.x organization name' -Flag '-Organization' }
-        }
-        foreach ($x in $plainPw, $plainToken) { if ($x) { $secretsToScrub.Add($x) } }
-        $influxHeaders = New-InfluxHeaders -Major $major -Username $Username -Password $plainPw -Token $plainToken
-        $readHeaders = $influxHeaders
-        if ($ReadToken) { $readHeaders = New-InfluxHeaders -Major ([math]::Max($major, 2)) -Token (ConvertFrom-SecureStringPlain $ReadToken) }
-        elseif ($ReadUsername) { $readHeaders = New-InfluxHeaders -Major 1 -Username $ReadUsername -Password (ConvertFrom-SecureStringPlain $ReadPassword) }
-        if ($major -eq 3 -and $ver -and $ver.Version -eq '3.x') {
-            try { $v3 = Get-InfluxVersion -Url $InfluxUrl -Headers $influxHeaders; if ($v3.Major -eq 3) { Info "Version $($v3.Version) ($($v3.Product))" } } catch { Write-Verbose "InfluxDB 3 version query failed: $_" }
-        }
-        Info "Using the InfluxDB $major.x API"
-    }
-
-    # ============================================================== connectivity (not in -GenerateOnly / -WhatIf)
-    if (-not $GenerateOnly -and -not $Plan) {
-        Step 'Test write to InfluxDB'
-        $who = if ($major -eq 1) { "User '$Username'" } else { 'The token' }
-        $store = if ($major -eq 2) { "bucket '$Database' (organization '$Organization')" } else { "database '$Database'" }
-        if ($major -eq 3) {
-            # InfluxDB 3 silently creates a missing database on write, so check the name first.
-            $names = @()
-            try {
-                $dbs = Invoke-InfluxRequest -Rest @{ Uri = $InfluxUrl + '/api/v3/configure/database?format=json'; Headers = $influxHeaders; TimeoutSec = 15 }
-                $names = @($dbs | ForEach-Object { $_.'iox::database' } | Where-Object { $_ -and $_ -ne '_internal' })
-            } catch { Write-Verbose "Could not list InfluxDB 3 databases (the token may not allow it): $_" }
-            if ($names.Count -and $names -notcontains $Database) {
-                Fail 3 "Database '$Database' does not exist on this InfluxDB 3 server (found: $($names -join ', ')). Create it with setup-influxdb.ps1, or pass -Database with the right name."
-            }
-        }
-        try {
-            Invoke-InfluxWrite -Url $InfluxUrl -Major $major -Database $Database -Organization $Organization -Headers $influxHeaders `
-                -Lines "wintelefluxana_install,host=$pcHost ok=1i"
-            Ok "$who can write to $store"
-        } catch {
-            $e = Get-HttpErrorText $_
-            switch ($e.Code) {
-                401 { Fail 3 "InfluxDB rejected the $(if ($major -eq 1) { "credentials for '$Username'" } else { 'token' }) (401): $($e.Message)" }
-                403 { Fail 3 "$who has no write permission on $store (403): $($e.Message)" }
-                404 { Fail 3 "Not found (404): $($e.Message). Create the $(if ($major -eq 2) { 'bucket' } else { 'database' }) with setup-influxdb.ps1, or check -Database$(if ($major -eq 2) { ' / -Organization' })." }
-                default { Fail 3 "Test write to InfluxDB failed: $($e.Message)" }
-            }
-        }
-        try { $null = Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Query 'SHOW MEASUREMENTS LIMIT 1' -Headers $readHeaders; $canRead = $true; Ok 'Read access available: delivery will be verified end to end' }
-        catch { Info 'No read access with these credentials: delivery can only be checked through the Telegraf log (pass -ReadUsername/-ReadPassword or -ReadToken to verify end to end).' }
-        if ($Validate) { Step 'Done (validate only: nothing was changed on this PC)'; exit 0 }
-    }
+    if ($Local) { . $useDatabase }
 
     # ============================================================== hardware profile + generated files
     # The kiosk link an earlier run made for the case display (public links live in Grafana until revoked): kept
-    # when this run cannot make one (a remote upgrade without a Grafana credential), for the same kind of install.
+    # when this run cannot make one (a remote upgrade without a Grafana credential), for the same kind of install and the same name.
     $prevKioskUrl = $null
-    if ($manifest -and $manifest.settings.PSObject.Properties['kioskUrl'] -and $manifest.settings.kioskUrl -and $CaseDisplay -ne 'None' -and -not $NoKioskLink -and
+    if ($manifest -and $manifest.settings.PSObject.Properties['kioskUrl'] -and $manifest.settings.kioskUrl -and $CaseDisplay -ne 'None' -and -not $NoKioskLink -and $pcHost -ceq $pcFormer -and
         "$($manifest.mode)" -eq $(if ($Local) { 'local' } else { 'remote' })) { $prevKioskUrl = "$($manifest.settings.kioskUrl)" }
 
-    # ============================================================== Grafana (remote): check before changing anything
-    $grafanaConn = $null
-    if ($ForgetGrafanaToken -and (Test-Path -LiteralPath $grafanaTokenFile)) {
-        if ($installing) { Remove-Item -LiteralPath $grafanaTokenFile -Force; Info "Deleted the saved Grafana token ($grafanaTokenFile)" }
-        else { Info "An install would delete the saved Grafana token ($grafanaTokenFile)" }
-    }
-    # The token saved by an earlier install (admin-only), only for the Grafana it was given for: upgrades and the tray's
-    # refresh send this PC's dashboard without asking for it again.
-    if (-not $Local -and $GrafanaUrl -and -not $GrafanaToken -and -not $GrafanaCredential -and -not $ForgetGrafanaToken -and -not $GenerateOnly -and (Test-Path -LiteralPath $grafanaTokenFile)) {
-        try {
-            $saved = Get-Content -LiteralPath $grafanaTokenFile -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ((Test-SameServer "$($saved.url)" $GrafanaUrl) -and "$($saved.token)") {
-                $GrafanaToken = New-Object Security.SecureString; foreach ($ch in "$($saved.token)".ToCharArray()) { $GrafanaToken.AppendChar($ch) }; $GrafanaToken.MakeReadOnly()
-                $savedGrafanaToken = $true
-            } else { Info "The saved Grafana token is for another Grafana ($(Protect-Url "$($saved.url)")): not used" }
-        } catch { Write-Warning "Could not read the saved Grafana token ($grafanaTokenFile): $($_.Exception.Message)" }
-    }
-    if (-not $Local -and $GrafanaUrl -and ($GrafanaToken -or $GrafanaCredential) -and -not $GenerateOnly) {
-        Step "Checking Grafana at $(Protect-Url $GrafanaUrl)"
-        $problems = @(); $gCheck = $null
-        try {
-            $grafanaConn = if ($GrafanaToken) { New-GrafanaConnection -Url $GrafanaUrl -Token $GrafanaToken } else { New-GrafanaConnection -Url $GrafanaUrl -Credential $GrafanaCredential }
-            $gCheck = Test-GrafanaConnection $grafanaConn -Datasource $GrafanaDatasource
-            $problems = @($gCheck.Problems)
-        } catch { $problems = @($_.Exception.Message) }
-        if ($problems.Count) {
-            $grafanaConn = $null
-            foreach ($p in $problems) { Write-Warning $p }
-            # Grafana did not get to see the token when there was no connection: then it is not the token's fault.
-            if ($savedGrafanaToken -and $gCheck) { Info "That was the Grafana token saved by an earlier install: give a new one with -GrafanaToken (or -ForgetGrafanaToken)." }
-            elseif ($savedGrafanaToken) { Info 'The saved Grafana token is kept: run .\install.ps1 -Upgrade again once Grafana can be reached, and the dashboard is sent.' }
-            Info 'Going on without sending the dashboard: the end of this run says where it is and how to import it.'
-        } else {
-            if ($grafanaConn.Root -ne "$($grafanaConn.Given)".TrimEnd('/')) { Info "Grafana's API is at $(Protect-Url $grafanaConn.Root) (found from the address given)" }
-            Ok "Grafana $($gCheck.Version): '$($gCheck.Identity)' may create dashboards and use '$GrafanaDatasource'"
-            $orgNote = Get-GrafanaOrgAdvice $gCheck; if ($orgNote) { Info $orgNote }
-        }
-    }
-
-    # ============================================================== which PC this is (docs/data-model.md#which-pc-is-this)
-    $pc = [pscustomobject]@{ Id = $(if ("$($pcHere.id)") { "$($pcHere.id)" } else { $pcHere.newId }); Chosen = $(if ($pcHere.chosen -or $PcName) { $pcHost } else { '' }); Key = $null; KeyCreated = 0L; Mark = '' }
-    if (-not $GenerateOnly) {
-        Step 'Which PC this is'
-        $attended = -not $NonInteractive -and -not $Plan -and (Test-TuiAvailable)
-        # An install from before the manifest (the old 'telegraf' service) has its name already, as one from before registrations.
-        if ($legacy -and -not $manifest) { $pcHere.name = $pcHere.systemName }
-        # With this PC's own login when it can read, else the way Grafana reads: its data source has a login that can.
-        $pcReader = $null; $pcDb = $null
-        if ($canRead -or ($Plan -and $ver)) { $pcReader = New-PcReader -Url $InfluxUrl -Database $Database -Headers $readHeaders; $pcDb = Read-PcDatabase -Reader $pcReader -Major $major -SystemName $pcHere.systemName -Gpu $pcHere.gpu }
-        if (-not ($pcDb -and $pcDb.readable) -and $grafanaConn -and $gCheck.DatasourceUid) {
-            $pcReader = New-PcGrafanaReader -Connection $grafanaConn -DatasourceUid $gCheck.DatasourceUid -Database $Database -Call { param($Connection, $Path) Invoke-GrafanaApi $Connection $Path }
-            $pcDb = Read-PcDatabase -Reader $pcReader -Major $major -SystemName $pcHere.systemName -Gpu $pcHere.gpu
-            if ($pcDb.readable) { Info 'Looked up through Grafana: the login of this PC can only write' }
-        }
-        if (-not ($pcDb -and $pcDb.readable) -and $attended -and (-not $manifest -or $ContinuePc -or $choosePc)) {
-            # A first install: the database may know this PC from before. Only a login that can read tells.
-            $lookup = Read-PcLookupLogin -Major $major -Url $InfluxUrl -Database $Database
-            if ($lookup) { $pcReader = $lookup; $pcDb = Read-PcDatabase -Reader $pcReader -Major $major -SystemName $pcHere.systemName -Gpu $pcHere.gpu }
-        }
-        if (-not $pcDb) { $pcDb = [pscustomobject]@{ readable = $false; registrations = @(); names = @(); keys = (Select-PcKey); problem = '' } }
-        $pcHere.hardware = [string[]]@($pcDb.keys.All | ForEach-Object { Get-PcHardwareMark -Key $_ -Text $pcHere.text })
-        # The local InfluxDB an uninstall here kept, from before PCs were registered: nothing but this PC writes to it, so the data is its own.
-        if ($Local -and $keptRecord -and $pcDb.readable -and -not $manifest -and -not @($pcDb.registrations).Count) { $pcHere.name = $pcHere.systemName }
-        if ($ListPcs) {
-            $list = Get-PcOverview -Here $pcHere -Database $pcDb -PcName $PcName -ContinuePc $ContinuePc
-            foreach ($line in $list.lines) { Info $line }
-            Write-Information -MessageData $list -Tags 'wtf-pcs'      # for Invoke-Setup.ps1, which has the windows' question from it
-            exit 0
-        }
-        $answer = Get-PcAnswer -Here $pcHere -Database $pcDb -PcName $PcName -ContinuePc $ContinuePc -Attended:$attended -Choose:$choosePc -Preview:$Plan -Say { param($m) Info $m } `
-            -Ask { param($Question, $Decision) Read-PcChoice -Question $Question -Proposed $Decision.name -Selected $Decision.selected } `
-            -Again { Read-PcDatabase -Reader $pcReader -Major $major -SystemName $pcHere.systemName -Gpu $pcHere.gpu }
-        $decision = $answer.Decision
-        if ($answer.Cancelled) { Fail 2 'Cancelled: nothing was changed on this PC.' }
-        if ($answer.Stop -and $Plan) { Write-Warning "An install would $(if (-not $NonInteractive -and (Test-TuiAvailable)) { 'ask here, and without a console stop' } else { 'stop here' }) (exit code 2): $($answer.Stop)" }
-        elseif ($answer.Stop) {
-            Write-Information -MessageData (Get-PcOverview -Here $pcHere -Database $pcDb) -Tags 'wtf-pcs'      # so that a window can ask it
-            Fail 2 "$($answer.Stop) Nothing was changed."
-        }
-        if ($decision.action -ne 'stop') { $pcHost = $decision.name; $pc.Id = $decision.id }
-        if (Test-PcNameChosen -Name $pcHost -Here $pcHere -PcName $answer.PcName) { $pc.Chosen = $pcHost } else { $pc.Chosen = '' }
-        if ($pcHost -cne $pcFormer) { . $nameDashboards; $prevKioskUrl = $null }      # the kiosk link shows the former name: ended below
-        switch ($decision.action) {
-            'continue' { if ($decision.name -cne $pcFormer -or -not $manifest) { Ok "Continuing the history of $pcHost" } else { Ok "This PC is $pcHost" } }
-            'register' { if ($decision.checked) { Ok "This PC's data is stored as $pcHost" } else { Info "This PC's data is stored as $pcHost" } }
-            'keep' { Ok "This PC is $pcHost" }
-        }
-        if ($decision.action -ne 'stop' -and $decision.running.Count) { Write-Warning "Values for $pcHost arrived within the last 2 minutes. If another PC or install still sends them, stop it: their data would mix." }
-        if ($decision.shared) { Write-Warning "Another PC also stores its data as $pcHost, so the data of both is mixed. Give one of them a name of its own: .\install.ps1 -Upgrade -PcName <name>" }
-        if (-not $decision.checked -and -not "$($pcHere.id)") { Info 'Whether the database knows this PC, or another one of that name, could not be checked: no login here can read it (pass -ReadUsername and -ReadPassword, -ReadToken, or a Grafana token).' }
-        # The mark that recognises this PC after a reinstall needs the database's key; the first install makes it.
-        if ($installing -and $pcDb.readable -and $pcHere.text) {
-            try {
-                $pcKeys = Initialize-PcKey -Reader $pcReader -Writer { param($Lines) Invoke-InfluxWrite -Url $InfluxUrl -Major $major -Database $Database -Organization $Organization -Headers $influxHeaders -Lines $Lines } -Major $major -HostName $pcHost
-                $pc.Key = $pcKeys.Key; $pc.KeyCreated = $pcKeys.Created; $pc.Mark = Get-PcHardwareMark -Key $pcKeys.Key -Text $pcHere.text
-            } catch { Write-Warning "This PC is registered without the mark that recognises it after a reinstall: $((Get-HttpErrorText $_).Message)" }
-        } elseif ($installing -and $pcHere.text) {
-            # The key an earlier run could read, from the registration the collector repeats: else this one would take the mark away.
-            $pcWas = Read-PcRegistrationKey -Path (Join-Path $DataDir 'pc-registration.lp')
-            if ($pcWas.Key) { $pc.Key = $pcWas.Key; $pc.KeyCreated = $pcWas.Created; $pc.Mark = Get-PcHardwareMark -Key $pcWas.Key -Text $pcHere.text }
-        } elseif ($pcDb.readable -and -not $pcHere.text) { Info 'This PC has no usable hardware ID, so it will not be recognised by itself after a reinstall: setup then lists the PCs the database knows' }
-    }
     $pcRegistration = Join-Path $DataDir 'pc-registration.lp'
     $pcLine = @{ Id = $pc.Id; SystemName = $pcHere.systemName; Hardware = $pc.Mark; Model = (@($pcHere.cpu, $pcHere.gpu | Where-Object { $_ }) -join '; '); Version = (Get-WtfVersion); Key = "$($pc.Key)"; KeyCreated = $pc.KeyCreated }
 
@@ -1283,7 +1306,9 @@ try {
         Write-RestrictedFile -Path $pcRegistration -Content ((@(ConvertTo-PcRegistrationLine @pcLine) -join "`n") + "`n")      # the collector sends it
         $pcNameWas = Get-WtfChosenName
         if ($pcNameWas -cne $pc.Chosen) { $transaction.PcName = @{ Was = $pcNameWas }; Set-WtfChosenName $pc.Chosen }
-        # Before the service sends anything: should this install fail, the next try finds the name registered by this PC.
+        # Before the service sends anything: should this install fail, the next try finds the name registered by this PC, by the ID that
+        # is kept for it: a rollback leaves it, and the finished install removes it.
+        Set-WtfPendingPc -Id $pc.Id -Name $pcHost
         try { Invoke-InfluxWrite -Url $InfluxUrl -Major $major -Database $Database -Organization $Organization -Headers $influxHeaders -Lines (@(ConvertTo-PcRegistrationLine @pcLine -HostName $pcHost -Timestamp ([DateTime]::UtcNow)) -join "`n") }
         catch { Write-Warning "This PC could not be registered in the database now ($((Get-HttpErrorText $_).Message)): the collector does it within 10 minutes." }
         if ($CaCertificate) { Copy-Item -LiteralPath (Join-Path $stage 'influxdb-ca.pem') $caInstalled -Force }
@@ -1624,6 +1649,7 @@ try {
         Write-WtfManifest -Manifest $m -Path $ManifestPath -BackupPath $(if ($transaction.ManifestExisted) { $transaction.ManifestBackup })
         Ok "Recorded the installation in $ManifestPath"
         $transaction.Committed = $true
+        try { Set-WtfPendingPc } catch { Write-Warning "Could not remove the ID kept for another try of this install: $_" }
         if ($keptRecord) {
             # Everything it recorded now belongs to this install (its manifest, or the folders uninstall finds again).
             try { Remove-Item -LiteralPath (Get-KeptRecordPath -DataRoot $DataRoot) -Force; Info 'Took over what an earlier uninstall kept' } catch { Write-Warning "Could not delete the record of what an earlier uninstall kept: $_" }

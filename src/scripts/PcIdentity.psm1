@@ -11,6 +11,8 @@ $script:PcSharedDays = 3             # registrations are written every day: one 
 # Marks, IDs and keys as texts. A mark or key is 64 hexadecimal digits in lowercase.
 $script:PcHex = '^[0-9a-f]{64}\z'
 $script:PcUuid = '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\z'
+# How many days back an InfluxDB 3 is asked: the first step it allows. A registration comes once a day and is small, values come all the time.
+$script:PcLookBackDays = @{ registrations = 365, 90, 30, 7, 3, 1; values = 30, 14, 7, 3, 1 }
 $script:PcShownLength = 120       # of a text in the database, for people: a longer one is no name of a CPU or GPU
 
 # ------------------------------------------------------------------ names
@@ -19,7 +21,6 @@ $script:PcShownLength = 120       # of a text in the database, for people: a lon
 # written as one character and as two).
 function ConvertTo-PcFold {
     <# A text with A to Z in lowercase (-Upper: a to z in capitals); everything else stays as it is. #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Upper', Justification = 'Used by its script block')]
     param([AllowEmptyString()][AllowNull()][string]$Text, [switch]$Upper)
     [regex]::Replace("$Text", $(if ($Upper) { '[a-z]+' } else { '[A-Z]+' }), [Text.RegularExpressions.MatchEvaluator] { param($m) if ($Upper) { $m.Value.ToUpperInvariant() } else { $m.Value.ToLowerInvariant() } })
 }
@@ -43,7 +44,9 @@ function Get-ProposedPcName {
     #>
     param([AllowEmptyString()][string]$Name, [Parameter(Mandatory)][string]$Id, [AllowEmptyCollection()][string[]]$Taken = @())
     $trim = { param([string]$s) $s -replace '^[^\p{L}\p{N}]+|[^\p{L}\p{M}\p{N}]+$', '' }
-    $free = { param([string]$n) -not @($Taken | Where-Object { Test-PcSameName $_ $n -IgnoreCapitals }).Count }
+    $used = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach ($t in $Taken) { [void]$used.Add((ConvertTo-PcFold $t)) }
+    $free = { param([string]$n) -not $used.Contains((ConvertTo-PcFold $n)) }
     $base = & $trim ($Name -replace '[\uD800-\uDBFF][\uDC00-\uDFFF]|[^\p{L}\p{M}\p{N}_.-]', '-')
     if (-not $base) { $base = 'pc' }
     if ($base.Length -gt $script:PcMaxName) { $base = & $trim $base.Substring(0, $script:PcMaxName) }
@@ -363,12 +366,12 @@ function Get-PcAnswer {
     <#
     The decision carried through: asks with -Attended (-Ask gets the question and the decision, and returns @{ ContinuePc } or @{ PcName }, or
     nothing when it is cancelled), asks again when the name typed is taken, and waits once when this PC's own last values may be all that
-    is "still sending". -Again reads the database once more; -Say shows a line; -Choose: the person wants to pick another PC (Get-PcChoice);
+    is "still sending": until nothing new came for 2 minutes, or something does. -Again reads the database once more; -Say shows a line; -Choose: the person wants to pick another PC (Get-PcChoice);
     -Preview only looks: it does not wait.
     Returns Decision (its action is not "ask" any more), PcName (the name given, also by an answer), Cancelled, and Stop (why it stops, '' otherwise).
     #>
     param([Parameter(Mandatory)]$Here, [Parameter(Mandatory)]$Database, [string]$PcName, [string]$ContinuePc, [switch]$Attended, [switch]$Choose, [switch]$Preview,
-        [scriptblock]$Ask, [scriptblock]$Again, [scriptblock]$Say = { }, [int]$WaitSeconds = 45)
+        [scriptblock]$Ask, [scriptblock]$Again, [scriptblock]$Say = { }, [double]$WaitSeconds = $script:PcRunningSeconds + 1, [double]$PollSeconds = 10)
     $name = $PcName; $continue = $ContinuePc; $answered = $false; $waited = $false; $quiet = 0; $problem = "$(Get-PcValue $Database 'problem')"
     while ($true) {
         $now = [DateTime]::UtcNow.AddSeconds($quiet)
@@ -383,12 +386,18 @@ function Get-PcAnswer {
         if ($d.action -ne 'stop') { return [pscustomobject]@{ Decision = $d; PcName = $name; Cancelled = $false; Stop = '' } }
         if ($d.reason -eq 'still-running' -and -not $answered -and -not $waited -and -not $Preview -and $Again) {
             # Right after an uninstall or a failed install this PC's own last values look the same: they stop coming, another install's do not.
-            & $Say "Values for $($d.options[0]) arrived within the last 2 minutes: waiting $WaitSeconds seconds to see whether something still sends them"
+            # A collector may send only once a minute (-Interval), so one quiet look says nothing: 2 minutes without a new value do.
+            & $Say "Values for $($d.options[0]) arrived within the last 2 minutes: waiting until nothing new came for 2 minutes, to see whether something still sends them"
             $last = { param($db) @(Get-KnownPc -Database $db -Now $now | Where-Object { Test-PcSameName $_.Name $d.options[0] } | ForEach-Object LastSeen)[0] }
-            $before = & $last $Database
-            Start-Sleep -Seconds $WaitSeconds; $waited = $true
-            $new = & $Again
-            if ($new -and (Get-PcValue $new 'readable')) { $Database = $new; if ((& $last $new) -eq $before) { $quiet = $script:PcRunningSeconds + 1 } }      # a collector sends every few seconds: nothing new is nobody
+            $before = & $last $Database; $waited = $true; $clock = [Diagnostics.Stopwatch]::StartNew()
+            do {
+                $left = $WaitSeconds - $clock.Elapsed.TotalSeconds
+                Start-Sleep -Milliseconds ([int](1000 * [Math]::Max(0.0, [Math]::Min($PollSeconds, $left))))
+                $over = $clock.Elapsed.TotalSeconds -ge $WaitSeconds -or ([DateTime]::UtcNow - $before).TotalSeconds -gt $script:PcRunningSeconds      # before the look: what comes later is not missed
+                $new = & $Again
+                $readable = [bool]($new -and (Get-PcValue $new 'readable'))
+                if ($readable) { $Database = $new; if ((& $last $new) -gt $before) { break }; if ($over) { $quiet = $script:PcRunningSeconds + 1 } }
+            } until ($over)
             continue
         }
         $why = Get-PcStopMessage -Decision $d -Given "$name$continue" -Problem $problem
@@ -403,14 +412,16 @@ function Get-PcOverview {
     What the database knows and what an install would do, for install.ps1 -ListPcs and the setup and settings windows (docs/app-design.md):
     checked (false: the database could not be read), present (the name this PC's data has until now, or would get), action and reason
     (Resolve-PcIdentity, with somebody to ask), name, running, shared; message (why it would stop, for a name or PC that was given);
-    question (when action is "ask") and choose (the other PCs to continue, $null without one), each with title, text, selected, proposed,
+    lookedBack (Read-PcDatabase); question (when action is "ask") and choose (the other PCs to continue, $null without one), each with title, text, selected, proposed,
     options (name, label, description) and new (label, description); and lines, the same for a console.
     #>
     param([Parameter(Mandatory)]$Here, [Parameter(Mandatory)]$Database, [string]$PcName, [string]$ContinuePc, [DateTime]$Now = [DateTime]::UtcNow)
     $readable = [bool](Get-PcValue $Database 'readable'); $problem = "$(Get-PcValue $Database 'problem')"
     $known = @(if ($readable) { Get-KnownPc -Database $Database -Now $Now })
+    $back = Get-PcLookBackText (Get-PcValue $Database 'lookedBack')
     $plain = { param($d)
         $q = Get-PcQuestion -Decision $d -Known $known -Now $Now -Problem $problem
+        if ($back -and $d.reason -eq 'choose') { $q.Text += " $back" }
         [pscustomobject][ordered]@{ title = $q.Title; text = $q.Text; selected = $d.selected; proposed = $d.name
             options = @($q.Options | ForEach-Object { [pscustomobject][ordered]@{ name = $_.Name; label = $_.Label; description = $_.Description } })
             new = [pscustomobject][ordered]@{ label = $q.New.Label; description = $q.New.Description } } }
@@ -425,13 +436,14 @@ function Get-PcOverview {
         $about = @("last seen $(Get-PcAgeText $p.LastSeen $Now)", $(if ($p.Model) { $p.Model } else { @($p.Cpu, $p.Gpu | Where-Object { $_ }) -join '; ' }), $(if (-not $p.Registered) { 'not registered' })) | Where-Object { $_ }
         $lines.Add("$($p.Name)$(if (Test-PcSameName $p.Name "$(Get-PcValue $Here 'name')") { ' (this PC)' }): $($about -join ', ')")
     }
+    if ($back) { $lines.Add($back) }
     $message = if ($d.action -eq 'stop') { Get-PcStopMessage -Decision $d -Given "$PcName$ContinuePc" -Problem $problem } else { '' }
     $lines.Add($(switch ($d.action) {
                 'ask' { "An install would ask. Without a console: $(Get-PcStopMessage -Decision $d -Problem $problem)" }
                 'stop' { $message }
                 'continue' { "An install would continue $($d.name)." }
                 default { "This PC's data is stored as $($d.name)." } }))
-    [pscustomobject][ordered]@{ checked = $readable; present = $present; action = $d.action; reason = $d.reason; name = $d.name; running = [string[]]@($d.running); shared = $d.shared; message = $message
+    [pscustomobject][ordered]@{ checked = $readable; present = $present; action = $d.action; reason = $d.reason; name = $d.name; running = [string[]]@($d.running); shared = $d.shared; message = $message; lookedBack = Get-PcValue $Database 'lookedBack'
         question = $(if ($d.action -eq 'ask') { & $plain $d }); choose = $(if ($c.action -eq 'ask') { & $plain $c }); lines = [string[]]$lines.ToArray() }
 }
 
@@ -466,6 +478,21 @@ function Get-PcHere {
         text = $text; chosen = [bool]$chosen }
 }
 
+function Use-PcKept {
+    <#
+    The ID kept from an install of this PC that failed after it had registered (Get-WtfPendingPc): becomes -Here's own, unless an install with
+    an ID is here, or one that goes by another name than the ID was registered with. Returns the name to ask for: -PcName, or the
+    registered one when a first install is tried again and nobody can look into the database.
+    #>
+    param([Parameter(Mandatory)]$Here, $Kept, $Database, [string]$PcName, [string]$ContinuePc)
+    if (-not $Kept -or "$($Here.id)") { return $PcName }
+    $name = if ($PcName) { $PcName } elseif ($ContinuePc) { $ContinuePc } else { "$($Here.name)" }
+    if ("$($Here.name)" -and -not (Test-PcSameName $name $Kept.Name)) { return $PcName }
+    $Here.id = $Kept.Id
+    if ($name -or (Get-PcValue $Database 'readable') -or (Get-PcNameProblem $Kept.Name)) { return $PcName }
+    $Kept.Name
+}
+
 function Test-PcNameChosen {
     <# Whether a name is recorded as chosen: it is not Windows' own, was given, or had been chosen before. Else the name follows Windows', as ever. #>
     param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)]$Here, [string]$PcName)
@@ -487,8 +514,7 @@ function Update-PcRegistrationFile {
     $was = [IO.File]::ReadAllText($Path)
     if (-not $model) { return $false }
     $field = 'model="' + $model.Replace('\', '\\').Replace('"', '\"') + '"'
-    $now = if ($was -match '(?m)^wtf_pc .*?\bmodel="(?:[^"\\]|\\.)*"') { [regex]::Replace($was, '(?m)^(wtf_pc .*?\b)model="(?:[^"\\]|\\.)*"', [Text.RegularExpressions.MatchEvaluator] { param($m) $m.Groups[1].Value + $field }) }
-        else { [regex]::Replace($was, '(?m)^wtf_pc ', [Text.RegularExpressions.MatchEvaluator] { "wtf_pc $field," }) }
+    $now = [regex]::Replace($was, '(?m)^(wtf_pc .*?\b)model="(?:[^"\\]|\\.)*"', [Text.RegularExpressions.MatchEvaluator] { param($m) $m.Groups[1].Value + $field })
     if ($now -ceq $was) { return $false }
     Write-RestrictedFile -Path $Path -Content $now
     $true
@@ -524,58 +550,85 @@ function New-PcGrafanaReader {
 function Invoke-PcQuery {
     <#
     A query of a reader, as rows (ConvertFrom-InfluxSeries). {time} in it becomes a limit in time: none, except for InfluxDB 3, which
-    refuses to open too many files at once and looks only one day back for the values of a tag. There the last 30 days are asked for, and
-    3 when that is refused.
+    refuses to open too many files at once (there are some for every day) and looks only one day back for the values of a tag. There the
+    days of -What are asked for, and fewer as long as it says that these are too many files. -Back keeps how many days were answered, by
+    -What; the next query starts there.
     #>
-    param([Parameter(Mandatory)][scriptblock]$Reader, [int]$Major = 1, [Parameter(Mandatory)][string]$Query)
-    $limits = if ($Major -eq 3) { '30d', '3d' } else { '' }
-    foreach ($w in $limits) {
-        $q = if ($w) { $Query.Replace('{time}', "WHERE time > now() - $w").Replace('{andtime}', " AND time > now() - $w") } else { $Query.Replace(' {time}', '').Replace('{andtime}', '') }
-        try { return @(ConvertFrom-InfluxSeries (& $Reader $q)) } catch { if ($w -eq @($limits)[-1]) { throw } }
+    param([Parameter(Mandatory)][scriptblock]$Reader, [int]$Major = 1, [Parameter(Mandatory)][string]$Query, [ValidateSet('registrations', 'values')][string]$What = 'registrations', [hashtable]$Back = @{})
+    if ($Major -ne 3) { return @(ConvertFrom-InfluxSeries (& $Reader $Query.Replace(' {time}', '').Replace('{andtime}', ''))) }
+    $steps = @($script:PcLookBackDays[$What] | Where-Object { -not $Back[$What] -or $_ -le $Back[$What] })
+    foreach ($days in $steps) {
+        try {
+            $rows = @(ConvertFrom-InfluxSeries (& $Reader $Query.Replace('{time}', "WHERE time > now() - ${days}d").Replace('{andtime}', " AND time > now() - ${days}d")))
+            $Back[$What] = $days
+            return $rows
+        } catch { if ($days -eq $steps[-1] -or (Get-HttpErrorText $_).Message -notmatch 'file limit') { throw } }
     }
 }
 
-function Read-PcDatabase {
-    <#
-    .SYNOPSIS
-    What the database knows about PCs, in the shape Resolve-PcIdentity takes: readable, registrations, names; also keys (every key for the
-    hardware mark, Select-PcKey) and problem (why it could not be read, without an address or a login).
+function Test-PcAccessProblem($ErrorRecord) {
+    # Whether a query failed because this login may not read the data: asking again changes nothing. InfluxDB 2 says "database not found" to a token that can only write.
+    $e = Get-HttpErrorText $ErrorRecord
+    $e.Code -in 401, 403, 404 -or $e.Message -match 'authoriz|authenticat|forbidden|permission|access denied|database not found|HTTP 40[134]\b'
+}
 
-    .DESCRIPTION
-    Only reads. names: every name the collector's data is stored under, with the time of its last value, and the CPU and GPU that the data
-    of -SystemName (in any capitals) names, for data from before PCs were registered. -Gpu: this PC's, to find it among several.
-    #>
-    param([Parameter(Mandatory)][scriptblock]$Reader, [int]$Major = 1, [string]$SystemName, [string]$Gpu)
-    $none = [pscustomobject]@{ readable = $false; registrations = @(); names = @(); keys = (Select-PcKey); problem = '' }
-    try {
-        # A login that can only write fails here, or sees nothing at all: InfluxDB 2 answers some of them with an empty list.
-        $null = & $Reader 'SHOW MEASUREMENTS LIMIT 1'
-        $keys = Select-PcKey -Point (Invoke-PcQuery -Reader $Reader -Major $Major -Query 'SELECT "key", "created" FROM "wtf_pc_key" {time} GROUP BY "host" ORDER BY time DESC LIMIT 50')
-        $registrations = @(Invoke-PcQuery -Reader $Reader -Major $Major -Query 'SELECT "id", "platform", "os_name", "hardware", "model", "version" FROM "wtf_pc" {time} GROUP BY "host" ORDER BY time DESC LIMIT 100')
-        $names = New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
-        $add = { param([string]$n, $time)
-            if (-not $n) { return }
-            if (-not $names.ContainsKey($n)) { $names[$n] = [pscustomobject]@{ host = $n; lastSeen = $null; cpu = $null; gpu = $null } }
-            $t = ConvertTo-PcTime $time
-            if ($t -and (-not $names[$n].lastSeen -or $t -gt $names[$n].lastSeen)) { $names[$n].lastSeen = $t } }
-        foreach ($r in Invoke-PcQuery -Reader $Reader -Major $Major -Query 'SHOW TAG VALUES FROM "wtf_sensor", "hwinfo", "wtf_collector_health", "internal_agent" WITH KEY = "host" {time}') { & $add "$(Get-PcValue $r 'value')" $null }
-        # One small measurement of each kind of collector says when a PC sent last.
-        foreach ($q in 'SELECT last("readings") AS "v" FROM "wtf_collector_health" {time} GROUP BY "host"', 'SELECT last("metrics_gathered") AS "v" FROM "internal_agent" {time} GROUP BY "host"') {
-            foreach ($r in Invoke-PcQuery -Reader $Reader -Major $Major -Query $q) { & $add "$(Get-PcValue $r 'host')" (Get-PcValue $r 'time') }
-        }
-    } catch { $none.problem = (Get-HttpErrorText $_).Message; return $none }
+function Read-PcDatabaseOnce {
+    # Read-PcDatabase without its second try: throws what went wrong.
+    param([Parameter(Mandatory)][scriptblock]$Reader, [int]$Major, [string]$SystemName, [string]$Gpu)
+    $back = @{}; $ask = @{ Reader = $Reader; Major = $Major; Back = $back }
+    # A login that can only write fails here or at the next query: InfluxDB 2 answers some of them with an empty list.
+    $null = & $Reader 'SHOW MEASUREMENTS LIMIT 1'
+    $keys = Select-PcKey -Point (Invoke-PcQuery @ask -What registrations -Query 'SELECT "key", "created" FROM "wtf_pc_key" {time} GROUP BY "host" ORDER BY time DESC LIMIT 50')
+    $registrations = @(Invoke-PcQuery @ask -What registrations -Query 'SELECT "id", "platform", "os_name", "hardware", "model", "version" FROM "wtf_pc" {time} GROUP BY "host" ORDER BY time DESC LIMIT 100')
+    $names = New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+    $add = { param([string]$n, $time)
+        if (-not $n) { return }
+        if (-not $names.ContainsKey($n)) { $names[$n] = [pscustomobject]@{ host = $n; lastSeen = $null; cpu = $null; gpu = $null } }
+        $t = ConvertTo-PcTime $time
+        if ($t -and (-not $names[$n].lastSeen -or $t -gt $names[$n].lastSeen)) { $names[$n].lastSeen = $t } }
+    foreach ($r in Invoke-PcQuery @ask -What values -Query 'SHOW TAG VALUES FROM "wtf_sensor", "hwinfo", "wtf_collector_health", "internal_agent" WITH KEY = "host" {time}') { & $add "$(Get-PcValue $r 'value')" $null }
+    # One small measurement of each kind of collector says when a PC sent last.
+    foreach ($q in 'SELECT last("readings") AS "v" FROM "wtf_collector_health" {time} GROUP BY "host"', 'SELECT last("metrics_gathered") AS "v" FROM "internal_agent" {time} GROUP BY "host"') {
+        foreach ($r in Invoke-PcQuery @ask -What values -Query $q) { & $add "$(Get-PcValue $r 'host')" (Get-PcValue $r 'time') }
+    }
+    $lookedBack = if ($Major -eq 3) { [pscustomobject][ordered]@{ registrations = $back.registrations; values = $back.values } }
     $registered = @($registrations | ForEach-Object { "$($_.host)" })
-    foreach ($n in @($names.Values | Where-Object { $SystemName -and $_.host -ieq $SystemName -and $registered -cnotcontains $_.host })) {
+    foreach ($n in @($names.Values | Where-Object { $SystemName -and (Test-PcSameName $_.host $SystemName -IgnoreCapitals) -and $registered -cnotcontains $_.host })) {
         $where = "WHERE ""host"" = $(ConvertTo-InfluxQLString $n.host){andtime}"
         try {
-            $sensors = @(Invoke-PcQuery -Reader $Reader -Major $Major -Query "SHOW TAG VALUES FROM ""hwinfo"" WITH KEY = ""sensorName"" $where" | ForEach-Object { "$(Get-PcValue $_ 'value')" })
-            $cards = @(Invoke-PcQuery -Reader $Reader -Major $Major -Query "SHOW TAG VALUES FROM ""nvidia_smi"" WITH KEY = ""name"" $where" | ForEach-Object { "$(Get-PcValue $_ 'value')" })
+            $sensors = @(Invoke-PcQuery @ask -What values -Query "SHOW TAG VALUES FROM ""hwinfo"" WITH KEY = ""sensorName"" $where" | ForEach-Object { "$(Get-PcValue $_ 'value')" })
+            $cards = @(Invoke-PcQuery @ask -What values -Query "SHOW TAG VALUES FROM ""nvidia_smi"" WITH KEY = ""name"" $where" | ForEach-Object { "$(Get-PcValue $_ 'value')" })
             $cards += @($sensors | Where-Object { $_ -match '^d?GPU \[#\d+\]: ([^:]+)' } | ForEach-Object { $Matches[1].Trim() })
             $n.cpu = @($sensors | Where-Object { $_ -match '^CPU \[#0\]: ([^:]+)' } | ForEach-Object { $Matches[1].Trim() }) | Select-Object -First 1
             $n.gpu = @(@($cards | Where-Object { (ConvertTo-PcPart $_) -ceq (ConvertTo-PcPart $Gpu) }) + $cards) | Select-Object -First 1
         } catch { Write-Verbose "The CPU and GPU of '$($n.host)' could not be read: $($_.Exception.Message)" }
     }
-    [pscustomobject]@{ readable = $true; registrations = $registrations; names = @($names.Values); keys = $keys; problem = '' }
+    [pscustomobject]@{ readable = $true; registrations = $registrations; names = @($names.Values); keys = $keys; problem = ''; failed = $false; lookedBack = $lookedBack }
+}
+
+function Read-PcDatabase {
+    <#
+    .SYNOPSIS
+    What the database knows about PCs, in the shape Resolve-PcIdentity takes: readable, failed, registrations, names; also keys (every key
+    for the hardware mark, Select-PcKey), problem (why it could not be read, as people may see it) and lookedBack (InfluxDB 3: how many days
+    of registrations and of values it let setup search; $null: everything).
+
+    .DESCRIPTION
+    Only reads. failed: this login can read, and the look-up failed all the same, twice. names: every name the collector's data is stored
+    under, with the time of its last value, and the CPU and GPU that the data of -SystemName (in any capitals) names, for data from before
+    PCs were registered. -Gpu: this PC's, to find it among several.
+    #>
+    param([Parameter(Mandatory)][scriptblock]$Reader, [int]$Major = 1, [string]$SystemName, [string]$Gpu, [double]$RetrySeconds = 2)
+    $tries = 0
+    while ($true) {
+        $tries++
+        try { return Read-PcDatabaseOnce -Reader $Reader -Major $Major -SystemName $SystemName -Gpu $Gpu }
+        catch {
+            $access = Test-PcAccessProblem $_
+            if (-not $access -and $tries -lt 2) { Write-Verbose "The look-up of the PCs failed, trying once more: $($_.Exception.Message)"; Start-Sleep -Milliseconds ([int]($RetrySeconds * 1000)); continue }
+            return [pscustomobject]@{ readable = $false; registrations = @(); names = @(); keys = (Select-PcKey); problem = (ConvertTo-PcShownText (Get-HttpErrorText $_).Message -Length 200); failed = -not $access; lookedBack = $null }
+        }
+    }
 }
 
 function ConvertTo-PcKeyLine([Parameter(Mandatory)][string]$Key, [Parameter(Mandatory)][long]$Created, [string]$HostName, $Timestamp) {
@@ -606,14 +659,13 @@ function Initialize-PcKey {
 function ConvertTo-PcRegistrationLine {
     <#
     The points that register a PC: wtf_pc, and wtf_pc_key with the database's key when it is known. Without -HostName they have no host tag
-    and no time: that is the text of the file the collector sends again every day (Telegraf adds both).
+    and no time: that is the text of the file the collector sends again every day (Telegraf adds both). What is not known is written as an
+    empty text: Telegraf drops a point that only has a field more than the one before, so a model found later would wait for a day.
     #>
     [OutputType([string])]
     param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$SystemName, [string]$Hardware, [string]$Model, [Parameter(Mandatory)][string]$Version,
         [string]$Key, [long]$KeyCreated, [string]$HostName, $Timestamp)
-    $fields = @{ id = $Id; platform = 'windows'; os_name = $SystemName; version = $Version }
-    if ($Hardware) { $fields.hardware = $Hardware }
-    if ($Model) { $fields.model = $Model }
+    $fields = @{ id = $Id; platform = 'windows'; os_name = $SystemName; hardware = $Hardware; model = $Model; version = $Version }
     ConvertTo-LineProtocol -Measurement 'wtf_pc' -Tags @{ host = $HostName } -Fields $fields -Timestamp $Timestamp
     if ($Key) { ConvertTo-PcKeyLine -Key $Key -Created $KeyCreated -HostName $HostName -Timestamp $Timestamp }
 }
@@ -634,6 +686,11 @@ function Get-PcProblemText([string]$Problem) {
     # Why the database could not be read, in brackets after a sentence; nothing when it is not known.
     $p = (ConvertTo-PcShownText $Problem -Length 200).TrimEnd('.')
     if ($p) { " ($p)" }
+}
+
+function Get-PcLookBackText($LookedBack) {
+    # How far back an InfluxDB 3 was searched (Read-PcDatabase, lookedBack): a PC that was off for longer does not exist for setup. Nothing for the others, which are searched completely.
+    if ($LookedBack) { "InfluxDB 3 let setup look back $($LookedBack.registrations) days for registered PCs and $($LookedBack.values) days for the data of others. A PC that sent nothing in that time is not in the list." }
 }
 
 function Get-PcQuestion {
@@ -678,5 +735,5 @@ function Get-PcStopMessage {
     }
 }
 
-Export-ModuleMember -Function New-PcId, Get-ProposedPcName, Get-PcHardwareText, Get-PcHardwareMark, Select-PcKey, ConvertTo-PcPart, Test-PcPartMatch, Test-PcModelMatch, ConvertTo-PcShownText, Test-PcSameName, Get-PcProblemText, Get-KnownPc, Resolve-PcIdentity, Get-PcChoice, Get-PcAnswer, Get-PcOverview,
-    Get-PcHardwareId, Get-PcPart, Get-PcHere, Test-PcNameChosen, Read-PcRegistrationKey, Update-PcRegistrationFile, New-PcReader, New-PcGrafanaReader, Read-PcDatabase, Initialize-PcKey, ConvertTo-PcRegistrationLine, Get-PcAgeText, Get-PcQuestion, Get-PcStopMessage
+Export-ModuleMember -Function New-PcId, Get-ProposedPcName, Get-PcHardwareText, Get-PcHardwareMark, Select-PcKey, ConvertTo-PcPart, Test-PcPartMatch, Test-PcModelMatch, ConvertTo-PcShownText, Test-PcSameName, Get-PcProblemText, Get-PcLookBackText, Get-KnownPc, Resolve-PcIdentity, Get-PcChoice, Get-PcAnswer, Get-PcOverview,
+    Get-PcHardwareId, Get-PcPart, Get-PcHere, Use-PcKept, Test-PcNameChosen, Read-PcRegistrationKey, Update-PcRegistrationFile, New-PcReader, New-PcGrafanaReader, Read-PcDatabase, Initialize-PcKey, ConvertTo-PcRegistrationLine, Get-PcAgeText, Get-PcQuestion, Get-PcStopMessage

@@ -41,6 +41,47 @@ Describe 'What this PC is, from its install' {
     }
 }
 
+Describe 'An install that failed after it registered this PC, and the next try' {
+    BeforeAll {
+        $script:Kept = [pscustomobject]@{ Id = $Other; Name = 'TEST-PC' }
+        # What the first try left in the database: it could not read, so there is no mark. And data of the version before.
+        $script:Left = New-Database -Names (New-Name 'TEST-PC' 7200) -Registrations (New-Registration 'TEST-PC' $Other '')
+        $script:Closed = New-Database; $Closed.readable = $false
+        function Get-Retry($Settings, $Kept, $Database, [string]$PcName) {
+            $h = New-Here $Settings; $name = Use-PcKept -Here $h -Kept $Kept -Database $Database -PcName $PcName
+            $a = Get-PcAnswer -Here $h -Database $Database -PcName $name
+            if ($a.Stop) { "stop: $($a.Stop)" } else { "$($a.Decision.action) $($a.Decision.name) $($a.Decision.id)" }
+        }
+    }
+    It 'an upgrade finds its own registration again, and without the kept ID it was stopped' {
+        $before = [pscustomobject]@{ database = 'pcmetrics' }
+        Get-Retry $before $null $Left | Should -Match '^stop: .*There is|^stop: .*already has data of a PC named TEST-PC'
+        Get-Retry $before $Kept $Left | Should -BeExactly "keep TEST-PC $Other"
+        Get-Retry $before $Kept $Closed | Should -BeExactly "keep TEST-PC $Other"
+    }
+    It 'a first install goes on with its name, also when nobody can read the database' {
+        $named = [pscustomobject]@{ Id = $Other; Name = 'GAMING-PC' }
+        Get-Retry $null $named (New-Database -Registrations (New-Registration 'GAMING-PC' $Other '')) | Should -BeExactly "keep GAMING-PC $Other"
+        Get-Retry $null $named $Closed | Should -BeExactly "register GAMING-PC $Other"
+        $failed = New-Database; $failed.readable = $false; $failed | Add-Member failed $true
+        Get-Retry $null $named $failed | Should -BeExactly "register GAMING-PC $Other"
+        Get-Retry $null $named $Closed 'TEST-NEW-PC' | Should -BeExactly "register TEST-NEW-PC $Other" -Because 'the name that is given now counts'
+    }
+    It 'is not used for an install that has an ID, or for another name than the one it was registered with' {
+        Get-Retry ([pscustomobject]@{ pcId = $Id }) $Kept (New-Database) | Should -BeExactly "keep TEST-PC $Id"
+        $elsewhere = [pscustomobject]@{ Id = $Other; Name = 'GAMING-PC' }
+        Get-Retry ([pscustomobject]@{ database = 'pcmetrics' }) $elsewhere (New-Database) | Should -Not -Match $Other
+        Get-Retry ([pscustomobject]@{ database = 'pcmetrics' }) $elsewhere (New-Database -Registrations (New-Registration 'GAMING-PC' $Other '')) 'GAMING-PC' | Should -Match "GAMING-PC $Other$"
+    }
+    It 'install.ps1 keeps it before it registers, a rollback leaves it, and the finished install removes it' {
+        $src = [IO.File]::ReadAllText((Join-Path $Repo 'src\install.ps1'))
+        $at = { param([string]$Text) $i = $src.IndexOf($Text); $i | Should -BeGreaterThan 0 -Because $Text; $i }
+        $order = @('$transaction = [ordered]@{ Previous', 'Set-WtfPendingPc -Id $pc.Id -Name $pcHost', 'ConvertTo-PcRegistrationLine @pcLine -HostName $pcHost', '$transaction.Committed = $true', '{ Set-WtfPendingPc }', 'Set-WtfChosenName $transaction.PcName.Was') | ForEach-Object { & $at $_ }
+        ($order | Sort-Object) -join ',' | Should -Be ($order -join ',')
+        [regex]::Matches($src, 'Set-WtfPendingPc').Count | Should -Be 2 -Because 'the rollback does not touch it'
+    }
+}
+
 Describe 'The decision carried through (Get-PcAnswer)' {
     BeforeEach { $script:Said = New-Object Collections.Generic.List[string]; $script:Asked = 0; $script:Say = { param($m) $script:Said.Add($m) } }
     It 'a new PC in an empty database is registered under Windows'' name, and nothing is asked' {
@@ -87,8 +128,19 @@ Describe 'The decision carried through (Get-PcAnswer)' {
         $db = { param($ago) $d = New-Database -Names (New-Name 'TEST-PC' $ago) -Registrations (New-Registration 'TEST-PC' $script:Other $here.hardware[0]); $d.keys = Select-PcKey -Point $point; $d }
         $same = & $db 20
         $a = Get-PcAnswer -Here $here -Database $same -Say $Say -WaitSeconds 0 -Again { $same }
-        $a.Decision.action | Should -Be 'continue'; $a.Decision.id | Should -BeExactly $Other; "$Said" | Should -Match 'waiting 0 seconds'
+        $a.Decision.action | Should -Be 'continue'; $a.Decision.id | Should -BeExactly $Other; "$Said" | Should -Match 'waiting until nothing new came for 2 minutes'
         $a = Get-PcAnswer -Here $here -Database (& $db 20) -Say $Say -WaitSeconds 0 -Again { & $db 5 }
+        $a.Stop | Should -Match 'another install may still send them'
+        # One that sends every minute or so: nothing new at the first looks says nothing yet, and as soon as something comes it is known.
+        $script:Looks = 0
+        $a = Get-PcAnswer -Here $here -Database $same -Say $Say -WaitSeconds 5 -PollSeconds 0.1 -Again { $script:Looks++; if ($script:Looks -lt 4) { $same } else { & $db 2 } }
+        $a.Stop | Should -Match 'another install may still send them'; $Looks | Should -Be 4
+        # Quiet for two minutes by the last value's own time: no need to wait longer. A last look that failed says nothing.
+        $old = & $db 119; $script:Looks = 0
+        $a = Get-PcAnswer -Here $here -Database $old -Say $Say -WaitSeconds 30 -PollSeconds 0.5 -Again { $script:Looks++; $old }
+        $a.Decision.action | Should -Be 'continue'; $Looks | Should -BeLessThan 8
+        $gone = New-Database; $gone.readable = $false
+        $a = Get-PcAnswer -Here $here -Database $same -Say $Say -WaitSeconds 0.3 -PollSeconds 0.1 -Again { $gone }
         $a.Stop | Should -Match 'another install may still send them'
         $a = Get-PcAnswer -Here $here -Database (& $db 20) -Say { throw 'waited' } -Preview -Again { throw 'read again' }
         $a.Stop | Should -Match 'another install may still send them'
@@ -127,6 +179,12 @@ Describe 'What the windows and -ListPcs get (Get-PcOverview)' {
         $o.checked | Should -BeFalse; $o.action | Should -Be 'ask'; $o.reason | Should -Be 'look-up-failed'; $o.question.proposed | Should -BeExactly 'TEST-PC'; @($o.question.options).Count | Should -Be 0; $o.choose | Should -BeNullOrEmpty
         $o.question.text | Should -Match 'timeout'; "$($o.lines)" | Should -Match 'timeout'; "$($o.lines)$($o.question.text)" | Should -Not -Match '[\p{Cc}]'; "$($o.lines)" | Should -Not -Match 'No login here'
     }
+    It 'says how far back an InfluxDB 3 was searched, and nothing for the others' {
+        $back = New-Database -Names (New-Name 'GAMING-PC' 7200); $back | Add-Member lookedBack ([pscustomobject]@{ registrations = 90; values = 7 })
+        $o = Get-PcOverview -Here (New-Here $null) -Database $back
+        "$($o.lines)" | Should -Match 'InfluxDB 3 let setup look back 90 days for registered PCs and 7 days for the data of others.*not in the list'; $o.lookedBack.registrations | Should -Be 90; $o.choose.text | Should -Match '90 days'
+        $o = Get-PcOverview -Here (New-Here $null) -Database $Db; "$($o.lines)$($o.choose.text)" | Should -Not -Match 'look back'; $o.lookedBack | Should -BeNullOrEmpty
+    }
     It 'holds no ID, no mark and no key' { Get-PcOverview -Here (New-Here $null) -Database $Db | ConvertTo-Json -Depth 6 | Should -Not -Match "$Id|$Other|$Mark|$Key" }
 }
 
@@ -150,11 +208,13 @@ Describe 'The questions in the console' {
         (Read-PcChoice -Question $Question -Proposed 'TEST-PC-1f0e' -Selected 'GAMING-PC').PcName | Should -BeExactly 'TEST-NEW-PC'
     }
     It 'a login that can read is asked for, may be left out, and is tried' {
-        Mock New-PcReader { if ($Headers.Authorization -eq "Basic $([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('reader:made-up')))") { { 'read' } } else { { throw 'authorization failed' } } }
+        # As InfluxDB 2 does it: a token that can only write gets an empty list of measurements, and is refused at the data itself.
+        Mock New-PcReader { if ($Headers.Authorization -eq "Basic $([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('reader:made-up')))") { { [pscustomobject]@{} } } else { { param($Query) if ($Query -match '^SHOW MEASUREMENTS') { [pscustomobject]@{} } else { throw 'database not found: pcmetrics' } } } }
         $Answers.Enqueue(''); Read-PcLookupLogin -Major 1 -Url 'http://influx.example.lan:8086' -Database 'pcmetrics' | Should -BeNullOrEmpty
         $pw = { param($t) $s = New-Object Security.SecureString; foreach ($c in $t.ToCharArray()) { $s.AppendChar($c) }; $s }
         foreach ($t in 'reader', (& $pw 'wrong'), 'reader', (& $pw 'made-up')) { $Answers.Enqueue($t) }
-        Read-PcLookupLogin -Major 1 -Url 'http://influx.example.lan:8086' -Database 'pcmetrics' | Should -BeOfType scriptblock
+        $found = Read-PcLookupLogin -Major 1 -Url 'http://influx.example.lan:8086' -Database 'pcmetrics'
+        $found.Reader | Should -BeOfType scriptblock; $found.Database.readable | Should -BeTrue
         $Answers.Count | Should -Be 0
     }
 }
@@ -188,6 +248,16 @@ Describe 'The registration the collector repeats' {
         $pc[0].fields.id | Should -BeExactly $Id; $pc[0].fields.os_name | Should -BeExactly 'TEST-PC'; $pc[0].fields.model | Should -BeExactly $Line.Model
         $k = @($sent | Where-Object { $_.name -eq 'wtf_pc_key' }); $k.Count | Should -Be 1; $k[0].fields.key | Should -BeExactly $Key
     }
+    It 'the real Telegraf sends a model that a rescan found at once, although the file had none' -Skip:(-not $telegraf) {
+        $bare = $Line.Clone(); $bare.Model = ''; $bare.Hardware = ''; [IO.File]::WriteAllText($File, (@(ConvertTo-PcRegistrationLine @bare) -join "`n") + "`n")
+        $section = [regex]::Match($ConfText, '(?s)\[\[inputs\.file\]\]\r?\n  alias = "pc-registration".*?dedup_interval = "24h"').Value
+        $out = Join-Path $TestDrive 'sent-model.json'; $c = Join-Path $TestDrive 'run-model.conf'
+        [IO.File]::WriteAllText($c, "[agent]`n  interval = ""1s""`n  flush_interval = ""1s""`n  hostname = ""GAMING-PC""`n  skip_processors_after_aggregators = true`n$($section.Replace('interval = "10m"', 'interval = "1s"'))`n[[outputs.file]]`n  files = [""$($out.Replace('\', '/'))""]`n  data_format = ""json""`n")
+        $p = Start-Process -FilePath (Get-TestTelegraf) -ArgumentList '--config', "`"$c`"" -PassThru -WindowStyle Hidden -RedirectStandardError (Join-Path $TestDrive 'run-model.err')
+        try { Start-Sleep -Seconds 4; Update-PcRegistrationFile -Path $File -Part $Part | Should -BeTrue; Start-Sleep -Seconds 4 } finally { $p.Kill(); $p.WaitForExit() }
+        $pc = @(Get-Content $out -Encoding UTF8 | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.name -eq 'wtf_pc' })
+        ($pc | ForEach-Object { "'$($_.fields.model)'" }) -join ' ' | Should -BeExactly "'' 'AMD Ryzen 7 9800X3D; NVIDIA GeForce RTX 5090'"
+    }
     It 'keeps the key for a later upgrade that cannot read it' {
         $k = Read-PcRegistrationKey -Path $File; $k.Key | Should -BeExactly $Key; "$($k.Created)" | Should -BeExactly "$($Line.KeyCreated)"
         (Read-PcRegistrationKey -Path (Join-Path $TestDrive 'none.lp')).Key | Should -BeNullOrEmpty
@@ -196,7 +266,7 @@ Describe 'The registration the collector repeats' {
         Update-PcRegistrationFile -Path $File -Part $Part | Should -BeTrue
         [IO.File]::ReadAllText($File) | Should -BeExactly $Text.Replace('RTX 4090', 'RTX 5090')
         Update-PcRegistrationFile -Path $File -Part $Part | Should -BeFalse
-        $bare = $Line.Clone(); $bare.Model = ''; [IO.File]::WriteAllText($File, (@(ConvertTo-PcRegistrationLine @bare) -join "`n"))
+        $bare = $Line.Clone(); $bare.Model = ''; $bare.Hardware = ''; [IO.File]::WriteAllText($File, (@(ConvertTo-PcRegistrationLine @bare) -join "`n"))
         Update-PcRegistrationFile -Path $File -Part $Part | Should -BeTrue; [IO.File]::ReadAllText($File) | Should -Match '(?m)^wtf_pc .*model="AMD Ryzen 7 9800X3D; NVIDIA GeForce RTX 5090"'
         Update-PcRegistrationFile -Path (Join-Path $TestDrive 'none.lp') -Part $Part | Should -BeFalse
     }
@@ -207,6 +277,7 @@ Describe 'install.ps1 and the name of the PC (-WhatIf, -GenerateOnly)' {
         $script:Work = Join-Path $TestDrive 'work'; [void][IO.Directory]::CreateDirectory($Work)
         $script:Shell = (Get-Process -Id $PID).Path; $script:Me = [Environment]::MachineName
         # A stand-in for InfluxDB 1.x. Its address says what it holds: /empty, or /known with data under Windows' name of this PC and a registered GAMING-PC.
+        # /failing can be read, but the look-up of the PCs ends in an error; /write refuses every query.
         $probe = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback, 0); $probe.Start(); $script:Port = $probe.LocalEndpoint.Port; $probe.Stop()
         $script:Listener = New-Object Net.HttpListener; $Listener.Prefixes.Add("http://localhost:$Port/"); $Listener.Start()
         $script:Writes = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))
@@ -219,6 +290,8 @@ Describe 'install.ps1 and the name of the PC (-WhatIf, -GenerateOnly)' {
                     if ($c.Request.HttpMethod -eq 'POST') { [void]$writes.Add($path); $status = 204 }
                     elseif ($path -like '*/ping') { $status = 204 }
                     elseif ($q -match '^SHOW DATABASES') { $body = '{"results":[{"statement_id":0,"series":[{"name":"databases","columns":["name"],"values":[["pcmetrics"]]}]}]}' }
+                    elseif ($path -like '/write/*') { $body = '{"results":[{"statement_id":0,"error":"not authorized to execute statement"}]}' }
+                    elseif ($path -like '/failing/*' -and $q -match 'wtf_pc') { $body = '{"results":[{"statement_id":0,"error":"timeout reached"}]}' }
                     elseif ($path -like '/known/*') {
                         $t = [DateTime]::UtcNow.AddDays(-3).ToString('o')
                         $series = if ($q -match '^SELECT "id".*FROM "wtf_pc" ') { '{"name":"wtf_pc","tags":{"host":"GAMING-PC"},"columns":["time","id","platform","os_name","hardware","model","version"],"values":[["' + $t + '","' + $id + '","windows","GAMING-PC",null,"AMD Ryzen 7 9800X3D; NVIDIA GeForce RTX 5090","2.2.0"]]}' }
@@ -234,15 +307,18 @@ Describe 'install.ps1 and the name of the PC (-WhatIf, -GenerateOnly)' {
         $start = { param([string]$Name, [string]$Call)
             $data = Join-Path $Work "data-$Name"; [void][IO.Directory]::CreateDirectory($data)
             $file = Join-Path $Work "$Name.ps1"      # called as a script: "-File" passes "-Tray:$false" as text, which a switch refuses
-            [IO.File]::WriteAllText($file, "& '$Repo\src\install.ps1' -NonInteractive -InfluxVersion 1 -Username telegraf -Password (ConvertTo-SecureString 'made-up' -AsPlainText -Force) -ServiceName wtf-test-none -ProfilePath '$Repo\examples\hardware-profile.json' -InstallDir '$Work\pf-$Name\telegraf' -OutputDir '$Work\out-$Name' $Call`r`nexit `$LASTEXITCODE", (New-Object Text.UTF8Encoding $true))
+            [IO.File]::WriteAllText($file, "& '$Repo\src\install.ps1' -NonInteractive -InfluxVersion 1 -Username telegraf -Password (ConvertTo-SecureString 'made-up' -AsPlainText -Force) -ServiceName wtf-test-none $(if ($Call -notmatch '-ProfilePath|-HWiNFOPath') { "-ProfilePath '$Repo\examples\hardware-profile.json'" }) -InstallDir '$Work\pf-$Name\telegraf' -OutputDir '$Work\out-$Name' $Call`r`nexit `$LASTEXITCODE", (New-Object Text.UTF8Encoding $true))
             $psi = New-Object Diagnostics.ProcessStartInfo $Shell, "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$file`""
             $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.EnvironmentVariables['ProgramData'] = $data
             $p = [Diagnostics.Process]::Start($psi); @{ Process = $p; Text = $p.StandardOutput.ReadToEndAsync() } }
+        $collector = New-CollectorDouble -Dir (Join-Path $Work 'collector')
         $known = "-InfluxUrl http://localhost:$Port/known"; $tray = '-Tray:$false'
         $calls = [ordered]@{
             list = "-ListPcs $known"; listEmpty = "-ListPcs -InfluxUrl http://localhost:$Port/empty"
             new = "-WhatIf -InfluxUrl http://localhost:$Port/empty"; taken = "-WhatIf $known"; named = "-WhatIf $known -PcName TEST-NEW-PC"; continued = "-WhatIf $known -ContinuePc GAMING-PC"
             unknown = "-WhatIf $known -ContinuePc TEST-NONE-PC"; bad = "-WhatIf $known -PcName 'not a name'"; both = "-WhatIf $known -PcName TEST-A-PC -ContinuePc GAMING-PC"
+            lhm = "-WhatIf $known -PcName TEST-NEW-PC -SensorSource lhm -CollectorDir '$collector' -AllowUntrustedCollector -ExcludeSensor 'gone|sensor' -ProfilePath '$Repo\examples\sensor-profile-lhm.json'"; before = "-WhatIf $known -PcName TEST-NEW-PC -HWiNFOPath '$Work\none\HWiNFO64.exe'"
+            failing = "-WhatIf -InfluxUrl http://localhost:$Port/failing"; failingNamed = "-WhatIf -InfluxUrl http://localhost:$Port/failing -PcName TEST-NEW-PC"; failingList = "-ListPcs -InfluxUrl http://localhost:$Port/failing"; refused = "-WhatIf -InfluxUrl http://localhost:$Port/write"
             files = '-GenerateOnly -InfluxUrl http://influx.example.lan:8086 -PcName TEST-NEW-PC'; filesContinue = '-GenerateOnly -InfluxUrl http://influx.example.lan:8086 -ContinuePc GAMING-PC'
         }
         $script:Runs = @{}; $names = @($calls.Keys)
@@ -264,6 +340,26 @@ Describe 'install.ps1 and the name of the PC (-WhatIf, -GenerateOnly)' {
     It '-PcName is used in telegraf.conf, and for this PC''s dashboard' {
         $Runs.named.ExitCode | Should -Be 0 -Because $Runs.named.Text
         $Runs.named.Text | Should -Match 'as TEST-NEW-PC, and again every day'; Get-Conf 'named' | Should -Match '(?m)^  hostname = "TEST-NEW-PC"\r?$'
+    }
+    It 'a new name works with the 2.0 collector too, whose sensor choices are checked in between' {
+        $Runs.lhm.ExitCode | Should -Be 0 -Because $Runs.lhm.Text
+        $Runs.lhm.Text | Should -Match '1 of the sensors given are not on this PC'
+        Get-Conf 'lhm' | Should -Match '(?m)^  hostname = "TEST-NEW-PC"\r?$'
+    }
+    It 'asks which PC this is before HWiNFO or a driver is installed: a stop leaves the PC as it was' {
+        $Runs.before.ExitCode | Should -Be 2; $Runs.before.Text | Should -Match 'HWiNFO64\.exe'' does not exist' -Because 'the first step that needs HWiNFO ends this run'
+        $Runs.before.Text | Should -Match 'Which PC this is.*HWiNFO64\.exe'' does not exist'
+        $src = [IO.File]::ReadAllText((Join-Path $Repo 'src\install.ps1'))
+        $at = { param([string]$Text) $i = $src.IndexOf($Text); $i | Should -BeGreaterThan 0 -Because $Text; $src.IndexOf($Text, $i + 1) | Should -Be -1 -Because "$Text once"; $i }
+        $order = @('if (-not $Local) { . $useDatabase }', 'Invoke-PawnIOOffer -CanPrompt', 'Invoke-HwinfoPrerequisite -Path', 'New-CollectorProfile -Directory', "'Install-LocalStack.ps1') @stackArgs", 'if ($Local) { . $useDatabase }') | ForEach-Object { & $at $_ }
+        ($order | Sort-Object) -join ',' | Should -Be ($order -join ',')
+    }
+    It 'a look-up that fails stops a new install that nobody watches, and says why; a name that is given goes on' {
+        $Runs.failing.Text | Should -Match 'would stop here \(exit code 2\): The PCs the database knows could not be looked up \(timeout reached\)'; $Runs.failing.Text | Should -Not -Match 'no login here can read'
+        $Runs.failingNamed.ExitCode | Should -Be 0 -Because $Runs.failingNamed.Text
+        $Runs.failingNamed.Text | Should -Not -Match 'would stop here \(exit code 2\)'; $Runs.failingNamed.Text | Should -Match 'could not be looked up \(timeout reached\)'; Get-Conf 'failingNamed' | Should -Match '(?m)^  hostname = "TEST-NEW-PC"\r?$'
+        $Runs.failingList.Text | Should -Match 'could not be looked up \(timeout reached\)'
+        $Runs.refused.Text | Should -Not -Match 'would stop here \(exit code 2\)'; $Runs.refused.Text | Should -Match 'no login here can read it \(not authorized to execute statement\)'
     }
     It '-ContinuePc goes on under the name of the PC it names' {
         $Runs.continued.ExitCode | Should -Be 0 -Because $Runs.continued.Text

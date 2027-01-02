@@ -96,19 +96,46 @@ Describe 'What the database is asked, and told' {
         $script:Result = { param($Series) if ($Series) { [pscustomobject]@{ series = @($Series) } } else { [pscustomobject]@{} } }
     }
     It 'a database that refuses to answer is not readable, and says why' {
-        $d = Read-PcDatabase -Reader { throw 'not authorized' }
-        $d.readable | Should -BeFalse
+        $script:asked = 0
+        $d = Read-PcDatabase -RetrySeconds 0 -Reader { $script:asked++; throw 'not authorized' }
+        $d.readable | Should -BeFalse; $d.failed | Should -BeFalse
         $d.problem | Should -Be 'not authorized'
         $d.keys.Key | Should -BeNullOrEmpty
+        $script:asked | Should -Be 1 -Because 'asking again changes nothing'
     }
-    It 'asks InfluxDB 3 for a shorter time when it refuses the longer one, and the others for all of it' {
+    It 'a login that sees nothing when it asks for the data itself cannot read (<_>)' -TestCases 'database not found: pcs', 'user not authorized to read from database pcmetrics', 'authorization failed', "Grafana's data source did not answer the query (HTTP 403)." {
+        $script:say = $_
+        $d = Read-PcDatabase -RetrySeconds 0 -Reader { param($Query) if ($Query -match '^SHOW MEASUREMENTS') { [pscustomobject]@{} } else { throw $script:say } }
+        $d.readable | Should -BeFalse; $d.failed | Should -BeFalse; $d.problem | Should -Be $script:say
+    }
+    It 'a look-up that fails is tried once more, and then told apart from a login that cannot read' {
+        $script:asked = 0; $script:fail = 1
+        $reader = { param($Query) if ($Query -match '"wtf_pc" ') { $script:asked++; if ($script:asked -le $script:fail) { throw "timeout$([char]27)[2J`nreached" } }; [pscustomobject]@{} }
+        $d = Read-PcDatabase -RetrySeconds 0 -Reader $reader
+        $d.readable | Should -BeTrue; $d.failed | Should -BeFalse; $d.problem | Should -BeNullOrEmpty; $script:asked | Should -Be 2
+        $script:asked = 0; $script:fail = 9
+        $d = Read-PcDatabase -RetrySeconds 0 -Reader $reader
+        $d.readable | Should -BeFalse; $d.failed | Should -BeTrue; $script:asked | Should -Be 2; $d.problem | Should -BeExactly 'timeout [2J reached' -Because 'people see it in a console that can change the PC'
+    }
+    It 'asks InfluxDB 3 as far back as it lets it, for the registrations further than for the values, and says how far; the others for all of it' {
         $script:asked = New-Object Collections.Generic.List[string]
-        $d = Read-PcDatabase -Major 3 -SystemName 'x' -Reader { param($Query) $script:asked.Add($Query); if ($Query -match '- 30d') { throw 'would exceed file limit' }; [pscustomobject]@{} }
-        $d.readable | Should -BeTrue
-        @($script:asked | Where-Object { $_ -match '- 3d' }).Count | Should -Be 5
+        $script:limit = 'datafusion error: External error: Query would scan 432 Parquet files, exceeding the file limit.'
+        $d = Read-PcDatabase -Major 3 -SystemName 'x' -Reader { param($Query) $script:asked.Add($Query); if ($Query -match '- (\d+)d' -and [int]$Matches[1] -gt $(if ($Query -match '"wtf_pc') { 90 } else { 7 })) { throw $script:limit }; [pscustomobject]@{} }
+        $d.readable | Should -BeTrue; $d.lookedBack.registrations | Should -Be 90; $d.lookedBack.values | Should -Be 7
+        $days = { param($What) @($script:asked | Where-Object { $_ -match $What } | ForEach-Object { if ($_ -match '- (\d+)d') { $Matches[1] } }) -join ' ' }
+        & $days '"wtf_pc_key"' | Should -Be '365 90'; & $days '"wtf_pc" ' | Should -Be '90' -Because 'what was refused once is not asked again'
+        & $days 'SHOW TAG VALUES' | Should -Be '30 14 7'; & $days 'readings' | Should -Be '7'
         $script:asked.Clear()
-        $null = Read-PcDatabase -Major 1 -Reader { param($Query) $script:asked.Add($Query); [pscustomobject]@{} }
+        $d = Read-PcDatabase -Major 1 -Reader { param($Query) $script:asked.Add($Query); [pscustomobject]@{} }
+        $d.lookedBack | Should -BeNullOrEmpty
         @($script:asked | Where-Object { $_ -match 'time >|\{' }) | Should -BeNullOrEmpty
+    }
+    It 'asks InfluxDB 3 for a shorter time only because of its files, and gives up after one day' {
+        $script:asked = New-Object Collections.Generic.List[string]
+        $d = Read-PcDatabase -Major 3 -RetrySeconds 0 -Reader { param($Query) $script:asked.Add($Query); if ($Query -match '- \d+d') { throw 'timeout reached' }; [pscustomobject]@{} }
+        $d.failed | Should -BeTrue; @($script:asked | Where-Object { $_ -match '- 365d' }).Count | Should -Be 2; @($script:asked | Where-Object { $_ -match '- (?!365d)\d+d' }).Count | Should -Be 0
+        $d = Read-PcDatabase -Major 3 -RetrySeconds 0 -Reader { param($Query) $script:asked.Add($Query); if ($Query -match '- \d+d') { throw 'exceeding the file limit' }; [pscustomobject]@{} }
+        $d.failed | Should -BeTrue; $d.problem | Should -Match 'file limit'; $script:asked[-1] | Should -Match '- 1d'
     }
     It 'reads registrations, names, the last values and the keys' {
         $reader = { param($Query)
@@ -143,7 +170,7 @@ Describe 'What the database is asked, and told' {
         $a = @{ Id = $Id; SystemName = 'GAMING-PC'; Hardware = $K1; Model = 'CPU; GPU'; Version = '2.2.0'; Key = $K2; KeyCreated = 1000 }
         @(ConvertTo-PcRegistrationLine @a) -join '|' | Should -BeExactly "wtf_pc hardware=""$K1"",id=""$Id"",model=""CPU; GPU"",os_name=""GAMING-PC"",platform=""windows"",version=""2.2.0""|wtf_pc_key created=1000i,key=""$K2"""
         @(ConvertTo-PcRegistrationLine @a -HostName 'my pc')[0] | Should -Match '^wtf_pc,host=my\\ pc '
-        @(ConvertTo-PcRegistrationLine -Id $Id -SystemName 'A' -Version '2.2.0') -join '|' | Should -BeExactly "wtf_pc id=""$Id"",os_name=""A"",platform=""windows"",version=""2.2.0"""
+        @(ConvertTo-PcRegistrationLine -Id $Id -SystemName 'A' -Version '2.2.0') -join '|' | Should -BeExactly "wtf_pc hardware="""",id=""$Id"",model="""",os_name=""A"",platform=""windows"",version=""2.2.0"""
     }
     It 'asks Grafana through its data source, with the query as text in the address' {
         $script:path = ''

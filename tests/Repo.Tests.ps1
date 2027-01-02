@@ -187,7 +187,8 @@ Describe 'Shipped examples and fixtures are safe to publish' {
     BeforeAll {
         $repo = Split-Path -Parent $PSScriptRoot
         $script:Files = @(Get-ChildItem (Join-Path $repo 'examples') -File) + @(Get-ChildItem (Join-Path $repo 'tests\fixtures') -Recurse -File)
-        $script:Placeholders = @('MY-GAMING-PC', 'EXAMPLE-PC', 'IT-TEST-PC', 'LC-TEST-PC', 'GAMING-PC', 'REDACTED')
+        $script:Placeholders = @('MY-GAMING-PC', 'EXAMPLE-PC', 'IT-TEST-PC', 'LC-TEST-PC', 'GAMING-PC', 'REDACTED',
+            'stra\u00dfe-\u00e4', 'PC-\u00e9')      # as the JSON of pc-identity.json writes them: made up to compare letters outside ASCII
     }
     It 'uses only documentation, loopback or generic home-LAN IPv4 addresses' {
         $bad = foreach ($f in $Files) {

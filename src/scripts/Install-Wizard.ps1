@@ -45,9 +45,10 @@ function Read-PcChoice {
 function Read-PcLookupLogin {
     <#
     Asks for a login that can read the database, to find out whether it knows this PC: for an install whose own login can only write.
-    It is used for this and not stored. Returns a reader (New-PcReader), or $null: without one, setup says it could not check.
+    It is used for this and not stored. Returns Reader (New-PcReader) and Database (what -Read got with it), or $null: without one, setup
+    says it could not check. A login counts when the look-up itself works: InfluxDB 2 answers small questions of one that can only write, too.
     #>
-    param([Parameter(Mandatory)][int]$Major, [Parameter(Mandatory)][string]$Url, [Parameter(Mandatory)][string]$Database)
+    param([Parameter(Mandatory)][int]$Major, [Parameter(Mandatory)][string]$Url, [Parameter(Mandatory)][string]$Database, [scriptblock]$Read = { param($Reader) Read-PcDatabase -Reader $Reader -Major $Major })
     Write-Host ''
     Write-Host '   This login can only write, so setup cannot see whether the database knows this PC from before. A login that can read' -ForegroundColor DarkGray
     Write-Host '   tells; it is used once and not kept. Press Enter to go on without: then the name is not checked.' -ForegroundColor DarkGray
@@ -63,7 +64,9 @@ function Read-PcLookupLogin {
             $headers = New-InfluxHeaders -Major $Major -Token (ConvertFrom-SecureStringPlain $secret)
         }
         $reader = New-PcReader -Url $Url -Database $Database -Headers $headers
-        try { $null = & $reader 'SHOW MEASUREMENTS LIMIT 1'; return $reader } catch { Write-Host "   That login cannot read the database: $((Get-HttpErrorText $_).Message)" -ForegroundColor Yellow }
+        $found = & $Read $reader
+        if ($found.readable -or $found.failed) { return [pscustomobject]@{ Reader = $reader; Database = $found } }
+        Write-Host "   That login cannot read the database$(Get-PcProblemText $found.problem)." -ForegroundColor Yellow
     }
 }
 

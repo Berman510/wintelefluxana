@@ -138,13 +138,13 @@ Describe 'install.ps1 and the installed InfluxDB credential' {
         # The installer's own statements, from the credentials to the test write, with its own output functions.
         $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $script:Repo 'src\install.ps1'), [ref]$null, [ref]$null)
         $functions = $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Read-Answer', 'Step', 'Ok', 'Info', 'Fail' }, $true)
-        $body = $ast.Find({ param($n) $n -is [Management.Automation.Language.TryStatementAst] -and $n.Extent.Text -match 'existingConf = ' }, $true).Body.Statements
+        $body = $ast.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Extent.Text.StartsWith('$useDatabase = {') }, $true).Right.Expression.ScriptBlock.EndBlock.Statements
         $first = $body | Where-Object { $_.Extent.Text.StartsWith('if') -and $_.Extent.Text -match 'existingConf = ' }
         $second = $body | Where-Object { $_.Extent.Text.StartsWith('if') -and $_.Extent.Text -match "Step 'Test write to InfluxDB'" }
         @($first).Count | Should -Be 1; @($second).Count | Should -Be 1
         $script:Block = [scriptblock]::Create(@"
 param([string]`$InfluxUrl, [int]`$major, [string]`$DataDir, [string]`$Username = 'telegraf', [securestring]`$Password, [securestring]`$Token, [string]`$Organization, [switch]`$ReuseInfluxCredential, [string]`$legacyConf)
-`$NonInteractive = `$true; `$isAdmin = `$true; `$GenerateOnly = `$Plan = `$Local = `$Validate = `$false; `$Database = 'pcmetrics'; `$ReadToken = `$ReadUsername = `$null; `$ver = `$null
+`$given = `$PSBoundParameters; `$NonInteractive = `$true; `$isAdmin = `$true; `$GenerateOnly = `$Plan = `$Local = `$Validate = `$false; `$Database = 'pcmetrics'; `$ReadToken = `$ReadUsername = `$null; `$ver = `$null
 `$plainPw = ''; `$plainToken = ''; `$canRead = `$false; `$secretsToScrub = New-Object Collections.Generic.List[string]
 $(($functions | ForEach-Object { $_.Extent.Text }) -join "`n")
 $($first.Extent.Text)
