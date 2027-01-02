@@ -6,7 +6,8 @@ BeforeDiscovery {
     $marks = @($fixture.hardwareMarks | ForEach-Object { @{ Name = $_.name; Case = $_ } })
     $keys = @($fixture.keys | ForEach-Object { @{ Name = $_.name; Case = $_ } })
     $proposed = @($fixture.names.proposed | ForEach-Object { @{ Name = $_.name; Expected = $_.expected; Case = $_ } })
-    $shown = @($fixture.shownTexts | ForEach-Object { @{ Case = $_ } })
+    # The name without control characters: the test report is XML and cannot hold them.
+    $shown = @($fixture.shownTexts | ForEach-Object { @{ Name = $_.text -replace '[\p{C}\p{Zl}\p{Zp}]', '?'; Case = $_ } })
 }
 BeforeAll {
     $script:Repo = Split-Path -Parent $PSScriptRoot
@@ -196,7 +197,7 @@ Describe 'This PC' {
 }
 
 Describe 'What people read' {
-    It 'a text of the database without control characters, in one line, and cut (<_.Case.text>)' -TestCases $shown {
+    It 'a text of the database without control characters, in one line, and cut (<Name>)' -TestCases $shown {
         param($Case)
         & $Ascii (ConvertTo-PcShownText $Case.text) | Should -BeExactly (& $Ascii $Case.expected)
     }
