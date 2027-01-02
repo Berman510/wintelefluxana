@@ -1546,7 +1546,7 @@ function Initialize-DataOutputDirectory {
     if ($link) { return "$($link.FullName) is a link or junction" }
     if ($Preview) { $items = @($items | Where-Object { -not $_.PSIsContainer -and $_.DirectoryName -ieq $Path -and $_.Name -in $Written }) } else { Set-Acl -LiteralPath $Path -AclObject $folder }
     foreach ($i in $items) {
-        $readable = -not $i.PSIsContainer -and $i.DirectoryName -ieq $Path -and $i.Name -in 'dashboard.json', 'dashboard-1.x.json', 'overview.json', 'case-display.json', 'canvas.json'
+        $readable = -not $i.PSIsContainer -and $i.DirectoryName -ieq $Path -and $i.Name -in 'dashboard.json', 'dashboard-1.x.json', 'overview.json', 'case-display.json', 'canvas.json', 'phone.json'
         Set-Acl -LiteralPath $i.FullName -AclObject $(if ($readable) { New-PublicReadSecurity } else { New-AdminOnlySecurity -Directory:$i.PSIsContainer })
     }
     $null

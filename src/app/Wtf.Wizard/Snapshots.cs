@@ -68,7 +68,8 @@ internal static class Snapshots
         Shot("options-lhm", local, SetupAction.Local, null, WizardPage.Options);
         Shot("options-move", local, SetupAction.Remote, Server, WizardPage.Options, f => f.CurrentLayout!.FocusField("RemoveLocalStack"));
         Shot("options-generate", fresh, SetupAction.Generate, null, WizardPage.Options);
-        Shot("case-display", fresh, SetupAction.Local, null, WizardPage.CaseDisplay);
+        Shot("dashboards", Sample(collector: "signed"), SetupAction.Local, null, WizardPage.Dashboards);
+        Shot("dashboards-case", Sample(collector: "signed"), SetupAction.Remote, m => { Server(m); m.SetMakes(SetupModel.Case, true); }, WizardPage.Dashboards);
         Shot("grafana-later", fresh, SetupAction.Remote, Server, WizardPage.Grafana);
         Shot("grafana-token", fresh, SetupAction.Remote, m => { Server(m); m.SendDashboard = true; }, WizardPage.Grafana);
         Shot("grafana-password", fresh, SetupAction.Remote, m => { Server(m); m.SendDashboard = true; m.GrafanaUsesToken = false; }, WizardPage.Grafana);
@@ -143,7 +144,7 @@ internal static class Snapshots
             ["installed"] = installed is null ? null : new JsonObject { ["version"] = "1.15.0", ["mode"] = installed, ["installedAt"] = "2026-12-01" },
             ["settings"] = installed is null ? new JsonObject() : new JsonObject
             {
-                ["retentionDays"] = 30, ["grafanaAnonymous"] = anonymous, ["grafanaLan"] = false, ["tray"] = true, ["caseDisplay"] = "Tall", ["presentMon"] = true, ["sensorSource"] = source,
+                ["retentionDays"] = 30, ["grafanaAnonymous"] = anonymous, ["grafanaLan"] = false, ["tray"] = true, ["caseDisplay"] = "Tall", ["dashboards"] = installed == "remote" ? "Canvas,Full,AllPCs,Case" : "Canvas,Full,Case", ["presentMon"] = true, ["sensorSource"] = source,
                 ["influxUrl"] = installed == "remote" ? "https://influx.example.lan:8086" : null, ["influxVersion"] = "1", ["database"] = "pcmetrics", ["username"] = "telegraf",
                 ["dashboardLink"] = installed == "remote" ? "https://grafana.example.lan/d/wintelefluxana-pc-gaming" : null, ["grafanaUrl"] = grafanaToken ? "https://grafana.example.lan" : null,
             },

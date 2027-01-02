@@ -16,6 +16,8 @@ Chrome. Nothing here is part of the product. docs/canvas-dashboard.md, "Checking
 pwsh tests\Invoke-CanvasCheck.ps1 -OutDir $env:TEMP\canvas
 .EXAMPLE
 pwsh tests\Invoke-CanvasCheck.ps1 -Scenario full, warning -NoPicture
+.EXAMPLE
+pwsh tests\Invoke-CanvasCheck.ps1 -Phone
 #>
 #requires -Version 7
 [CmdletBinding()]
@@ -24,7 +26,8 @@ param(
     [string]$OutDir = (Join-Path ([IO.Path]::GetTempPath()) 'wtf-canvas-check'),
     [string]$Programs = (Join-Path ([IO.Path]::GetTempPath()) 'wtf-canvas-programs'),      # the two downloads, kept for the next run
     [switch]$NoPicture,
-    [int]$Width = 1920,
+    [switch]$Phone,      # the phone overview instead, at a phone's width
+    [int]$Width = $(if ($Phone) { 412 } else { 1920 }),
     [ValidateSet('small', 'normal', 'large', 'larger')][string]$TextSize = 'normal',      # for the scenarios without settings of their own
     [double]$PictureScale = 1
 )
@@ -45,6 +48,7 @@ $made = @($names | ForEach-Object -ThrottleLimit 8 -Parallel {
     $s = New-CanvasScenario $name $folder; $o = $s.Options; $state = if ($o.PreviewState) { $o.PreviewState } else { 'Normal' }; $null = $o.Remove('PreviewState')
     if ($using:TextSize -ne 'normal' -and -not $o.SettingsPath) { $o.SettingsPath = Join-Path $folder 'text-size.txt'; [IO.File]::WriteAllText($o.SettingsPath, "{`"schemaVersion`":1,`"textSize`":`"$using:TextSize`"}") }
     $hostName = 'EXAMPLE-' + $name.ToUpperInvariant()
+    if ($using:Phone) { $o.Phone = $true }
     $make = { param($File, $Uid, $More) & (Join-Path $repo 'src\scripts\New-CanvasDashboard.ps1') -ProfilePath $s.ProfilePath -OutFile (Join-Path $folder $File) -HostName $hostName -Uid $Uid @o @More 6>&1 | Out-Null }
     & $make 'real.json' "canvas-$name" @{}; & $make 'preview.json' "preview-$name" @{ Preview = $true; PreviewState = $state }
     [pscustomobject]@{ Name = $name; State = $state; Host = $hostName; Folder = $folder; ProfilePath = $s.ProfilePath }
@@ -133,7 +137,12 @@ try {
         $watch = [Diagnostics.Stopwatch]::StartNew()
         $answer = if ($scene.Telemetry -eq 'none') { [ordered]@{} } else { Invoke-StackQuery -Stack $stack -Target (@($asked | ForEach-Object { $t = $_ | Select-Object *; $t.query = $t.query.Replace('$timeFilter', "time >= $($look - 3600000)ms AND time <= ${look}ms"); $t })) -From ($look - 3600000) -To $look -Variable $var }
         $ms = $watch.ElapsedMilliseconds
-        $wrong = try { @(Compare-Shown (Get-ShownValue $answer) $expected @($canvas.targets[-1].snapshot.schema.name)) } catch { @("$_") }
+        $fields = @($canvas.targets[-1].snapshot.schema.name)
+        if ($Phone) {      # it asks only for what it shows
+            $shows = @($canvas.options.root.elements | ForEach-Object { $_.config.text.field; $_.config.color.field; $_.background.color.field; $_.border.color.field } | Where-Object { $_ })
+            $fields = @($fields | Where-Object { $shows -ccontains $_ })
+        }
+        $wrong = try { @(Compare-Shown (Get-ShownValue $answer) $expected $fields) } catch { @("$_") }
         [pscustomobject]@{ Name = $c.Name; State = $c.State; Fields = $canvas.targets[-1].snapshot.Count; Queries = $asked.Count; QueryMs = $ms; Kilobytes = [int]((Get-Item $file).Length / 1024); Elements = $canvas.options.root.elements.Count
             Wrong = @($wrong); Look = $look; Picture = $null }
     })

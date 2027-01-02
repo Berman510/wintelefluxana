@@ -51,7 +51,8 @@ More screenshots in the [dashboard guide](docs/dashboard.md).
 - **Everyday monitoring:** a full dashboard, an optional Windows tray icon (health at a glance,
   pause/resume collection, start/stop benchmarks), a settings window and compact case-display layouts for small monitors and tablets.
 - **Your PC as a picture:** the [Canvas overview](docs/canvas-dashboard.md) draws the motherboard, CPU, memory, drives, GPU and fans with live
-  values, and one status card names the most important problem.
+  values, and one status card names the most important problem. There is a [phone overview](docs/canvas-dashboard.md#phone-overview) too.
+- **Only the dashboards you want:** [choose them](docs/dashboard.md#choosing-dashboards) in setup or later in the settings, or choose none and build your own on the data.
 - **Flexible self-hosted deployment:** a setup window for a guided local setup or an existing InfluxDB 1.x, 2.x or 3.x
   server, with multi-PC/multi-GPU dashboards, protected credentials and verified downloads.
 
@@ -129,7 +130,7 @@ panels: see [security](docs/security.md#credentials).
 
 Either way, live data is only collected while the PC is running.
 
-Then import `output\dashboard.json` into Grafana, or let the installer do it
+Then import the dashboards in `output\` into Grafana, or let the installer do it
 ([details](docs/installation.md#4-import-the-dashboard)). No InfluxDB yet?
 `.\setup-influxdb.ps1` in the setup folder creates the database and accounts on an existing
 server, and [`deploy/`](deploy/) has Docker Compose files for one.
@@ -205,6 +206,7 @@ The tray never queries InfluxDB or Grafana itself; the scripts need database cre
 | [Benchmarks](docs/benchmarks.md) | Repeatable sessions, exact FPS statistics, before/after comparisons |
 | [Change tracking](docs/annotations.md) | Manual notes and automatically detected driver/BIOS/Windows/hardware changes |
 | [Alerting](docs/alerting.md) | Optional Grafana alert rules |
+| [Build your own dashboards](docs/own-dashboards.md) | Metrics without our dashboards: every metric of your PC, queries to copy, tips |
 | [Customization](docs/customization.md) | Hardware profile, sensor names, WireView, adding panels, Telegraf settings |
 | [Release notes: 2.1.2](docs/release-notes-2.1.2.md) | Benchmarks, notes and reports on PCs with lowercase or long names |
 | [Release notes: 2.1.1](docs/release-notes-2.1.1.md) | The Canvas overview opens first, updates from the tray |

@@ -17,7 +17,7 @@ internal sealed partial class SettingsForm
 
     private int Px(int logical) => logical.Px(DeviceDpi);
 
-    private static string TabTitle(SettingsTab tab) => tab == SettingsTab.CaseDisplay ? "Case display" : tab.ToString();
+    private static string TabTitle(SettingsTab tab) => tab.ToString();
 
     private void BuildTabs()
     {
@@ -44,7 +44,6 @@ internal sealed partial class SettingsForm
                 case SettingsTab.Dashboard: DashboardTab(stack); break;
                 case SettingsTab.Database: DatabaseTab(stack); break;
                 case SettingsTab.Grafana: GrafanaTab(stack); break;
-                case SettingsTab.CaseDisplay: CaseDisplayTab(stack); break;
                 default: AboutTab(stack); break;
             }
             page.ClientSizeChanged += (_, _) => FitChoices();
@@ -144,10 +143,29 @@ internal sealed partial class SettingsForm
     private void DashboardTab(TableLayoutPanel t)
     {
         var m = _model!.Edited;
-        var first = Group(t, "Dashboard that opens first");
-        Combo(first, nameof(m.FirstDashboard), "&Open", [(SetupModel.Canvas, "Canvas overview: this PC as a picture"), (SetupModel.FullDashboard, "Full dashboard: every reading and its history")], () => m.FirstDashboard, v => m.FirstDashboard = v);
-        first.AddNoteUnder(m.IsLocal ? "For the tray, and Grafana's home page. Each one links to the other." : "For the tray, when its link goes to one of the two. Each one links to the other.");
-        _follow.Add(() => first.Visible = m.EffectiveSource.Length > 0);      // the 1.x plugin has no canvas overview
+        var which = Group(t, "Dashboards in Grafana");
+        foreach (var d in SetupModel.AllDashboards)
+        {
+            var (title, description) = Wording.Dashboard(d);
+            var box = which.AddCheck($"{title}: {description}");
+            box.AccessibleName = title;
+            box.AccessibleDescription = Sentence(description);
+            box.CheckedChanged += (_, _) => Set(() => m.SetMakes(d, box.Checked));
+            _follow.Add(() => { box.Checked = m.Makes(d); box.Visible = m.Offers(d); });
+            Remember(d, box);
+        }
+        var layout = Combo(which, nameof(m.CaseLayout), "&Layout", SetupModel.CaseDisplays.Select(c => (c, $"{Wording.CaseDisplay(c).Title}: {Wording.CaseDisplay(c).Description}")), () => m.CaseLayout, v => m.CaseLayout = v,
+            enabled: () => m.Makes(SetupModel.Case));
+        layout.AccessibleName = "Layout of the case display";
+        FirstDashboard(which, m);
+        var note = which.AddNote("");
+        _follow.Add(() =>
+        {
+            var opens = m.IsLocal ? "What opens first is for the tray and for Grafana's home page." : "What opens first is for the tray, when its link goes to one of these.";
+            note.Text = $"{(m.Dashboards.Any() ? opens : Wording.NoDashboard)} {_model.UntickedNote}".TrimEnd();
+        });
+        which.AddNote("For dashboards of your own: every reading this PC sends, with a query for each.");
+        which.AddLink("Show this PC's metrics...", ShowMetrics);
         var g = Group(t, "What the full dashboard shows");
         if (_model!.Choices is not { } c) { NoChoices(g); return; }
         g.AddNote("What is hidden is still collected: tick it again later, and its history is there.");
@@ -156,18 +174,18 @@ internal sealed partial class SettingsForm
             var import = g.AddNote("");
             _follow.Add(() => { import.Text = _model.ImportNote ?? ""; import.Visible = import.Text.Length > 0; });
         }
-        var which = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
+        var lists = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
         RadioButton Which(string text, string name, bool sensors)
         {
             var r = new RadioButton { Text = text, AccessibleName = text.Replace("&", ""), AutoSize = true, Checked = _showSensors == sensors, Margin = new Padding(0, Px(3), Px(14), 0) };
-            which.Controls.Add(r);
+            lists.Controls.Add(r);
             Remember(name, r);
             return r;
         }
         Which("Pa&nels", "ShowPanels", false).AccessibleDescription = "Lists the panels of the dashboard by section";
         var bySensor = Which("S&ensors", "ShowSensors", true);
         bySensor.AccessibleDescription = "Lists the sensors by device; one that is hidden is hidden in every panel";
-        g.AddWide(which);
+        g.AddWide(lists);
         var panels = Choices(g, "HiddenPanels", c.ShownPanels, new("Panels to show", "panels", "are shown", p => c.IsEmpty(p) ? "left out: none of its sensors is collected and shown" : null), below: 24);
         var sensors = Choices(g, "HiddenSensors", c.ShownSensors, new("Sensors to show", "sensors", "are shown. One that is hidden is hidden in every panel", s => s.HasValue ? null : "no value now"), below: 24);
         void Turn()
@@ -180,6 +198,28 @@ internal sealed partial class SettingsForm
         }
         bySensor.CheckedChanged += (_, _) => { _showSensors = bySensor.Checked; Turn(); };
         Turn();
+    }
+
+    /// <summary>What opens first: only what is ticked can be chosen, and with nothing to choose from the box says so.</summary>
+    private void FirstDashboard(SettingsGroup g, SetupModel m)
+    {
+        var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Anchor = AnchorStyles.Left | AnchorStyles.Right };
+        string[] shown = [];
+        g.AddRow("&Opens first", box);
+        box.SelectedIndexChanged += (_, _) => { if (box.SelectedIndex >= 0 && box.SelectedIndex < shown.Length) Set(() => m.FirstDashboard = shown[box.SelectedIndex]); };
+        _follow.Add(() =>
+        {
+            var now = m.Dashboards.Where(SetupModel.FirstDashboards.Contains).ToArray();
+            if (!now.SequenceEqual(shown) || box.Items.Count == 0)
+            {
+                shown = now;
+                box.Items.Clear();
+                box.Items.AddRange([.. now.Length > 0 ? now.Select(d => Wording.Dashboard(d).Title) : ["none of these dashboards"]]);
+            }
+            box.SelectedIndex = Math.Max(0, Array.IndexOf(shown, m.OpensFirst));
+            box.Enabled = shown.Length > 1;
+        });
+        Remember(nameof(m.FirstDashboard), box);
     }
 
     private void NoChoices(SettingsGroup g)
@@ -332,20 +372,14 @@ internal sealed partial class SettingsForm
         Sync();
     }
 
-    private void CaseDisplayTab(TableLayoutPanel t)
+    private void ShowMetrics()
     {
-        var m = _model!.Edited;
-        var g = Group(t, "Dashboard for a small screen in or next to the case");
-        foreach (var shape in SetupModel.CaseDisplays)
+        try
         {
-            var (title, description) = Wording.CaseDisplay(shape);
-            var radio = g.AddRadio(title);
-            radio.AccessibleDescription = description;
-            radio.CheckedChanged += (_, _) => { if (radio.Checked && !_syncing) { m.CaseDisplay = shape; Sync(); } };
-            g.AddNote(Sentence(description), indent: true);
-            _follow.Add(() => radio.Checked = m.CaseDisplay == shape);
-            if (shape == m.CaseDisplay) Remember(nameof(m.CaseDisplay), radio);
+            using var window = new MetricsForm(MetricsReport.Load(_model!.State.DataFolder));
+            window.ShowDialog(this);
         }
+        catch (MetricsException e) { MessageBox.Show(this, e.Message, MetricsForm.Title, MessageBoxButtons.OK, MessageBoxIcon.Information); }
     }
 
     private void AboutTab(TableLayoutPanel t)

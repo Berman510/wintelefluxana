@@ -302,7 +302,7 @@
       "value": "http://localhost:3000",
       "source": {
         "file": "docs/installation.md",
-        "quote": "| **Grafana 13.4.1** | **http://localhost:3000** (opens the PC dashboard)"
+        "quote": "| **Grafana 13.4.1** | **http://localhost:3000** (opens the Canvas overview)"
       }
     },
     {
@@ -431,7 +431,7 @@
     {
       "id": "settings",
       "label": "Settings...",
-      "what": "Opens the settings window (administrator): tray, sensors, dashboard, database, Grafana and case display."
+      "what": "Opens the settings window (administrator): tray, sensors, dashboards, database and Grafana."
     },
     {
       "id": "rescan",
@@ -545,7 +545,7 @@
       "summary": "A Grafana dashboard that draws your motherboard, CPU, memory, drives, GPU and fans with live values. One status card names the most important problem. It opens first, and the full dashboard is one click away. Needs Grafana 11.6 or newer.",
       "source": {
         "file": "docs/canvas-dashboard.md",
-        "quote": "Setup makes it for every PC with the 2.0 collector, and it is the dashboard that [opens first](#opening-first)."
+        "quote": "Setup makes it for a PC with the 2.0 collector unless you [untick it](dashboard.md#choosing-dashboards), and it is the dashboard that [opens first](#opening-first)."
       }
     },
     {
@@ -1208,6 +1208,25 @@
       }
     },
     {
+      "file": "docs/images/phone-overview.png",
+      "sha256": "36cd4665585230c94dcdb8776aca9c554fec0f85e1769e6eba2fe9bfce7608b8",
+      "alt": "Phone overview of a made-up PC in one column: status Healthy, then cards for CPU, GPU, game, memory, drive, fans and the WireView connector with their current values, and a button to the full dashboard",
+      "provenance": {
+        "kind": "test-data-dashboard",
+        "description": "The phone overview in a test Grafana with made-up readings (New-CanvasDashboard.ps1 -Phone -Preview). The page says that it shows example data."
+      },
+      "review": {
+        "agent": {
+          "status": "reviewed",
+          "date": "2027-01-01",
+          "notes": "Reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none private found; the PC name is EXAMPLE-FULL)."
+        },
+        "owner": {
+          "status": "pending"
+        }
+      }
+    },
+    {
       "file": "docs/images/canvas-healthy.png",
       "sha256": "50224797aa474eb09752c48a0118f07c5b00e527a244574c859f3f4a5f34559e",
       "alt": "Canvas overview of a made-up PC, everything healthy: the motherboard with CPU, memory, drive and GPU, fans, power supply and WireView connector drawn as a picture with live values, and a status card that says Healthy, all checked parts are within their limits",
@@ -1549,21 +1568,39 @@
     },
     {
       "file": "docs/images/settings-dashboard.png",
-      "sha256": "c0795b58d34f28ffd539c0b4ad5b94574d87e72083cdc08512fe6d5c9d3ff57f",
-      "alt": "The settings window's Dashboard tab: the dashboard's rows and panels with a checkbox each; 98 of 98 are shown",
+      "sha256": "413bb385d6adcb7417b60eb0a04891aa96e20ef79580ba6d6813f19cd520ec5c",
+      "alt": "The settings window's Dashboard tab with example data: which dashboards there are, what opens first, a link to this PC's metrics, and the full dashboard's panels with a checkbox each",
       "provenance": {
         "kind": "app-window",
-        "description": "The 2.0 app's window on a real PC."
+        "description": "The app's own window with example data (wintelefluxana.exe settings --snapshot)."
       },
       "review": {
         "agent": {
           "status": "reviewed",
-          "date": "2026-12-29",
+          "date": "2027-01-01",
           "notes": "Reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none private found)."
         },
         "owner": {
-          "status": "approved",
-          "date": "2026-12-29"
+          "status": "pending"
+        }
+      }
+    },
+    {
+      "file": "docs/images/metrics-list.png",
+      "sha256": "15442737d851c56caecf30d0e0555c57affca0551c51f8b3cb2bd50ef1273eb4",
+      "alt": "The window This PC's metrics with example data: a search for gpu 0 temp found three temperatures of a graphics card, each with device, name, measurement, reading and unit, and the query of the first one below",
+      "provenance": {
+        "kind": "app-window",
+        "description": "The app's own window with example data (wintelefluxana.exe settings --snapshot)."
+      },
+      "review": {
+        "agent": {
+          "status": "reviewed",
+          "date": "2027-01-01",
+          "notes": "Reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none private found; the PC name is EXAMPLE-PC)."
+        },
+        "owner": {
+          "status": "pending"
         }
       }
     },
@@ -1608,22 +1645,21 @@
       }
     },
     {
-      "file": "docs/images/setup-case-display.png",
-      "sha256": "fec0beffd888950cc4865da05eeab9c12bb54a533d8e09662e41b75572b9c3e2",
-      "alt": "The setup window's case display page: Wide (chosen), Tall, Small or None",
+      "file": "docs/images/setup-dashboards.png",
+      "sha256": "677890fbf76da7159aeccd2d4159091217cfbbddfebfc993f702307d847b8526",
+      "alt": "The setup window's page Which dashboards do you want?: Canvas overview and Full dashboard are ticked; Phone overview and Case display are not",
       "provenance": {
         "kind": "app-window",
-        "description": "The 2.0 app's own window with example data (wintelefluxana.exe --snapshot)."
+        "description": "The app's own window with example data (wintelefluxana.exe setup --snapshot)."
       },
       "review": {
         "agent": {
           "status": "reviewed",
-          "date": "2026-12-29",
+          "date": "2027-01-01",
           "notes": "Reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none private found)."
         },
         "owner": {
-          "status": "approved",
-          "date": "2026-12-29"
+          "status": "pending"
         }
       }
     },
@@ -1849,109 +1885,57 @@
     }
   ],
   "docs": [
-    {
-      "path": "README.md",
-      "title": "README"
-    },
-    {
-      "path": "LICENSE",
-      "title": "License"
-    },
-    {
-      "path": "docs/installation.md",
-      "title": "Installation"
-    },
-    {
-      "path": "docs/release-notes-2.1.2.md",
-      "title": "Release notes: 2.1.2"
-    },
-    {
-      "path": "docs/release-notes-2.1.1.md",
-      "title": "Release notes: 2.1.1"
-    },
-    {
-      "path": "docs/release-notes-2.1.0.md",
-      "title": "Release notes: 2.1.0"
-    },
-    {
-      "path": "docs/release-notes-2.0.1.md",
-      "title": "Release notes: 2.0.1"
-    },
-    {
-      "path": "docs/release-notes-2.0.0.md",
-      "title": "Release notes: 2.0.0"
-    },
-    {
-      "path": "docs/features.md",
-      "title": "Full feature list"
-    },
-    {
-      "path": "docs/dashboard.md",
-      "title": "Dashboard guide"
-    },
-    {
-      "path": "docs/canvas-dashboard.md",
-      "title": "Canvas overview"
-    },
-    {
-      "path": "docs/tray.md",
-      "title": "Tray icon"
-    },
-    {
-      "path": "docs/benchmarks.md",
-      "title": "Benchmarks"
-    },
-    {
-      "path": "docs/incidents.md",
-      "title": "Incident reports"
-    },
-    {
-      "path": "docs/annotations.md",
-      "title": "Change tracking"
-    },
-    {
-      "path": "docs/alerting.md",
-      "title": "Alerting"
-    },
-    {
-      "path": "docs/customization.md",
-      "title": "Customization"
-    },
-    {
-      "path": "docs/operations.md",
-      "title": "Operations"
-    },
-    {
-      "path": "docs/security.md",
-      "title": "Security"
-    },
-    {
-      "path": "docs/performance.md",
-      "title": "Performance"
-    },
-    {
-      "path": "docs/troubleshooting.md",
-      "title": "Troubleshooting"
-    },
-    {
-      "path": "docs/roadmap.md",
-      "title": "Roadmap"
-    },
-    {
-      "path": "docs/sensor-mapping.md",
-      "title": "Sensor mapping (1.x to 2.0)"
-    },
-    {
-      "path": "docs/acceptance-checklist.md",
-      "title": "Acceptance checklist"
-    },
-    {
-      "path": "docs/overhead-protocol.md",
-      "title": "Gaming overhead protocol"
-    },
-    {
-      "path": "docs/website-content.md",
-      "title": "Website content contract"
-    }
+    { "path": "README.md", "title": "README" },
+    { "path": "LICENSE", "title": "License" },
+    { "path": "docs/installation.md", "title": "Installation",
+      "site": { "group": "Set up", "description": "Install, upgrade, change or remove WTFA, with every installer option." } },
+    { "path": "docs/sensor-choices.md", "title": "Choosing sensors",
+      "site": { "group": "Set up", "description": "Choose which sensors are collected and which ones the dashboard shows." } },
+    { "path": "docs/operations.md", "title": "Operations",
+      "site": { "group": "Set up", "description": "What happens when the database is away, how to check that it works, and what was tested." } },
+    { "path": "docs/troubleshooting.md", "title": "Troubleshooting",
+      "site": { "group": "Set up", "description": "Find a symptom or message, and what to do about it." } },
+    { "path": "docs/features.md", "title": "Full feature list",
+      "site": { "group": "Use", "description": "Everything WTFA does, and what is optional." } },
+    { "path": "docs/canvas-dashboard.md", "title": "Canvas overview",
+      "site": { "group": "Use", "description": "Your PC as a picture with live readings on its parts." } },
+    { "path": "docs/dashboard.md", "title": "Dashboard guide",
+      "site": { "group": "Use", "description": "What the panels mean, and how to use the dashboard." } },
+    { "path": "docs/tray.md", "title": "Tray icon",
+      "site": { "group": "Use", "description": "Status at a glance, pausing, benchmarks, settings and updates." } },
+    { "path": "docs/own-dashboards.md", "title": "Build your own dashboards",
+      "site": { "group": "Use", "description": "Every metric your PC sends, queries to copy, and tips for panels of your own." } },
+    { "path": "docs/customization.md", "title": "Customization",
+      "site": { "group": "Use", "description": "Change panels, labels and limits, or find a sensor for a panel of your own." } },
+    { "path": "docs/benchmarks.md", "title": "Benchmarks",
+      "site": { "group": "Analyze", "description": "Measure a run of a game and compare it with another one." } },
+    { "path": "docs/incidents.md", "title": "Incident reports",
+      "site": { "group": "Analyze", "description": "Put together what happened around a crash or a stutter." } },
+    { "path": "docs/annotations.md", "title": "Change tracking",
+      "site": { "group": "Analyze", "description": "Mark driver updates, hardware changes and notes on the timeline." } },
+    { "path": "docs/alerting.md", "title": "Alerting",
+      "site": { "group": "Analyze", "description": "Get a message when a part runs hot or readings stop." } },
+    { "path": "docs/data-model.md", "title": "Data and queries",
+      "site": { "group": "Reference", "description": "What is stored in InfluxDB, with example queries." } },
+    { "path": "docs/security.md", "title": "Security",
+      "site": { "group": "Reference", "description": "Which rights each part has, where credentials are kept and how downloads are checked." } },
+    { "path": "docs/performance.md", "title": "Performance",
+      "site": { "group": "Reference", "description": "What collecting costs in CPU, memory and storage." } },
+    { "path": "docs/sensor-mapping.md", "title": "Sensor mapping (1.x to 2.0)",
+      "site": { "group": "Reference", "description": "Where each 1.x reading is found in 2.0." } },
+    { "path": "docs/release-notes-2.1.2.md", "title": "Release notes: 2.1.2",
+      "site": { "group": "Releases", "description": "What is new in version 2.1.2." } },
+    { "path": "docs/release-notes-2.1.1.md", "title": "Release notes: 2.1.1",
+      "site": { "group": "Releases", "description": "What is new in version 2.1.1." } },
+    { "path": "docs/release-notes-2.1.0.md", "title": "Release notes: 2.1.0",
+      "site": { "group": "Releases", "description": "What is new in version 2.1.0." } },
+    { "path": "docs/release-notes-2.0.1.md", "title": "Release notes: 2.0.1",
+      "site": { "group": "Releases", "description": "What is new in version 2.0.1." } },
+    { "path": "docs/release-notes-2.0.0.md", "title": "Release notes: 2.0.0",
+      "site": { "group": "Releases", "description": "What is new in version 2.0.0." } },
+    { "path": "docs/roadmap.md", "title": "Roadmap" },
+    { "path": "docs/acceptance-checklist.md", "title": "Acceptance checklist" },
+    { "path": "docs/overhead-protocol.md", "title": "Gaming overhead protocol" },
+    { "path": "docs/website-content.md", "title": "Website content contract" }
   ]
 }

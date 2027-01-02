@@ -1,73 +1,140 @@
 # Alerting (optional)
 
-The dashboard is for looking back. Alerts tell you while it happens, or when you are away from
-the PC. Alerting is optional and off unless you set it up. It runs in Grafana, so Grafana must be
-running all the time; on a NAS or home server it usually is.
+The dashboard is for looking back. Alerts tell you while it happens, or when you are away from the PC.
+
+- Alerting is optional and off unless you set it up.
+- It runs in Grafana, so Grafana must be running all the time; on a NAS or home server it usually is.
+- You do two things: [install the rules](#installing-the-rules), and tell Grafana [where alerts go](#where-alerts-go).
+
+## Installing the rules
+
+Run the script from PowerShell in the setup folder (`C:\Program Files\wintelefluxana\setup`). There are two ways.
+
+### Through the Grafana API (recommended)
+
+1. Create a service account token with the Editor role: in Grafana, go to **Administration > Users and access > Service
+   accounts > Add service account**, then add a token.
+2. Run the script and paste the token when asked:
+
+```powershell
+.\scripts\New-GrafanaAlerts.ps1 -GrafanaUrl http://my-server:3000 -GrafanaToken (Read-Host 'Token' -AsSecureString)
+```
+
+- The rules go to the **WTFA** folder, group **PC health**. A folder that an earlier version made keeps its old name,
+  `wintelefluxana`.
+- They stay editable in Grafana.
+- Running the script again replaces the whole group, so changes made in Grafana are lost; set the
+  [options](#options) here instead. With several PCs on one Grafana, run the newest version's script: an older one replaces
+  the group without the newer rules.
+- The data source is looked up by name (`-Datasource`, default `PC Metrics`), or given with `-DatasourceUid`.
+
+The local stack (`install.ps1 -Local`) has Grafana on `http://127.0.0.1:3000`. Use the admin account there:
+
+```powershell
+.\scripts\New-GrafanaAlerts.ps1 -GrafanaUrl http://127.0.0.1:3000 -GrafanaCredential (Get-Credential admin)
+```
+
+A user name and password are sent only over `https`, or to this PC. For plain `http` to another machine, use a token.
+
+### As a provisioning file
+
+A provisioning file is a file Grafana reads when it starts. Run this from PowerShell as administrator (the setup folder can
+be changed by administrators only):
+
+```powershell
+.\scripts\New-GrafanaAlerts.ps1 -DatasourceUid <uid> -OutFile .\output\wintelefluxana-alerts.yaml
+```
+
+1. Find the data source uid: open the data source in Grafana; it is the last part of the URL. The local stack uses
+   `wintelefluxana-pc-metrics`.
+2. Run the command above.
+3. Copy the file to Grafana's `provisioning/alerting/` folder and restart Grafana. With Docker, mount it there (see
+   [deploy/](../deploy/)).
+
+The rules are in the Grafana folder `WTFA`; a file made by 2.0.1 or earlier names the folder `wintelefluxana`, so make it
+again after an upgrade. Provisioned rules are read-only in Grafana.
+
+## Where alerts go
+
+The rules use Grafana's default notification policy.
+
+1. In Grafana, set up a contact point under **Alerting > Contact points**: e-mail, Discord, Telegram, ntfy, or a webhook
+   into Home Assistant.
+2. Select it in **Notification policies > Default policy**.
+
+Every rule carries the labels `source=wintelefluxana`, `severity` and `rule`. To send only these alerts somewhere, add a
+nested policy matching `source = wintelefluxana`.
+
+**Check your setup.** Lower a threshold for a while (for example `-GpuHotC 60` while gaming). Once the alert has arrived,
+run the script again with the normal values.
 
 ## The rules
 
-| Rule | Fires when | Severity |
-|---|---|---|
-| GPU driver fault or timeout | an nvlddmkm, amdkmdag or Display event in the last 10 min | critical |
-| Hardware error (WHEA) | a WHEA-Logger event in the last 10 min | warning |
-| Unexpected restart | Kernel-Power 41 or EventLog 6008 in the last 15 min | critical |
-| GPU hot spot or memory at its limit | hot spot or memory junction reached 100 C (`-GpuHotC`) for about 5 min ([exactly](#temperature-rules)) | warning |
-| CPU at its temperature limit | Tctl/Tdie or package reached 95 C (`-CpuHotC`) for about 5 min ([exactly](#temperature-rules)) | warning |
-| 12 V rail below the ATX limit | any 12 V reading under 11.4 V (`-Rail12vMinV`; 0 V sensor gaps ignored) | warning |
-| PCIe link recoveries under load | the [PCIe classifier](dashboard.md) counted a recovery under load | warning |
-| Telemetry being dropped | Telegraf's buffer overflowed in the last 15 min (counted per minute, so a Telegraf restart neither raises nor hides it) | warning |
-| Telegraf input failing | one input (for example HWiNFO, performance counters, nvidia-smi) reported more than 2 errors in 15 min | warning |
-| HWiNFO data stopped | Telegraf runs, but the HWiNFO plugin delivered nothing for 10 min, then 5 more | warning |
-| Collector offline | with `-ExpectOnline`: a PC that reported in the last 24 h has sent nothing for 10 min or more | warning |
-| GPU power connector pin above its rating | with `-WireView`: a pin above 9.2 A for 30 s | critical |
+The name in the first column is what `-Exclude` takes.
+
+| Name | Rule | Fires when | Severity |
+|---|---|---|---|
+| `gpu-driver-fault` | GPU driver fault or timeout | an nvlddmkm, amdkmdag or Display event (the graphics driver) in the last 10 min | critical |
+| `hardware-error` | Hardware error (WHEA) | a WHEA-Logger event (Windows' hardware error log) in the last 10 min | warning |
+| `unexpected-restart` | Unexpected restart | Kernel-Power 41 or EventLog 6008 in the last 15 min | critical |
+| `gpu-hot` | GPU hot spot or memory at its limit | hot spot or memory junction reached 100 C (`-GpuHotC`) for about 5 min ([exactly](#temperature-rules)) | warning |
+| `cpu-hot` | CPU at its temperature limit | Tctl/Tdie or package temperature reached 95 C (`-CpuHotC`) for about 5 min ([exactly](#temperature-rules)) | warning |
+| `rail-12v` | 12 V rail below the ATX limit | a 12 V reading under 11.4 V (`-Rail12vMinV`; readings of 1 V or less are sensor gaps and ignored) | warning |
+| `pcie-under-load` | PCIe link recoveries under load | the [PCIe classifier](dashboard.md#pcie-recoveries) counted a recovery under load (1.x only) | warning |
+| `telemetry-dropped` | Telemetry being dropped | Telegraf's buffer overflowed in the last 15 min (counted per minute, so a Telegraf restart neither raises nor hides it) | warning |
+| `input-errors` | Telegraf input failing | one input (for example HWiNFO, performance counters, nvidia-smi) reported more than 2 errors in 15 min | warning |
+| `hwinfo-stopped` | HWiNFO data stopped (1.x) and the two 2.0 rules below | Telegraf runs, but no sensor data has arrived for 10 min, then 5 more | warning |
+| `collector-offline` | Collector offline | only with `-ExpectOnline`: a PC that reported in the last 24 h has sent nothing for 10 min or more | warning |
+| `wireview-pin` | GPU power connector pin above its rating | only with `-WireView`: a pin above 9.2 A (`-WireViewPinA`) for 30 s | critical |
 
 ### 1.x and 2.0 PCs
 
-One set of rules covers both on the same server. The event rules and the Telegraf rules read the
-same data for both. 1.x and 2.0 store sensor readings differently, so for those the script adds a
-second rule with the same thresholds, and `-Exclude` takes both out by the one name:
+One set of rules covers both on the same server. The event rules and the Telegraf rules read the same data for both. 1.x and
+2.0 store sensor readings differently, so for those the script adds a second rule with the same thresholds, and `-Exclude`
+takes both out by the one name:
 
 | Rule for 1.x | Rule for 2.0 |
 |---|---|
 | GPU hot spot or memory at its limit | the same title with **(2.0)** |
 | CPU at its temperature limit | the same title with **(2.0)** |
-| 12 V rail below the ATX limit | **(2.0)**: the board's or a PSU's +12V, and the GPU's 12 V inputs |
+| 12 V rail below the ATX limit | **(2.0)**: the board's or a power supply's +12V, and the GPU's 12 V inputs |
 | GPU power connector pin above its rating | the same title with **(2.0)** |
-| HWiNFO data stopped | two rules. **Sensor readings stopped (2.0)**: the collector runs but has written no readings for 10 min, then 5 more. **Sensor collector stopped (2.0)**: Telegraf runs but nothing has arrived from the collector for 10 min, then 5 more |
+| HWiNFO data stopped | two rules: **Sensor readings stopped (2.0)**, when the collector runs but has written no readings, and **Sensor collector stopped (2.0)**, when nothing has arrived from the collector |
 | PCIe link recoveries under load | none: 2.0 does not record them |
 
-A 2.0 rule sees only readings the PC's source reports under the names it reads
-([sensor mapping](sensor-mapping.md)): a board voltage that LibreHardwareMonitor names by its
-position instead of +12V, for example, is not watched. A PC that moved from 1.x to 2.0 does not
-set off "HWiNFO data stopped": that rule reads the 1.x input, which the PC no longer has. If you
-installed the rules before, run the script again to add the 2.0 ones.
+- A 2.0 rule sees only readings the PC's sensor source reports under the names it reads
+  ([sensor mapping](sensor-mapping.md)). A board voltage that LibreHardwareMonitor names by its position instead of +12V,
+  for example, is not watched.
+- A PC that moved from 1.x to 2.0 does not set off "HWiNFO data stopped": that rule reads the 1.x input, which the PC no
+  longer has.
+- If you installed the rules before, run the script again to add the 2.0 ones.
 
-Rules work per PC: each host alerts on its own. **No data means OK**, because a PC that is off is
-not a problem. A failing query, such as a deleted data source, shows as an error in Grafana.
+### Behaviour
 
-The exception is **Collector offline**, which you add with `-ExpectOnline` for PCs that should
-always be on (a home server, an always-on rig). Combine it with `-HostRegex` so a gaming PC that
-you switch off does not alert. It notices a single PC going quiet while others keep reporting.
+- Rules work per PC: each PC alerts on its own.
+- **No data means OK**, because a PC that is off is not a problem. A failing query, such as a deleted data source, shows as
+  an error in Grafana.
+- The exception is **Collector offline**, which you add with `-ExpectOnline` for PCs that should always be on (a home
+  server, an always-on rig). Combine it with `-HostRegex` so a gaming PC that you switch off does not alert. It notices a
+  single PC going quiet while others keep reporting.
+- "Telegraf input failing" and "HWiNFO data stopped" use Telegraf's own per-input statistics. They need a configuration
+  generated by this version (run `install.ps1 -Upgrade`). With an older configuration they stay silent.
+- With **HWiNFO Free**, HWiNFO stops publishing when its session ends (up to 12 hours), so "HWiNFO data stopped" (2.0 with
+  HWiNFO as the source: "Sensor readings stopped (2.0)") fires then: expected, not a fault. If you only run troubleshooting
+  sessions, mute that rule in Grafana (Alerting > Silences) or leave it out with `-Exclude hwinfo-stopped`. See
+  [HWiNFO Free or Pro](installation.md#hwinfo-free-or-pro-two-ways-to-use-wintelefluxana).
 
-"Telegraf input failing" and "HWiNFO data stopped" use Telegraf's own per-input statistics. They
-need a configuration generated by this version (run `install.ps1 -Upgrade`). With an older
-configuration they stay silent.
-
-With **HWiNFO Free**, HWiNFO stops publishing when its session ends (up to 12 hours), so
-"HWiNFO data stopped" (2.0 with HWiNFO as the source: "Sensor readings stopped (2.0)") fires then:
-expected, not a fault. If you only run troubleshooting sessions,
-mute that rule in Grafana (Alerting > Silences) or leave it out when installing the rules. See
-[HWiNFO Free or Pro](installation.md#hwinfo-free-or-pro-two-ways-to-use-wintelefluxana).
+The alert text says what was measured, not what caused it. As on the dashboard, a GPU driver fault is *consistent with* an
+unstable overclock or a driver bug. For the context, run an [incident report](incidents.md) for that time.
 
 ### Temperature rules
 
-"Reached for about 5 minutes" means: in **every** 30-second window of the last 3 minutes, the
-highest reading was at or above the threshold, and that stayed true for 2 more minutes of
-evaluations. Short spikes do not fire it. Hovering around the limit does, because the highest
-reading in each 30 s window counts.
+"Reached for about 5 minutes" means: in **every** 30-second window of the last 3 minutes, the highest reading was at or above
+the threshold, and that stayed true for 2 more minutes. Short spikes do not fire it. Hovering around the limit does, because
+the highest reading in each 30 s window counts.
 
-The defaults are typical values, not your hardware's limits. Check your model's specification and
-set `-GpuHotC` and `-CpuHotC`:
+The defaults are typical values, not your hardware's limits. Check your model's specification and set `-GpuHotC` and
+`-CpuHotC`:
 
 | Hardware | Typical limit | Note |
 |---|---|---|
@@ -77,84 +144,38 @@ set `-GpuHotC` and `-CpuHotC`:
 | NVIDIA GeForce, GDDR6X/GDDR7 memory junction | throttles around 105-110 C | the 100 C default warns before that |
 | GPU hot spot | about 105-110 C (model dependent) | |
 
-The thresholds apply to every PC the rules cover. For PCs with different limits, install the
-rules for one of them, or set the thresholds for the PC with the lowest limit.
+The thresholds apply to every PC the rules cover. For PCs with different limits, install the rules for one of them, or set
+the thresholds for the PC with the lowest limit.
 
-The alert text says what was measured, not what caused it. As on the dashboard, a GPU driver
-fault is *consistent with* an unstable overclock or a driver bug. For the context, run
-[Get-IncidentReport.ps1](incidents.md) for that time.
-
-## Installing the rules
-
-### Through the Grafana API (recommended)
-
-You need a service account token with the Editor role: in Grafana, go to **Administration >
-Users and access > Service accounts > Add service account**, then add a token.
+## Options
 
 ```powershell
-.\scripts\New-GrafanaAlerts.ps1 -GrafanaUrl http://192.168.1.10:3000 -GrafanaToken (Read-Host 'Token' -AsSecureString)
-```
-
-- The rules go to the **wintelefluxana** folder, group **PC health**.
-- They stay editable in Grafana.
-- Re-running the script replaces the whole group, so changes made in the UI are lost; set the
-  options here instead. With several PCs on one Grafana, run the newest version's script: an older
-  one replaces the group without the newer rules.
-- The datasource is looked up by name (`-Datasource`, default `PC Metrics`), or given with
-  `-DatasourceUid`.
-
-The local stack (`install.ps1 -Local`) has Grafana on `http://127.0.0.1:3000`; use
-`-GrafanaCredential (Get-Credential admin)` there. A user name and password are sent only over `https`, or to this
-PC; for plain `http` to another machine, use a token.
-
-### As a provisioning file
-
-```powershell
-.\scripts\New-GrafanaAlerts.ps1 -DatasourceUid <uid> -OutFile .\output\wintelefluxana-alerts.yaml
-```
-
-Copy the file to Grafana's `provisioning/alerting/` folder and restart Grafana. The rules are in the Grafana folder
-`WTFA`; a file made by 2.0.1 or earlier names the folder `wintelefluxana`, so make it again after an upgrade. With Docker,
-mount it there (see [deploy/](../deploy/)). Provisioned rules are read-only in the UI. To find
-the datasource uid, open the datasource in Grafana: it is the last part of the URL. The local
-stack uses `wintelefluxana-pc-metrics`.
-
-### Options
-
-```powershell
--HostRegex '^GAMING-PC$'                      # only some PCs
+-HostRegex '^GAMING-PC$'                      # only some PCs (default: all)
 -Exclude telemetry-dropped, cpu-hot           # leave rules out
 -GpuHotC 95 -CpuHotC 90 -Rail12vMinV 11.5     # thresholds
 -WireView                                     # add the WireView pin-current rule
 -ExpectOnline -HostRegex '^HOME-SERVER$'        # alert when an always-on PC goes quiet
 ```
 
-## Where alerts go
+| Option | Default | Allowed |
+|---|---|---|
+| `-GpuHotC` | 100 | 60 to 120 |
+| `-CpuHotC` | 95 | 60 to 115 |
+| `-Rail12vMinV` | 11.4 | 10 to 12 |
+| `-WireViewPinA` | 9.2 | 5 to 12 |
 
-The rules use Grafana's default notification policy. Set up a contact point in Grafana under
-**Alerting > Contact points**: e-mail, Discord, Telegram, ntfy, or a webhook into Home Assistant.
-Then select it in **Notification policies > Default policy**.
+## How the rules are tested
 
-Every rule carries the labels `source=wintelefluxana`, `severity` and `rule`. To send only these
-alerts somewhere, add a nested policy matching `source = wintelefluxana`.
-
-## Testing
-
-`tests/Invoke-Integration.ps1` runs every rule query against InfluxDB 1.x, 2.x and 3.x. In a
-temporary Grafana, it loads the rules both ways (pushed through the API, and as a provisioning
-file read at startup) and checks that all of them evaluate without errors. It also checks:
+The project's integration test (`tests/Invoke-Integration.ps1`) runs every rule query against InfluxDB 1.x, 2.x and 3.x. In
+a temporary Grafana it loads the rules both ways (through the API, and as a provisioning file read at startup) and checks
+that all of them evaluate without errors. It also checks:
 
 - a planted GPU driver event fires its alert;
-- a synthetic second PC whose HWiNFO plugin went silent, with a failing input, that stopped
-  reporting 40 minutes ago, triggers "HWiNFO data stopped", "Telegraf input failing" and
-  "Collector offline";
-- the healthy fixture PC triggers none of these.
+- a synthetic second PC whose HWiNFO plugin went silent, with a failing input, that stopped reporting 40 minutes ago,
+  triggers "HWiNFO data stopped", "Telegraf input failing" and "Collector offline";
+- the healthy test PC triggers none of these.
 
-With synthetic 1.x PCs, 2.0 PCs, and both with one upgraded PC, it also checks on InfluxDB 1.x, 2.x
-and 3.x that each rule is over its threshold for the PCs at a limit or stopped and no others, and in
-Grafana (on InfluxDB 1.x) that exactly those are pending or firing, with no rule in error. For
-"Collector offline" it checks only that the PCs that are off are among them.
-
-To check your own setup and contact point, lower a threshold temporarily (for example
-`-GpuHotC 60` while gaming). Once the alert has arrived, run the script again with the normal
-values.
+With synthetic 1.x PCs, 2.0 PCs, and both with one upgraded PC, it also checks on InfluxDB 1.x, 2.x and 3.x that each rule
+is over its threshold for the PCs at a limit or stopped and no others, and in Grafana (on InfluxDB 1.x) that exactly those
+are pending or firing, with no rule in error. For "Collector offline" it checks only that the PCs that are off are among
+them.

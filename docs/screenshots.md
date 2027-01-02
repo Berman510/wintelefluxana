@@ -38,6 +38,7 @@ pages listed below.
 | `docs/images/setup-*.png` | The setup window; example data (`wintelefluxana.exe setup --snapshot <folder>`) | installation | done |
 | `docs/images/settings-*.png` | The settings window: General, Sensors, Dashboard | installation | done (real PC, 2.0) |
 | `docs/images/install-tour.png` | Setup, the tray menu and the Canvas overview in turn; an animated PNG made from the pictures in this table, 9 steps, 28 seconds | README | done (example data) |
+| `docs/images/phone-overview.png` | The phone overview of a made-up PC (`New-CanvasDashboard.ps1 -Phone -Preview`) | Canvas overview | done (example data) |
 | `docs/images/canvas-*.png` | The Canvas overview of a made-up PC: healthy, warnings, critical (`New-CanvasDashboard.ps1 -Preview`; readings from `tests/CanvasScenarios.psm1`) | Canvas overview | done (example data) |
 | `docs/images/tray-menu.png`, `benchmark-which-game.png` | The tray menu and the question after a benchmark; example data (`wintelefluxana.exe tray --snapshot <folder>`) | tray icon, benchmarks | done |
 | `docs/images/pc-off-region.png` | The shaded region of a PC that was off after an unexpected shutdown | dashboard guide | done (real PC, 1.x) |

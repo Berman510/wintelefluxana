@@ -73,7 +73,7 @@ release instead of a hand-kept copy (first published with 1.13.0).
    completely becomes a separate choice. When the dashboard was changed in Grafana itself, the
    customizer asks what to do with those changes before it replaces anything.
    The settings window's **Dashboard** section, which has the choice of the dashboard that opens first
-   (Canvas overview or full dashboard), then also has **Customize dashboard**, and **Restore generated defaults**. Each
+   (Canvas overview, full dashboard or phone overview), then also has **Customize dashboard**, and **Restore generated defaults**. Each
    kind of dashboard is edited in a way of its own. The list above is for the full dashboard; for the
    Canvas overview (item 7):
    - turn parts on and off, and move them;
@@ -87,8 +87,8 @@ release instead of a hand-kept copy (first published with 1.13.0).
    ([Canvas overview](canvas-dashboard.md#settings)). Still to do: the window itself, moving parts,
    values per part and thresholds.
 7. **The Canvas overview on more PCs** (2.x). Setup makes it and it opens first (2.1.1,
-   [Canvas overview](canvas-dashboard.md#opening-first)), with Grafana 11.6 or newer. Left: small screens and
-   kiosk use, real PCs with other hardware, and text alternatives.
+   [Canvas overview](canvas-dashboard.md#opening-first)), with Grafana 11.6 or newer. Phones have a [phone overview](canvas-dashboard.md#phone-overview). Left: switching to it
+   by itself (in Home Assistant), kiosk use, real PCs with other hardware, and text alternatives.
 8. **Say WTFA instead of wintelefluxana** (2.x), where people read the name: the installer and its entry in Windows' apps,
    the setup, settings and update windows, the tray, the Start menu, messages, documentation and the website.
    - The long form becomes **Windows Telemetry and Failure Analysis**. A historical note stays: WinTeleFluxAna was put

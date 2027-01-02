@@ -54,12 +54,14 @@ public sealed class SettingsFormTests
     [Fact]
     public void Every_setting_is_there_at_once_and_nothing_changed_cannot_be_applied() => Run(Remote(), async f =>
     {
-        Assert.Equal(["General", "Sensors", "Dashboard", "Database", "Grafana", "Case display", "About"], f.Tabs!.TabPages.Cast<TabPage>().Select(p => p.Text));
+        Assert.Equal(["General", "Sensors", "Dashboard", "Database", "Grafana", "About"], f.Tabs!.TabPages.Cast<TabPage>().Select(p => p.Text));
         Assert.False(f.CanApply);
         Assert.Equal("", f.MessageText);
         Assert.Equal("https://influx.example.lan:8086", On<TextBox>(f, SettingsTab.Database, "Address").Text);
         Assert.Equal("https://grafana.example.lan", On<TextBox>(f, SettingsTab.Grafana, "Address").Text);
-        Assert.True(On<RadioButton>(f, SettingsTab.CaseDisplay, "Tall").Checked);
+        Assert.True(On<CheckBox>(f, SettingsTab.Dashboard, "Case display").Checked);
+        Assert.StartsWith("Tall", On<ComboBox>(f, SettingsTab.Dashboard, "Layout of the case display").Text);
+        Assert.False(On<CheckBox>(f, SettingsTab.Dashboard, "Phone overview").Checked);
         await f.ApplyAsync(close: false);
         Assert.Empty(_engine.Requests);
         await f.ApplyAsync(close: true);      // OK
@@ -87,6 +89,21 @@ public sealed class SettingsFormTests
         Assert.Empty(_engine.Requests);
         address.Text = "https://influx.example.lan:8086";
         Assert.False(f.CanApply);
+    });
+
+    [Fact]
+    public void What_opens_first_is_one_of_the_ticked_dashboards() => Run(Remote(), f =>
+    {
+        var first = On<ComboBox>(f, SettingsTab.Dashboard, "Opens first");
+        Assert.Equal(["Canvas overview", "Full dashboard"], first.Items.Cast<string>());
+        On<CheckBox>(f, SettingsTab.Dashboard, "Phone overview").Checked = true;
+        Assert.Equal(3, first.Items.Count);
+        On<CheckBox>(f, SettingsTab.Dashboard, "Canvas overview").Checked = false;
+        Assert.Equal("Full dashboard", first.Text);
+        On<CheckBox>(f, SettingsTab.Dashboard, "Phone overview").Checked = On<CheckBox>(f, SettingsTab.Dashboard, "Full dashboard").Checked = false;
+        Assert.False(first.Enabled);
+        Assert.True(f.CanApply);
+        return Task.CompletedTask;
     });
 
     [Fact]
@@ -386,7 +403,7 @@ public sealed class SettingsFormTests
         Assert.EndsWith(" - not collected", fan.Text);
         Click(view.Tree, fan, box: true);
         Assert.False(f.CanApply);
-        Assert.Contains(All(f.Tabs.SelectedTab!).OfType<Label>(), l => l.Visible && l.Text.Contains("import the changed dashboard.json"));
+        Assert.Contains(All(f.Tabs.SelectedTab!).OfType<Label>(), l => l.Visible && l.Text.Contains("import the changed dashboards"));
         f.Tabs.SelectedIndex = (int)SettingsTab.Sensors;
         View(f, "Choices").AllButton.PerformClick();
         f.Tabs.SelectedIndex = (int)SettingsTab.Dashboard;
@@ -436,7 +453,7 @@ public sealed class SettingsFormTests
         Run(Remote(), f =>
         {
             f.Tabs!.SelectedIndex = (int)SettingsTab.Dashboard;
-            var open = On<ComboBox>(f, SettingsTab.Dashboard, "Open");
+            var open = On<ComboBox>(f, SettingsTab.Dashboard, "Opens first");
             Assert.True(open.Visible);
             Assert.StartsWith("Canvas overview", open.Text);
             open.SelectedIndex = 1;
@@ -446,7 +463,8 @@ public sealed class SettingsFormTests
         Run(Remote(source: ""), f =>
         {
             f.Tabs!.SelectedIndex = (int)SettingsTab.Dashboard;
-            Assert.False(On<ComboBox>(f, SettingsTab.Dashboard, "Open").Visible);
+            Assert.False(On<ComboBox>(f, SettingsTab.Dashboard, "Opens first").Enabled);
+            Assert.False(On<CheckBox>(f, SettingsTab.Dashboard, "Canvas overview").Visible);
             return Task.CompletedTask;
         });
     }
@@ -620,7 +638,7 @@ public sealed class SettingsFormTests
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
             Assert.True(thread.Join(TimeSpan.FromMinutes(2)));
-            Assert.Equal(53, Directory.GetFiles(folder, "*.png").Length);
+            Assert.Equal(56, Directory.GetFiles(folder, "*.png").Length);
             Assert.All(Directory.GetFiles(folder), p => Assert.True(new FileInfo(p).Length > 5000));
         }
         finally { Directory.Delete(folder, recursive: true); }

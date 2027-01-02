@@ -3,15 +3,15 @@
 # (-OutputDir) can be a user's: it gets copies, without credentials, and nothing is read back from it.
 # Needs Wtf.Common.psm1 (Write-AtomicBytes) and Uninstall.psm1 (Test-PathWithin).
 
-$script:GeneratedNames = @('hardware-profile.json', 'telegraf.conf', 'dashboard.json', 'overview.json', 'case-display.json', 'canvas.json', 'sensor-choices.json', 'dashboard-catalog.json')
-$script:OptionalNames = @('overview.json', 'case-display.json', 'canvas.json')      # not made for every install: an earlier run's is removed
+$script:GeneratedNames = @('hardware-profile.json', 'telegraf.conf', 'dashboard.json', 'overview.json', 'case-display.json', 'canvas.json', 'phone.json', 'sensor-choices.json', 'dashboard-catalog.json')
+$script:OptionalNames = @('dashboard.json', 'overview.json', 'case-display.json', 'canvas.json', 'phone.json')      # not made for every install: an earlier run's is removed
 
 function Get-GeneratedFileName { <# The names of the generated files. #> $script:GeneratedNames }
 
 function Publish-GeneratedFile {
     <#
     Copies the generated files of the folder From to the folder To, each replaced as a whole. A link with such a name in To is
-    replaced, not followed. An overview or case display that was not made this time is removed from To.
+    replaced, not followed. A dashboard that was not made this time is removed from To.
     #>
     param([Parameter(Mandatory)][string]$From, [Parameter(Mandatory)][string]$To)
     if ([IO.Path]::GetFullPath($From).TrimEnd('\') -ieq [IO.Path]::GetFullPath($To).TrimEnd('\')) { return }

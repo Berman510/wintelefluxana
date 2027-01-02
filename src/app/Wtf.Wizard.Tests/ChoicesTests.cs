@@ -231,7 +231,7 @@ public sealed class ChoicesTests
     public void Without_a_grafana_to_send_to_the_file_has_to_be_imported()
     {
         Assert.Null(Settings().ImportNote);
-        Assert.Contains("dashboard.json", Settings(token: false).ImportNote);
+        Assert.Contains("import the changed dashboards", Settings(token: false).ImportNote);
     }
 
     // ---- starting with Windows

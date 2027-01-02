@@ -60,6 +60,8 @@ internal static class SettingsSnapshots
         Shot("dashboard-panels-empty", Remote(), SettingsTab.Dashboard, null, f => Open(f, "HiddenPanels", 6));
         Shot("dashboard-sensors", Remote(token: false), SettingsTab.Dashboard, null, f => { ((RadioButton)f.Field("ShowSensors")).Checked = true; Open(f, "HiddenSensors", 0); });
         Shot("dashboard-sensors-not-collected", Remote(), SettingsTab.Dashboard, null, f => { ((RadioButton)f.Field("ShowSensors")).Checked = true; Open(f, "HiddenSensors", 13); });
+        Shot("dashboard-changed", Remote(), SettingsTab.Dashboard, m => { m.Edited.SetMakes(SetupModel.Phone, true); m.Edited.SetMakes(SetupModel.Case, false); m.Edited.SetMakes(SetupModel.AllPCs, false); });
+        Shot("dashboard-none", Local(), SettingsTab.Dashboard, m => { foreach (var d in SetupModel.AllDashboards) m.Edited.SetMakes(d, false); });
         Shot("dashboard-1x", Remote(source: ""), SettingsTab.Dashboard);
         Shot("database", Remote(), SettingsTab.Database);
         Shot("database-2", Remote(localStack: true), SettingsTab.Database, m => m.Edited.InfluxMajor = 2);
@@ -71,7 +73,6 @@ internal static class SettingsSnapshots
         Shot("grafana-refused", Remote(), SettingsTab.Grafana, null, f => { ((Snapshots.SampleEngine)f.Engine).Result = SetupResult.Failed(2, "Grafana at https://grafana.example.lan did not accept the token."); f.Press("TestGrafana"); });
         Shot("grafana-local", Local(), SettingsTab.Grafana);
         Shot("grafana-local-new-password", Snapshots.Sample(installed: "local", source: SetupModel.Hwinfo, collector: "signed", change: d => d["grafanaExists"] = false), SettingsTab.Grafana, m => m.Edited.GrafanaAnonymous = false);
-        Shot("case-display", Remote(), SettingsTab.CaseDisplay);
         Shot("about", Remote(), SettingsTab.About);
         Shot("administrators-only", Snapshots.Sample(elevated: false, locked: true), SettingsTab.General);
         Shot("not-installed", Snapshots.Sample(), SettingsTab.General);
@@ -89,6 +90,18 @@ internal static class SettingsSnapshots
             Shot($"scaled-{dpi * 100 / 96}-sensors-open", Remote(), SettingsTab.Sensors, null, f => Open(f, "Choices", 0), dpi: dpi);
             Shot($"scaled-{dpi * 100 / 96}-dashboard", Remote(), SettingsTab.Dashboard, null, f => Open(f, "HiddenPanels", 1), dpi: dpi);
             Shot($"scaled-{dpi * 100 / 96}-grafana", Remote(), SettingsTab.Grafana, dpi: dpi);
+        }
+        using (var list = new MetricsForm(SampleCatalog.Metrics()) { StartPosition = FormStartPosition.Manual, Location = new(-20000, -20000) })
+        {
+            list.Show();
+            list.Search.Text = "gpu 0 temp";
+            Application.DoEvents();
+            using var picture = WindowPicture.Of(list);
+            picture.Save(Path.Combine(folder, $"{++number:00}-metrics.png"), ImageFormat.Png);
+            Snapshots.ChangeDpi(list, 192);
+            Application.DoEvents();
+            using var scaled = WindowPicture.Of(list);
+            scaled.Save(Path.Combine(folder, $"{++number:00}-metrics-scaled-200.png"), ImageFormat.Png);
         }
         Shot("small-general", Remote(), SettingsTab.General, size: new Size(480, 380));
         Shot("small-sensors", Remote(), SettingsTab.Sensors, size: new Size(480, 380));

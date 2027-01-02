@@ -87,14 +87,22 @@ internal static class Wording
     public static string HwinfoChanges(HwinfoState h) =>
         h.Changes.Count > 0 ? $"Setup changes these HWiNFO settings (a backup is kept): {string.Join("; ", h.Changes)}. Then it starts HWiNFO." : "Setup starts it.";
 
-    public static string FirstDashboard(string which) => which == SetupModel.FullDashboard ? "Full dashboard" : "Canvas overview";
+    public const string NoDashboard = "With none ticked, readings still go to InfluxDB, and you can add dashboards later.";
+
+    public static (string Title, string Description) Dashboard(string which) => which switch
+    {
+        SetupModel.Canvas => ("Canvas overview", "this PC as a picture"),
+        SetupModel.FullDashboard => ("Full dashboard", "every reading and its history"),
+        SetupModel.Phone => ("Phone overview", "the most important readings in one column"),
+        SetupModel.AllPCs => ("All PCs", "every PC that sends to the same database, side by side"),
+        _ => ("Case display", "large tiles for a small screen in or next to the case"),
+    };
 
     public static (string Title, string Description) CaseDisplay(string shape) => shape switch
     {
         "Wide" => ("Wide", "one row of large tiles: bar screens such as 1920x480"),
         "Tall" => ("Tall", "one column: the same screens mounted upright"),
-        "Small" => ("Small", "two rows: 800x480 / 1024x600 panels, tablets"),
-        _ => ("None", "only the full dashboard"),
+        _ => ("Small", "two rows: 800x480 / 1024x600 panels, tablets"),
     };
 
     /// <summary>The heading and the explanation of how a run ended.</summary>

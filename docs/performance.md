@@ -2,6 +2,10 @@
 
 [Back to the README](../README.md)
 
+**In short** (one PC, measured on 2026-12-08 with 1.x, InfluxDB and Grafana on the same PC): wintelefluxana's own
+processes used about 0.08% of the CPU and about 460 MB of memory. HWiNFO used more CPU than all of them together. The effect on
+game frame rates has not been measured.
+
 > [!NOTE]
 > The tables here are measurements of 1.x, with the HWiNFO plugin that sends every reading every second. 2.0 sends them every 10
 > seconds through its own collector; it has not been measured over a long run yet. The tray's memory use is in
@@ -64,11 +68,14 @@ The event log input is event-driven: it costs nothing until an event arrives.
 
 ## How to measure
 
-1. Let the PC settle for 10 minutes after boot with HWiNFO and the service running.
-2. Record for 10 minutes idle, then 10 minutes in a repeatable game benchmark:
+1. Let the PC settle for 10 minutes after boot with the service running (and HWiNFO, if it is your sensor source).
+2. Record for 10 minutes idle, then 10 minutes in a repeatable game benchmark. The command is for 2.0 with HWiNFO.
+   Change the first line to the processes that run on your PC: without HWiNFO remove `HWiNFO64`; add `PresentMon` for
+   game readings with LibreHardwareMonitor; add `influxd` and `grafana` for `-Local`. On the 1.x plugin use
+   `hwinfo-telegraf-plugin` in place of `Wtf.Collector`.
 
    ```powershell
-   $p = 'telegraf', 'hwinfo-telegraf-plugin', 'HWiNFO64'
+   $p = 'telegraf', 'Wtf.Collector', 'HWiNFO64'
    Get-Counter -Counter ($p | ForEach-Object { "\Process($_)\% Processor Time"; "\Process($_)\Working Set - Private" }) `
        -SampleInterval 5 -MaxSamples 120 | Export-Counter -Path .\overhead.blg
    ```
@@ -76,6 +83,6 @@ The event log input is event-driven: it costs nothing until an event arrives.
    Divide `% Processor Time` by the number of logical processors to get "% of the whole CPU".
 3. Whether collection changes frame rates: follow the [gaming overhead protocol](overhead-protocol.md) (an independent frame capture, alternated runs with and without each part, warm-up and shader compilation accounted for). It has not been run yet, so no FPS impact, or absence of one, is claimed here.
 4. Buffer memory: stop InfluxDB (or block it with the firewall) for 5 minutes and watch Telegraf's private working set grow; the **Output buffer fill** panel shows how full the buffer is. Record working set at 0% and at the maximum fill reached.
-5. Note: Windows and HWiNFO versions, HWiNFO polling period, `-HwinfoInterval`, number of HWiNFO readings (`hardware-profile.json`), `-DiskBuffer`.
+5. Note: the wintelefluxana version, Windows and HWiNFO versions, HWiNFO polling period, `-Interval` (and `-HwinfoInterval` with the 1.x plugin), number of readings (`hardware-profile.json`), `-DiskBuffer`.
 
 Report numbers as measured on that hardware, not as general guarantees.
