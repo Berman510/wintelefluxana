@@ -528,7 +528,7 @@ show an always-on view of the PC. Released in 1.3.0; the proposal as written on 
 
 ### Linux support
 
-Status: planned for 2.x ([2.0 plan](#phases), phase 8); not researched yet. Linux gaming PCs (regular distros) and immutable ones such as
+Status: planned for 2.x ([2.0 plan](#phases), phase 8); first prototype on SteamOS on 2027-01-01 ([results](linux-spike.md)). Linux gaming PCs (regular distros) and immutable ones such as
 SteamOS (Steam Deck, Steam Machines, Bazzite) could send to the same InfluxDB and dashboards.
 
 Decided: **first targets are SteamOS, CachyOS and Bazzite** (x86-64). They shape the first Linux packages:

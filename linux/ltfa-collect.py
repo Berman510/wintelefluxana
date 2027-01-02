@@ -249,6 +249,15 @@ class Collector:
             if node in blocks:
                 for op, v, label in (("read", blocks[node][0], "Read Rate"), ("write", blocks[node][1], "Write Rate")):
                     add("drive_rate", "bytes_per_second", self.rate((drive, op), v, now), label, op=op)
+            sizes = {}                                     # each mounted file system of the drive once (/opt and others are binds)
+            for l in text("/proc/self/mounts").splitlines():
+                dev, mount = l.split()[:2]
+                if dev.startswith(f"/dev/{node}p") and dev not in sizes:
+                    v = os.statvfs(mount.replace("\\040", " "))
+                    sizes[dev] = ((v.f_blocks - v.f_bfree) * v.f_frsize, v.f_blocks * v.f_frsize)
+            total = sum(t for _, t in sizes.values())
+            if total:
+                add("drive_used_space", "percent", 100 * sum(u for u, _ in sizes.values()) / total, "Used Space")
             path = f"{ROOT_DIR}/{os.path.basename(ctrl)}.json"
             if not os.path.exists(path) or time.time() - os.path.getmtime(path) > SMART_MAX_AGE:
                 continue

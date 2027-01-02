@@ -6,10 +6,14 @@ Steel Legend WiFi, kernel 7.3 from Valve). CachyOS, Bazzite, NVIDIA, Intel and t
 
 ## Result
 
-`ltfa-collect.py` reads the kernel's sensors and writes the [2.x data model](data-model.md) with `source=kernel`: 106
+`ltfa-collect.py` reads the kernel's sensors and writes the [2.x data model](data-model.md) with `source=kernel`: 107
 readings a gather. It also writes a sensor scan, from which `New-SensorProfile` and `New-SensorDashboard.ps1` made the
 dashboard; the only change they needed was to allow the source name. 42 of the 55 panels worked as they were.
 Collector and Telegraf together: about 0.2% of one core and 69 MB (three minutes, idle PC).
+
+The [Canvas overview](canvas-dashboard.md) is made from the same profile and needed less: its uptime and coverage queries,
+three labels, and PCIe errors in place of WHEA. GPU driver faults and crashes read "Not known", because nothing reads the
+journal yet.
 
 ## What needs root
 
@@ -42,6 +46,9 @@ Collector and Telegraf together: about 0.2% of one core and 69 MB (three minutes
 - Board inputs `vin0` and so on are raw: which rail each is, and its divider, differ per board. So no 12 V or 5 V here.
 - Frequencies are the kernel's (`scaling_cur_freq`), not HWiNFO's effective clocks.
 - The integrated GPU's `PPT` reads 0.03 to 0.08 W when idle: not believable as its power; to check under load.
+
+- A dashboard with a datasource dropdown shows "No data" everywhere when another datasource is selected. The spike's have a
+  fixed one.
 
 ## What the generator needs for Linux
 

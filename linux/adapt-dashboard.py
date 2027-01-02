@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """LTFA spike: a dashboard made by New-SensorDashboard.ps1, with its Windows-only queries replaced or removed.
 
-  adapt-dashboard.py IN OUT --host NAME
+  adapt-dashboard.py IN OUT --host NAME --datasource-uid UID [--canvas]
 
 What this has to do is the list of what the generator needs for Linux (docs/linux-spike.md).
 """
@@ -36,12 +36,44 @@ REPLACE = {
 REMOVE = {103, 105, 1103, 801, 802, 803}       # event log, link speed, annotations and benchmarks: no Linux source yet
 
 
+def save(d, a):
+    # One fixed datasource: with a dropdown, a browser tab opened before the datasource existed falls back to another
+    # one, and every panel says "No data".
+    d["templating"]["list"] = [v for v in d["templating"]["list"] if v["name"] != "ds"]
+    d = json.loads(json.dumps(d).replace("${ds}", a.datasource_uid))
+    with open(a.dst, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(d, f, indent=2)
+
+
+AER_ALL = ('SELECT sum("s") FROM (SELECT spread("value") AS "s" FROM "wtf_sensor" WHERE "reading" =~ /^pcie_aer_/ AND '
+           + H + ' GROUP BY "reading", "gpuIndex")')
+
+
+def canvas(d):
+    """The canvas overview: events stay "Not known" (nothing reads the journal yet), PCIe errors take the place of WHEA."""
+    for p in d["panels"]:
+        for t in (t for t in p.get("targets", []) if "query" in t):
+            t["query"] = t["query"].replace('"System_Up_Time"', '"uptime"').replace('"win_system"', '"system"')
+            if t["refId"] == "EVENT_WHEA":
+                t["query"] = AER_ALL
+    text = json.dumps(d)
+    for old, new in (("Hardware errors (WHEA)", "PCIe errors (AER)"), ('"HWiNFO"', '"Linux kernel"'), ('"WTFA"', '"LTFA"')):
+        text = text.replace(old, new)
+    return json.loads(text)
+
+
 def main():
     a = argparse.ArgumentParser()
-    a.add_argument("src"), a.add_argument("dst"), a.add_argument("--host", required=True)
+    a.add_argument("src"), a.add_argument("dst"), a.add_argument("--host", required=True), a.add_argument("--datasource-uid", required=True), a.add_argument("--canvas", action="store_true")
     a = a.parse_args()
     with open(a.src, encoding="utf-8-sig") as f:
         d = json.load(f)
+    if a.canvas:
+        d = canvas(d)
+        d["annotations"]["list"] = [x for x in d["annotations"]["list"] if x.get("builtIn")]
+        d.update(tags=["ltfa-spike"], version=0)
+        save(d, a)
+        return
     removed = []
 
     def panel(p):
@@ -100,8 +132,7 @@ def main():
     d.update(title=f"LTFA spike: {a.host} (SteamOS)", uid=f"ltfa-spike-{a.host}", tags=["ltfa-spike"], links=[], version=0,
              description="Experimental: Linux kernel sensors through WTFA's 2.x data model and dashboard generator.")
     d["time"] = {"from": "now-30m", "to": "now"}
-    with open(a.dst, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(d, f, indent=2)
+    save(d, a)
     left = [p["title"] for r in rows for p in [r] + r.get("panels", []) for t in p.get("targets", []) if '"win_' in t["query"] or "nvidia_smi" in t["query"]]
     print("removed:", "; ".join(removed), "\nstill Windows-only:", left or "none")
 
