@@ -96,7 +96,8 @@ Side menu: a Decky plugin was ruled out, because Decky's store does not take mos
      is noticed. It still takes no commands.
    - A shareable export is checked for this PC's own names, addresses, serial numbers and credentials before it is saved, as on Windows,
      with a list made for Linux. If the check cannot run, nothing is saved.
-     Serial numbers of the board and the system are readable by root only: LTFA never reads them, so they are not in the list.
+     Serial numbers of the board and the system are readable by root only. The root step uses them once, to make the hardware mark of
+     [PC-IDENTITY.md](PC-IDENTITY.md), and neither stores nor passes them on, so they are not in the list.
    - An export has no incident report yet, and its README says that system events were not recorded, not that there were none. Memory and
      uptime, which Linux takes from Telegraf, are added to its measurements.
    - "Around a crash" comes with the journal events, in a later release.

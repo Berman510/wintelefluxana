@@ -69,6 +69,13 @@ On the PC: program `~/.local/share/ltfa/app/<version>` with the link `current`, 
 
 Tasks 1, 2, 3 and 4 do not depend on each other. 5 needs 2 and 3; 6 needs 1 to 5; 7 needs 6; 8 needs 6.
 
+## Open before the first install on a real PC
+
+- [ ] **Repairing the root part takes nothing from the user's folder.** When one is installed, a repair of the same version goes through
+  `/opt/ltfa/update` too, which downloads and checks the release itself; only `--package` (a file the person names) is the exception. A first
+  install has to trust the package the person started, as any installer does: a program that could change that package could change the
+  command behind the password prompt as well. Test: a changed file in the program folder never reaches `/opt/ltfa` in a repair.
+
 ## Review focus
 
 - A PC without a password for `sudo`, as SteamOS comes: setup must not end half done.
