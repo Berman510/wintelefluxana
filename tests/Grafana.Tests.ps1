@@ -158,6 +158,25 @@ Describe 'Test-GrafanaConnection' {
         $t.Ok | Should -BeFalse
         $t.Problems[0] | Should -BeLike '*did not accept the token (invalid API key)*'
     }
+    It 'accepts an Editor of a Grafana without folders, who gets dashboards:write with the folder it makes' {
+        # What Grafana 13.4.1 lists for one.
+        $r = $script:Healthy.Clone(); $r['GET /api/access-control/user/permissions'] = @{ Status = 200; Body = @{ 'dashboards:create' = @('folders:uid:general'); 'folders:create' = @('folders:uid:general'); 'folders:read' = @('folders:uid:general') } }
+        New-FakeGrafana $r
+        $t = Test-GrafanaConnection (New-TestConnection)
+        $t.CanWrite | Should -BeTrue
+        $t.Ok | Should -BeTrue
+        $t.CanShare | Should -BeFalse
+    }
+    It 'refuses an account that has only <Has>' -ForEach @(
+        @{ Has = 'dashboards:create' }, @{ Has = 'dashboards:write' }, @{ Has = 'folders:create' }, @{ Has = 'dashboards:write and folders:create' }
+    ) {
+        $body = @{}; foreach ($name in $Has -split ' and ') { $body[$name] = @('folders:*') }
+        $r = $script:Healthy.Clone(); $r['GET /api/access-control/user/permissions'] = @{ Status = 200; Body = $body }
+        New-FakeGrafana $r
+        $t = Test-GrafanaConnection (New-TestConnection)
+        $t.CanWrite | Should -BeFalse
+        $t.Ok | Should -BeFalse
+    }
     It 'names a missing dashboard permission (Viewer)' {
         $r = $script:Healthy.Clone(); $r['GET /api/access-control/user/permissions'] = @{ Status = 200; Body = @{ 'dashboards:read' = @('dashboards:*') } }
         New-FakeGrafana $r

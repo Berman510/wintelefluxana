@@ -5,7 +5,12 @@ BeforeDiscovery {
             foreach ($f in @{ Fail = 'grafana-download'; Error = '*SHA-256 mismatch*' }, @{ Fail = 'grafana-in-use'; Error = '*denied*' }, @{ Fail = 'influx-silent'; Error = 'InfluxDB did not start*' },
                 @{ Fail = 'influx-grant'; Error = 'injected*' }, @{ Fail = 'grafana-register'; Error = 'injected*' }, @{ Fail = 'grafana-silent'; Error = 'Grafana did not start*' }) {
                 if ($f.Fail -ne 'grafana-in-use' -or $start -eq 'an install') { @{ Name = "rollback: $($f.Fail) over $start"; Expected = $f.Error } }
-            } })
+            } }
+        # The new InfluxDB was not only setup's before it had its accounts.
+        foreach ($f in @{ Fail = 'influx-second-admin'; Found = 'administrator someone' }, @{ Fail = 'influx-own-name'; Found = 'administrator telegraf' }, @{ Fail = 'influx-second-account'; Found = 'account someone' }, @{ Fail = 'influx-database'; Found = 'database pcmetrics' }) {
+            @{ Name = "rollback: $($f.Fail) over nothing"; Expected = "*not used*$($f.Found)*" }
+        }
+        @{ Name = 'rollback: influx-not-first over nothing'; Expected = 'The first account of the new InfluxDB could not be made*' })
 }
 BeforeAll {
     $script:Repo = Split-Path -Parent $PSScriptRoot
@@ -43,7 +48,36 @@ Describe 'Installing the local InfluxDB and Grafana (the real script against dou
         $x.Tasks | Should -Be @('wtf-double Grafana Running', 'wtf-double InfluxDB Running')
         $x.Unsafe | Should -BeNullOrEmpty
         $x.Leftovers | Should -BeNullOrEmpty
-        $x.PasswordLeft | Should -BeFalse
+        $x.PasswordLeft | Should -BeFalse; $x.Marker | Should -BeFalse
+        $x.Accounts | Should -Be @('wtf_admin True', 'telegraf False', 'grafana False'); $x.Databases | Should -Be 'pcmetrics'
+    }
+    It 'refuses a second administrator again on the next run, when a rollback leaves the accounts' {
+        $x = Get-Result 'second administrator over old data'
+        $x.Accounts | Should -Contain 'someone True' -Because 'they belong to data that was there before'
+        $x.MarkerProblem | Should -BeNullOrEmpty
+        foreach ($r in $x, $x.Again) {
+            $r.Error | Should -BeLike '*not used*the administrator someone*move that folder away*'
+            $r.Error | Should -Not -BeLike '*Run setup again. If*' -Because 'that alone does not help here'
+        }
+    }
+    It 'accepts the accounts once the check has passed, and then also an administrator its owner adds' {
+        $x = Get-Result 'second administrator over old data'
+        $x.Cleared.Error | Should -BeNullOrEmpty; $x.Marker | Should -BeFalse
+        $x.OwnAdmin.Error | Should -BeNullOrEmpty
+    }
+    It 'still knows on the next run that the InfluxDB was new' {
+        $x = Get-Result 'an unfinished first run'
+        $x.Error | Should -BeLike '*not used*the database pcmetrics*'
+        $x.Again.Error | Should -BeNullOrEmpty; $x.Marker | Should -BeFalse
+    }
+    It 'checks the accounts on the next run when InfluxDB did not answer while the first was made' {
+        $x = Get-Result 'no answer to the first account'
+        $x.Error | Should -BeLike '*timed out*'; $x.Again.Error | Should -BeLike '*not used*the administrator someone*'
+    }
+    It 'does not check accounts that setup did not make: the accounts file was missing for one run' {
+        $x = Get-Result 'accounts file restored'
+        $x.Error | Should -BeLike 'InfluxDB already has accounts that*'; $x.Marker | Should -BeFalse
+        $x.Again.Error | Should -BeNullOrEmpty
     }
     It 'keeps both on the next run, although they have written data since' {
         $x = (Get-Result 'fresh').Again
@@ -225,6 +259,20 @@ Describe 'A rollback that cannot check what it would start' {
             Should -Invoke -ModuleName LocalStack Disable-ScheduledTask -Times 1 -Exactly
             Should -Invoke -ModuleName LocalStack Start-ScheduledTask -Times 0 -Exactly
         } finally { Remove-Item -LiteralPath $r -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+Describe 'Get-FirstStartProblem: the accounts of an InfluxDB that had none' {
+    It '<Why>: <Found>' -ForEach @(
+        @{ Why = 'a new one with setup''s accounts'; User = 'wtf_admin', 'telegraf', 'grafana'; Admin = $true, $false, $false; New = $true; Found = $null }
+        @{ Why = 'an older one whose accounts are its owner''s'; User = 'wtf_admin', 'mine', 'telegraf', 'grafana'; Admin = $true, $false, $false, $false; Database = 'pcmetrics', 'mine'; New = $false; Found = $null }
+        @{ Why = 'a new one with another account'; User = 'wtf_admin', 'x', 'telegraf', 'grafana'; Admin = $true, $false, $false, $false; New = $true; Found = 'the account x' }
+        @{ Why = 'an older one with another administrator'; User = 'x', 'wtf_admin', 'telegraf', 'grafana'; Admin = $true, $true, $false, $false; New = $false; Found = 'the administrator x' }
+        @{ Why = 'an administrator with a name of setup''s'; User = 'wtf_admin', 'telegraf', 'grafana'; Admin = $true, $false, $true; New = $false; Found = 'the administrator grafana' }
+        @{ Why = 'setup''s name in capitals'; User = 'wtf_admin', 'WTF_ADMIN'; Admin = $true, $true; New = $false; Found = 'the administrator WTF_ADMIN' }
+        @{ Why = 'a new one with a database'; User = 'wtf_admin', 'telegraf', 'grafana'; Admin = $true, $false, $false; Database = @('pcmetrics'); New = $true; Found = 'the database pcmetrics' }
+    ) {
+        Get-FirstStartProblem -User $User -Admin $Admin -Database @($Database | Where-Object { $_ }) -NewServer:$New | Should -Be $Found
     }
 }
 

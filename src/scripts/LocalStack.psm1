@@ -15,11 +15,12 @@ $script:RecordName = 'wintelefluxana-files.txt'
 $script:RecordFormat = 'wintelefluxana-files 1'
 # What an install and the two programs make at the top of their data folders.
 $script:DataNames = @{
-    Influx  = 'influxdb.conf', 'credentials.json', 'meta', 'data', 'wal'
+    Influx  = 'influxdb.conf', 'credentials.json', 'accounts-not-checked.txt', 'meta', 'data', 'wal'
     Grafana = 'grafana.ini', 'wintelefluxana-token.txt', 'admin-password.txt', 'data', 'logs', 'plugins', 'provisioning', 'dashboards'
 }
-# Accounts and tokens belong to the database they were made in: they stay as long as it does.
-$script:DataSecrets = @{ Influx = @{ In = 'meta'; Names = @('credentials.json') }; Grafana = @{ In = 'data'; Names = @('wintelefluxana-token.txt', 'admin-password.txt') } }
+# Accounts and tokens belong to the database they were made in: they stay as long as it does, and so does the note that the
+# accounts are not checked yet (Install-LocalStack.ps1).
+$script:DataSecrets = @{ Influx = @{ In = 'meta'; Names = @('credentials.json', 'accounts-not-checked.txt') }; Grafana = @{ In = 'data'; Names = @('wintelefluxana-token.txt', 'admin-password.txt') } }
 
 function Get-StackTask([string]$Name) {
     # Only in Task Scheduler's root folder, where the installer registers them.
@@ -498,6 +499,19 @@ function Read-StackCredential {
     [pscustomobject]$out
 }
 
+function Get-FirstStartProblem {
+    <#
+    Called when setup has made the first accounts of an InfluxDB (in this run, or in one that could not check them): what
+    is in there that setup did not make, or $null.
+    That is another administrator, and in a new one also any other account and any database.
+    #>
+    param([string[]]$User = @(), [bool[]]$Admin = @(), [string[]]$Database = @(), [switch]$NewServer)
+    for ($i = 0; $i -lt $User.Count; $i++) { if ($Admin[$i] -and $User[$i] -cne 'wtf_admin') { return "the administrator $($User[$i])" } }
+    if (-not $NewServer) { return $null }
+    foreach ($u in $User) { if ($u -cnotin 'wtf_admin', 'telegraf', 'grafana') { return "the account $u" } }
+    if ($Database.Count) { return "the database $($Database[0])" }
+}
+
 function Remove-LocalStack {
     <#
     Removes a local InfluxDB and Grafana that are no longer used (an install moved to a remote
@@ -531,4 +545,4 @@ function Remove-LocalStack {
 
 Export-ModuleMember -Function Stop-StackTask, Get-StackTask, Get-StackTaskProblem, New-LocalStackTransaction, Save-StackConfigBackup, Undo-LocalStack, Complete-LocalStack, Remove-LocalStack,
     Find-StackAclProblem, Get-StackTrustProblem, Get-StackFolderProblem, Get-StackProgramProblem, Write-StackProgramRecord, New-StackStagingDirectory, Set-NewFileOwner, Install-StackProgram,
-    Restore-InterruptedStackProgram, Get-StackDataProblem, Get-StackStartProblem, Read-StackCredential
+    Restore-InterruptedStackProgram, Get-StackDataProblem, Get-StackStartProblem, Read-StackCredential, Get-FirstStartProblem

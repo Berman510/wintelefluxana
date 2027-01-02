@@ -408,7 +408,11 @@ run or read:
 - **Starting:** programs and data are checked again right before each of the two is started, also in
   a rollback. What does not pass is not started, and its task is disabled.
 - **Accounts:** InfluxDB's accounts (`influxdb\credentials.json`) are used only if they have the names
-  and the kind of passwords that the installer makes.
+  and the kind of passwords that the installer makes. When it makes the first accounts of an InfluxDB, it
+  then checks that there is no other administrator, and in a new InfluxDB also no other account and no
+  database. If there is, the install stops and is rolled back. Until this check has passed once, the file
+  `influxdb\accounts-not-checked.txt` is there, and every run does the check
+  ([how to go on](troubleshooting.md#setup-does-not-use-influxdb-because-of-an-account-in-it)).
 - **Tasks:** a scheduled task with one of our names is stopped, replaced or removed only if it runs
   our program as SYSTEM. Otherwise the installer stops before it changes anything.
 

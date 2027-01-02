@@ -292,8 +292,10 @@ function Resolve-GrafanaRoot {
             @{ Status = [int]$resp.StatusCode; Location = $loc; Body = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult() }
         }.GetNewClosure()
     }
-    # A pasted dashboard or page link is fine too: start from its site, without /d/..., a query or a fragment.
-    $root = ([uri](Protect-Url $Url)).GetLeftPart([UriPartial]::Path) -replace '/(d|d-solo|dashboards|login)(/.*)?$', ''
+    # A pasted dashboard or page link is fine too: start from its site, without /d/..., a query or a fragment. Only the path is
+    # looked at: a host may be called login, too.
+    $site = [uri](Protect-Url $Url)
+    $root = $site.GetLeftPart([UriPartial]::Authority) + ($site.AbsolutePath -replace '/(d|d-solo|dashboards|login)(/.*)?$', '')
     $root = $given = $root.TrimEnd('/')
     $elsewhere = $null
     try {

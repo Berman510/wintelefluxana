@@ -60,7 +60,7 @@ the list of `Invoke-Setup.ps1`.
 |---|---|---|
 | `.\tests\Invoke-Tests.ps1 -Analyze` | Unit tests (Pester 5) and PSScriptAnalyzer | Pester 5.5+, PSScriptAnalyzer; `telegraf.exe` for the Telegraf-backed tests (`$env:WTF_TELEGRAF`) |
 | `dotnet test src\app\Wtf.slnx` | The 2.0 app's build and unit tests (xUnit) | The .NET 10 SDK (`src/app/global.json`) |
-| `.\tests\Invoke-Integration.ps1` | Temporary InfluxDB 1.x/2.x/3.x and Grafana: every dashboard query and alert rule, the scripts that read InfluxDB, alert evaluation | Internet for the pinned downloads, or `$env:WTF_DOWNLOAD_CACHE` |
+| `.\tests\Invoke-Integration.ps1` | Temporary InfluxDB 1.x/2.x/3.x and Grafana: every dashboard query and alert rule, the scripts that read InfluxDB, alert evaluation. Its steps have an empty `ProgramData` folder of their own, so a WTFA installed on the same PC is never read | Internet for the pinned downloads, or `$env:WTF_DOWNLOAD_CACHE`; elevated for the diagnostics export |
 | `.\tests\Invoke-Lifecycle.ps1` | Real install, rollback, upgrade and uninstall of the service | An elevated, throw-away machine; runs in CI |
 | `.\tests\Invoke-MsiLifecycle.ps1` | Two test versions of the Windows Installer package really installed, upgraded, repaired, failed and uninstalled with a collector, and the take-over of a published release | An elevated, throw-away machine with the .NET SDK; runs in CI |
 | `.\tests\Invoke-LocalStackTest.ps1` | Real download, start and rollback of the `-Local` InfluxDB and Grafana (own folders, ports 18086/13000, own task names) | An elevated machine; runs in CI. Here: `-AllowOnThisMachine` |

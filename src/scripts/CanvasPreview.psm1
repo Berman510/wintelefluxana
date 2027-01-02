@@ -200,7 +200,8 @@ function Get-CanvasPreviewValue {
     foreach ($x in @('gpu thermal limit', '^(performance_limit|throttle_reason)_thermal$'), @('gpu power limit', '^(performance_limit|throttle_reason)_power$')) {
         if ($Field -cnotcontains $x[0]) { continue }
         # The power limit is in no check, and no reading on the canvas: asked for by its name.
-        $flags = @(foreach ($u in 'count', 'none') { (SR gpu $u ($x[1].Trim('^$'))).Shown } ) | Where-Object { $_ -and $_.Tags['gpuIndex'] -eq "$primary" }
+        $flags = @(foreach ($u in 'count', 'none') { (SR gpu $u ($x[1].Trim('^$'))).Shown | Where-Object { $_ -and $_.Tags['gpuIndex'] -eq "$primary" } })
+        if (-not $flags.Count) { continue }
         $s = Get-CanvasSample -Item $flags -Scene $Scene -PrimaryGpu $primary; $v = @($flags | ForEach-Object { $s[$_.Id] } | Where-Object { $null -ne $_ })
         if ($v.Count) { & $set $x[0] ($v | Measure-Object -Maximum).Maximum }
     }

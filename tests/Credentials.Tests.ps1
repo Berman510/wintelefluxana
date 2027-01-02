@@ -259,6 +259,56 @@ Describe 'Connect-WtfInflux and the installed credential' {
     }
 }
 
+Describe 'The integration test on a PC with WTFA installed' {
+    BeforeAll {
+        # A made-up install in a ProgramData folder of its own. Its server is the one the steps ask, so its sign-in would fit.
+        $script:Server = Start-MockServer (New-InfluxAnswer)
+        $script:Installed = Join-Path $TestDrive 'installed'; $data = Join-Path $script:Installed 'wintelefluxana'
+        $null = New-Item -ItemType Directory -Path $data
+        $null = Write-InstalledConfig $data $script:Server.Url
+        @{ schemaVersion = 1; product = 'wintelefluxana'; version = '2.0.0'; mode = 'remote'; paths = @{ dataDir = $data }; settings = @{ influxUrl = $script:Server.Url; username = 'telegraf' } } |
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $data 'install-manifest.json') -Encoding UTF8
+        $script:RealProgramData = $env:ProgramData
+        $script:Text = [IO.File]::ReadAllText((Join-Path $script:Repo 'tests\Invoke-Integration.ps1'))
+    }
+    BeforeEach { $env:ProgramData = $script:Installed; $script:Server.Log.Clear() }
+    AfterEach { $env:ProgramData = $script:RealProgramData }
+    It 'a script sends the sign-in it finds in ProgramData, and has none with the stand-in' {
+        $note = { & (Join-Path $script:Repo 'src\scripts\Add-Annotation.ps1') 'note' -HostName 'IT-TEST-PC' -InfluxUrl $script:Server.Url -InfluxVersion 1 -Database 'telegraf' 6>$null | Out-Null }
+        & $note
+        ($script:Server.Log -join "`n") | Should -Match ([regex]::Escape((Get-BasicAuth 'telegraf'))) -Because 'otherwise this test shows nothing'
+        $script:Server.Log.Clear()
+        Invoke-WithStandInProgramData $note -Parent $TestDrive
+        $script:Server.Log.Count | Should -BeGreaterThan 0
+        ($script:Server.Log -join "`n") | Should -Not -Match '(?im)^Authorization:'
+    }
+    It 'puts ProgramData back and removes the stand-in, also after an error' {
+        $script:Seen = $null
+        { Invoke-WithStandInProgramData { param($Folder) $script:Seen = $Folder; $env:ProgramData | Should -BeExactly $Folder; @(Get-ChildItem $Folder -Force) | Should -HaveCount 0; throw 'a step failed' } -Parent $TestDrive } | Should -Throw 'a step failed'
+        $script:Seen | Should -Not -BeNullOrEmpty
+        $env:ProgramData | Should -BeExactly $script:Installed
+        $env:WINTELEFLUXANA_BENCHMARK_ROOT | Should -BeNullOrEmpty
+        Test-Path -LiteralPath $script:Seen | Should -BeFalse
+    }
+    It 'calls itself with the stand-in before anything else, hands on what it was given, and returns its exit code' {
+        # The script up to its first step, and a probe instead of the steps. Run elevated, the real one makes the stand-in next to
+        # the data folder; here it is made in the test's folder.
+        $at = $script:Text.IndexOf('$script:Results = New-Object'); $at | Should -BeGreaterThan 0
+        $probe = '[ordered]@{ ProgramData = $env:ProgramData; Versions = "$Versions"; Grafana = $Grafana; Keep = [bool]$Keep; Installed = Test-Path -LiteralPath (Get-WtfManifestPath) } | ConvertTo-Json | Set-Content -LiteralPath $ResultPath; exit 7'
+        $call = '& $self @given -StandIn $Folder }'; $script:Text.Contains($call) | Should -BeTrue
+        $text = $script:Text.Substring(0, $at).Replace($call, "$call -Parent '$TestDrive'").Replace('$PSScriptRoot', "'$(Join-Path $script:Repo 'tests')'") + $probe
+        $file = Join-Path $TestDrive 'Invoke-Probe.ps1'; [IO.File]::WriteAllText($file, $text)
+        $out = Join-Path $TestDrive 'probe.json'
+        $said = & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -Command "& '$file' -Versions 1, 2 -Grafana:`$false -Keep -WorkDir '$(Join-Path $TestDrive 'work')' -ResultPath '$out'; exit `$LASTEXITCODE"
+        $LASTEXITCODE | Should -Be 7 -Because "$said"
+        $p = [IO.File]::ReadAllText($out) | ConvertFrom-Json
+        $p.ProgramData | Should -BeLike (Join-Path $TestDrive 'wtf-it-*')
+        $p.Installed | Should -BeFalse
+        $p.Versions | Should -Be '1 2'; $p.Grafana | Should -BeFalse; $p.Keep | Should -BeTrue
+        Test-Path -LiteralPath $p.ProgramData | Should -BeFalse
+    }
+}
+
 Describe 'InfluxDB requests and redirects' {
     It 'no request follows a <Status> to another server, and the message names both' -ForEach @(@{ Status = 301 }, @{ Status = 302 }, @{ Status = 307 }, @{ Status = 308 }) {
         $other = Start-MockServer (New-InfluxAnswer)

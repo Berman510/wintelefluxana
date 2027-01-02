@@ -30,6 +30,32 @@ function New-TestDirectory([string]$name = 'wtf') {
     [void][IO.Directory]::CreateDirectory($d); $d
 }
 
+function Invoke-WithStandInProgramData {
+    <#
+    Runs -Script (its argument: the folder) while $env:ProgramData is a new, empty folder, so nothing it starts finds the
+    WTFA installed on this PC, its settings or its sign-ins: the scripts take the data folder from that variable. Afterwards
+    the variable is as before and the folder is gone. Elevated, administrators only can change the folder, as some of the
+    scripts demand; it is then made next to the real data folder (-Parent: somewhere else, and an ordinary folder).
+    #>
+    param([Parameter(Mandatory)][scriptblock]$Script, [string]$Parent)
+    Import-Module (Join-Path $script:Repo 'src\scripts\Wtf.Common.psm1')
+    $protect = -not $Parent -and (Test-WtfElevated)
+    if (-not $Parent) { $Parent = if ($protect) { $env:ProgramData } else { [IO.Path]::GetTempPath() } }
+    $dir = Join-Path $Parent ('wtf-it-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    if ($protect) { $why = New-ProtectedInstallDirectory -Path $dir; if ($why) { throw "Cannot make a data folder for the tests: $why." } }
+    else { [void][IO.Directory]::CreateDirectory($dir) }
+    # The second one: Benchmark.psm1 asks Windows for ProgramData, not the variable.
+    $set = @{ ProgramData = $dir; WINTELEFLUXANA_BENCHMARK_ROOT = Join-Path $dir 'wintelefluxana\benchmarks' }
+    $before = @{}; foreach ($name in $set.Keys) { $before[$name] = [Environment]::GetEnvironmentVariable($name) }
+    try {
+        foreach ($name in $set.Keys) { [Environment]::SetEnvironmentVariable($name, $set[$name]) }
+        & $Script $dir
+    } finally {
+        foreach ($name in $set.Keys) { [Environment]::SetEnvironmentVariable($name, $before[$name]) }
+        try { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction Stop } catch { Write-Warning "Could not remove ${dir}: $($_.Exception.Message)" }
+    }
+}
+
 function Invoke-TelegrafOnce {
     <# Runs telegraf --once with the given config text; returns the JSON metrics written by outputs.file. #>
     param([Parameter(Mandatory)][string]$Telegraf, [Parameter(Mandatory)][string]$ConfigBody, [string]$Dir = (New-TestDirectory 'tg'))
@@ -214,4 +240,4 @@ function New-SingleFileDouble {
 
 function Get-TestManifestSha256([string]$Dir, [string]$Kind = 'collector') { (Get-FileHash -LiteralPath (Join-Path $Dir "$Kind-manifest.json") -Algorithm SHA256).Hash.ToLower() }
 
-Export-ModuleMember -Function Get-RepoRoot, Get-TestTelegraf, New-TestDirectory, Invoke-TelegrafOnce, Invoke-PcieScenario, Get-FixtureProfilePaths, Find-Secret, Invoke-AsStandardUser, New-TestCollectorPackage, New-CollectorDouble, New-AppDouble, New-SingleFileDouble, Get-TestManifestSha256
+Export-ModuleMember -Function Get-RepoRoot, Get-TestTelegraf, New-TestDirectory, Invoke-WithStandInProgramData, Invoke-TelegrafOnce, Invoke-PcieScenario, Get-FixtureProfilePaths, Find-Secret, Invoke-AsStandardUser, New-TestCollectorPackage, New-CollectorDouble, New-AppDouble, New-SingleFileDouble, Get-TestManifestSha256

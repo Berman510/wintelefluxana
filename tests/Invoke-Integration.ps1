@@ -21,7 +21,8 @@ With Grafana (1.x only), the dashboard is imported through the API and its queri
 through Grafana's own query endpoint, so Grafana's macro expansion ($timeFilter, $__interval) is
 exercised as well.
 
-Nothing outside the work folder is changed; every server is stopped at the end (-Keep leaves them).
+Nothing outside the work folder is changed; every server is stopped at the end (-Keep leaves them). On a PC
+with WTFA installed, its data folder is never read: the steps have an empty ProgramData folder of their own.
 Exit code: 0 = all passed, 1 = failures.
 
 .EXAMPLE
@@ -34,9 +35,19 @@ param(
     [bool]$Grafana = $true,
     [string]$WorkDir,
     [string]$ResultPath,              # JSON summary (CI artifact)
-    [switch]$Keep
+    [switch]$Keep,
+    [string]$StandIn                  # only for the script itself: the ProgramData folder of the steps
 )
 $ErrorActionPreference = 'Stop'
+if (-not $StandIn) {
+    # The steps run the product's scripts, which take what they are not given from a WTFA installed on this PC: elevated, its
+    # sign-in too. So everything below runs in a second call of this script, where ProgramData is an empty folder.
+    Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
+    $self = $PSCommandPath; $given = $PSBoundParameters
+    Invoke-WithStandInProgramData { param($Folder) & $self @given -StandIn $Folder }
+    exit $LASTEXITCODE
+}
+if ($env:ProgramData -cne $StandIn -or (Test-Path -LiteralPath (Join-Path $StandIn 'wintelefluxana'))) { throw 'Leave out -StandIn: the script calls itself with it.' }
 $repo = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $repo 'src\scripts\Wtf.Common.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Influx.psm1') -Force
@@ -964,7 +975,7 @@ foreach ($v in $Versions) {
         "$($titles.Count) findings, coverage $($j.coveragePct)%"
     }
     $null = Test-Step "InfluxDB $v.x: diagnostics export: shareable raw and aggregated, full, this PC only, every file hashed" {
-        # In an admin-only store of its own (the export runs elevated), never the installed one.
+        # In an admin-only store of its own (the export runs elevated), in the stand-in of ProgramData.
         $diagRoot = Join-Path $env:ProgramData ('wtf-it-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
         try {
             foreach ($c in @(@{ Min = 10; Res = 'raw'; Mode = 'Shareable' }, @{ Min = 20; Res = 'Sensor readings: 10s mean and max'; Mode = 'Shareable' }, @{ Min = 10; Res = 'raw'; Mode = 'Full' })) {

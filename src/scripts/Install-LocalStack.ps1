@@ -410,6 +410,14 @@ if ($ConfigOnly) {
 Step 'Starting InfluxDB and Grafana'
 Stop-StackTask $influxTask @($influxHome)
 Confirm-StackTrust 'InfluxDB' $influxHome
+# The first accounts are checked once (below). This file says that it is still to be done, and whether the InfluxDB was new. A
+# rollback leaves it where it leaves the accounts, so the next run checks them; later ones do not, as administrators may have been added.
+$uncheckedFile = Join-Path $influxData 'accounts-not-checked.txt'
+function Write-UncheckedNote([string]$Server) { Write-RestrictedFile -Path $uncheckedFile -Content "$Server`r`nwintelefluxana: setup has not checked the accounts of this InfluxDB yet. It deletes this file when it has.`r`n" }
+$accountsStay = Test-Path -LiteralPath (Join-Path $influxData 'meta')      # in a rollback
+$newInflux = -not (Test-Path -LiteralPath (Join-Path $influxData 'meta\meta.db')) -or ((Test-Path -LiteralPath $uncheckedFile) -and [IO.File]::ReadAllText($uncheckedFile).StartsWith('new'))
+if ($newInflux) { Write-UncheckedNote 'new' }
+$tryAgain = if ($accountsStay) { "Its accounts stay in $influxData, so running setup again is not enough. Find that program first, then move that folder away and run setup again (docs/troubleshooting.md)." } else { 'Run setup again. If this happens again, find that program first.' }
 Register-StackTask $influxTask $influxExe "-config `"$influxConf`"" $influxHome 'wintelefluxana: local InfluxDB for HWiNFO/Telegraf metrics'
 if (-not (Wait-Http "$influxUrl/ping" 60)) {
     # Note: if the new version already rewrote the data files, the previous version, which the rollback puts back, may not
@@ -427,8 +435,15 @@ try { $users = @(Get-InfluxQLColumn (Invoke-InfluxQL -Url $influxUrl -Query 'SHO
 catch {
     # No accounts yet (fresh install, or the first start with authentication after an upgrade):
     # InfluxDB accepts creating the first admin account without signing in.
+    $noted = Test-Path -LiteralPath $uncheckedFile
+    if (-not $noted) { Write-UncheckedNote 'existing' }
     try { $null = Invoke-InfluxQL -Url $influxUrl -Post -Query "CREATE USER ""$($influxCred.admin.user)"" WITH PASSWORD '$($influxCred.admin.password)' WITH ALL PRIVILEGES" }
-    catch { throw "InfluxDB already has accounts that $influxCredFile does not match ($($_.Exception.Message)). Restore that file from a backup, or remove InfluxDB's meta folder to start its accounts over (data is kept)." }
+    catch {
+        if ($newInflux) { throw "The first account of the new InfluxDB could not be made ($($_.Exception.Message)). Another program on this PC may have used it before setup. $tryAgain" }
+        # Refused: nothing was made, and the accounts that are there are its owner's. Without an answer, one may have been made.
+        if (-not $noted -and "$($_.Exception.Message)" -match '\b401\b') { [IO.File]::Delete($uncheckedFile) }
+        throw "InfluxDB already has accounts that $influxCredFile does not match ($($_.Exception.Message)). Restore that file from a backup, or remove InfluxDB's meta folder to start its accounts over (data is kept)."
+    }
     $users = @(Get-InfluxQLColumn (Invoke-InfluxQL -Url $influxUrl -Query 'SHOW USERS' -Headers $adminH))
     Ok 'InfluxDB authentication on (accounts in an admin-only file)'
 }
@@ -438,6 +453,13 @@ foreach ($k in 'telegraf', 'grafana') {
     else { Invoke-AdminQL "CREATE USER ""$($u.user)"" WITH PASSWORD '$($u.password)'" }
 }
 $dbs = @(Get-InfluxQLColumn (Invoke-InfluxQL -Url $influxUrl -Query 'SHOW DATABASES' -Headers $adminH))
+if (Test-Path -LiteralPath $uncheckedFile) {
+    # Nobody else's account or data in it. Checked after the other two accounts: InfluxDB makes one at a time, so what was asked for before is there by now.
+    $r = Invoke-InfluxQL -Url $influxUrl -Query 'SHOW USERS' -Headers $adminH
+    $why = Get-FirstStartProblem -User @(Get-InfluxQLColumn $r) -Admin @(Get-InfluxQLColumn $r 1) -Database $dbs -NewServer:$newInflux
+    if ($why) { throw "InfluxDB is not used: $why in it is not setup's, so another program on this PC used it while setup made its accounts. $tryAgain" }
+    [IO.File]::Delete($uncheckedFile)
+}
 if ($dbs -notcontains $Database) {
     Invoke-AdminQL ("CREATE DATABASE $dbq" + $(if ($RetentionDays -gt 0) { " WITH DURATION $($RetentionDays)d SHARD DURATION 1d" }))
     Ok "Created database '$Database' (keeps $(if ($RetentionDays -gt 0) { "$RetentionDays days" } else { 'data forever' }))"

@@ -371,7 +371,8 @@ Set-Location '$Repo'
         $null = New-Handoff -Source "$r\k" -Destination "$r\kept"
         Compress-Archive -Path "$r\kept\*" -DestinationPath "$r\kept.zip"
         $x = Invoke-Publish $r $Prepare -ArtifactZip "$r\kept.zip"
-        $x.Text | Should -Not -Match '415'
+        # The answer itself, not its number: a commit ID in the text can have those digits. Without blanks and bars: an error's text is wrapped.
+        $x.Text -replace '[\s|]' | Should -Not -Match "415Unsupported'Accept'header"
         $x.Text | Should -Match 'Signed package: artifact'
         $x.Text | Should -Match "The signed package found for 1\.14\.0 \(artifact\) is not this release's"
         $x.Gh | Should -Not -Match '(?m)^release '

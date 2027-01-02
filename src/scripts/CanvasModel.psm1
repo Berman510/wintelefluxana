@@ -126,7 +126,7 @@ function Get-HardwareView {
                     @{ Slot = $slot; Temperature = Get-FirstReading dimm celsius 'dimm_temperature' $t; Power = Get-FirstReading dimm watt 'dimm_power' $t; Capacity = Get-FirstReading dimm bytes 'dimm_capacity' $t } }) }
     }
     if (& $on 'storage') {
-        $drives = @(foreach ($g in @(SR drive celsius '.*').Shown + @(SR drive percent '.*').Shown | Where-Object { $_ -and $_.HasValue } | Group-Object Sensor -CaseSensitive) {
+        $drives = @(foreach ($g in @((SR drive celsius '.*').Shown) + @((SR drive percent '.*').Shown) | Where-Object { $_ -and $_.HasValue } | Group-Object Sensor -CaseSensitive) {
             $s = '^' + [regex]::Escape($g.Name) + '\z'
             $id = $g.Group[0].Tags['driveId']
             $name = Get-SensorDisplayName $g.Group[0].SensorName

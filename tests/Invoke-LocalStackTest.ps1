@@ -64,6 +64,9 @@ function Test-Stack([switch]$Anonymous) {
     $gh = New-InfluxHeaders -Major 1 -Username $cred.grafana.user -Password $cred.grafana.password
     $anon = $null; try { $anon = Invoke-InfluxQL -Url $influx -Database 'pcmetrics' -Query 'SHOW MEASUREMENTS' } catch { Write-Verbose "Refused, as expected: $($_.Exception.Message)" }
     Assert ($null -eq $anon) 'InfluxDB answered a query without signing in'
+    $accounts = Invoke-InfluxQL -Url $influx -Query 'SHOW USERS' -Headers (New-InfluxHeaders -Major 1 -Username $cred.admin.user -Password $cred.admin.password)
+    $accounts = @($accounts.series[0].values | ForEach-Object { "$($_[0]) $($_[1])" } | Sort-Object) -join ', '
+    Assert ($accounts -eq 'grafana False, telegraf False, wtf_admin True') "InfluxDB's accounts (name, administrator): $accounts"
     $rp = Invoke-InfluxQL -Url $influx -Query 'SHOW RETENTION POLICIES ON "pcmetrics"' -Headers $th
     $dur = @($rp.series[0].values | Where-Object { $_[0] -eq 'autogen' } | ForEach-Object { $_[1] })
     Assert ($dur -contains '168h0m0s') "retention is $($dur -join ', '), expected 7 days"
