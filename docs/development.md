@@ -23,7 +23,7 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | Path | What |
 |---|---|
 | `src/install.ps1`, `uninstall.ps1`, `setup-influxdb.ps1`, `import-dashboard.ps1` | Entry points users run |
-| `src/scripts/*.psm1` | Shared modules: `Wtf.Common` (secrets, safe paths, manifest, downloads), `Uninstall` (what an uninstall may remove, and reading the manifest and the other records with their checks), `GeneratedFiles` (where generated files are made and where the copies go), `Influx`, `HardwareProfile` (the 1.x profile), `SensorProfile` (the 2.0 one), `SensorChoices` (which sensors are off, 2.0), `AppStartup` (the app's startup item, Start menu entry and start after an install), `HWiNFO`, `DashboardKit`, `SharedPanels` (the panels that do not depend on the sensor source), `SensorQuery` (queries on the 2.0 measurement), `Wtf.Tui`, `ConfigSnapshot`, `Benchmark`, `Incident` |
+| `src/scripts/*.psm1` | Shared modules: `Wtf.Common` (secrets, safe paths, manifest, downloads), `Uninstall` (what an uninstall may remove, and reading the manifest and the other records with their checks), `GeneratedFiles` (where generated files are made and where the copies go), `Influx`, `HardwareProfile` (the 1.x profile), `SensorProfile` (the 2.0 one), `SensorChoices` (which sensors are off, 2.0), `AppStartup` (the app's startup item, Start menu entry and start after an install), `HWiNFO`, `LocalStack` (the `-Local` InfluxDB and Grafana in the install transaction), `PortFilter` (the filter that closes InfluxDB's second port, in C# so that the installer works without the app), `DashboardKit`, `SharedPanels` (the panels that do not depend on the sensor source), `SensorQuery` (queries on the 2.0 measurement), `Wtf.Tui`, `ConfigSnapshot`, `Benchmark`, `Incident` |
 | `src/scripts/*.ps1` | Generators (`New-TelegrafConfig`, `New-Dashboard`, `New-SensorDashboard` for a 2.0 profile, `New-GrafanaAlerts`) and tools (benchmarks, annotations, incident reports, profiles) |
 | `src/scripts/ReadingSchema.ps1` | The components, units and tag checks a 2.0 reading must pass, dot-sourced by `DashboardKit` and `SensorProfile` |
 | `src/scripts/pcie_health.star` | Starlark processor run inside Telegraf |
@@ -63,7 +63,7 @@ the list of `Invoke-Setup.ps1`.
 | `.\tests\Invoke-Integration.ps1` | Temporary InfluxDB 1.x/2.x/3.x and Grafana: every dashboard query and alert rule, the scripts that read InfluxDB, alert evaluation. Its steps have an empty `ProgramData` folder of their own, so a WTFA installed on the same PC is never read | Internet for the pinned downloads, or `$env:WTF_DOWNLOAD_CACHE`; elevated for the diagnostics export |
 | `.\tests\Invoke-Lifecycle.ps1` | Real install, rollback, upgrade and uninstall of the service | An elevated, throw-away machine; runs in CI |
 | `.\tests\Invoke-MsiLifecycle.ps1` | Two test versions of the Windows Installer package really installed, upgraded, repaired, failed and uninstalled with a collector, and the take-over of a published release | An elevated, throw-away machine with the .NET SDK; runs in CI |
-| `.\tests\Invoke-LocalStackTest.ps1` | Real download, start and rollback of the `-Local` InfluxDB and Grafana (own folders, ports 18086/13000, own task names) | An elevated machine; runs in CI. Here: `-AllowOnThisMachine` |
+| `.\tests\Invoke-LocalStackTest.ps1` | Real download, start and rollback of the `-Local` InfluxDB and Grafana (own folders, ports 18086/13000, own task names), and the filter that closes InfluxDB's second port | An elevated machine; runs in CI. Here: `-AllowOnThisMachine`, not on a PC with a `-Local` install, which has the same filter |
 
 Install the test tools once:
 
@@ -123,7 +123,7 @@ test that cannot run elevated, an input Telegraf itself drops), and the run's su
 - **integration-servers**: `tests/Invoke-Integration.ps1`, one job per InfluxDB version (Grafana with
   InfluxDB 1). Downloads are cached by the hash of `dependencies.json`. **integration** is the check
   branch protection requires: it passes only when all of them do.
-- **localstack**: `tests/Invoke-LocalStackTest.ps1`: the `-Local` InfluxDB and Grafana really started, checked and rolled back.
+- **localstack**: `tests/Invoke-LocalStackTest.ps1`: the `-Local` InfluxDB and Grafana really started, checked, rolled back and uninstalled, and the port that setup closes ([the port filter](security.md#the-port-filter)) tried from an elevated and a not elevated process.
 - **app**: the .NET tests. **packages** builds the collector and app packages the lifecycle jobs install.
 - **lifecycle-parts**: `tests/Invoke-Lifecycle.ps1`, one job per `-Part`, at the same time. Each prints what its installer
   runs spent their time on. **lifecycle** is the check branch protection requires: it passes only when all of them do.
