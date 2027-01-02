@@ -16,7 +16,7 @@ State of the work, kept so that it can resume. Not a user document. The contract
 ## Open
 
 - A real install, upgrade, rollback and uninstall with a chosen name (needs administrator rights: the lifecycle test does not cover it yet).
-- The look-up through a real Grafana (tested with a stand-in).
+- The look-up through Grafana in the integration script (tried by hand with a temporary InfluxDB 1.x and Grafana; 2.x and 3.x not).
 - Screenshots of the new page and of the **Database** tab.
 - The Linux setup.
 
