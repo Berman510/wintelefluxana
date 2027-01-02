@@ -128,10 +128,11 @@ try {
 
     Step 'Building the dashboards'
     $perPc = -not $local
+    $choice = Get-DashboardChoice -Settings $s -CaseDisplay (& $get 'caseDisplay' 'Wide') -Local:$local -Collector2:([bool]$sensorSource)      # as the install chose
     $dashArgs = @{ ProfilePath = @($profileFile); OutputDir = $genDir; Title = (& $get 'dashboardTitle' 'Gaming PC Health & Performance')
         Uid = $(if ($manifest.dashboardUid) { "$($manifest.dashboardUid)" } else { 'wintelefluxana-gaming' }); WireView = [bool](& $get 'wireView' $false)
         PresentMon = $games; FrameCapture = [bool](& $get 'exactColumns' $false); Datasource = (& $get 'grafanaDatasource' 'PC Metrics')
-        Interval = (& $get 'interval' '10s'); HwinfoInterval = (& $get 'hwinfoInterval' '1s'); CaseDisplay = (& $get 'caseDisplay' 'Wide') }
+        Interval = (& $get 'interval' '10s'); HwinfoInterval = (& $get 'hwinfoInterval' '1s'); CaseDisplay = $choice.Case; NoFull = $choice.Made -notcontains 'Full'; NoOverview = $choice.Made -notcontains 'AllPCs' }
     if ($perPc) { $dashArgs.HostName = Get-WtfHostName }
     $dashName = 'wintelefluxana.json'
     if ($sensorSource) {
@@ -139,7 +140,8 @@ try {
         $plan = Get-CollectorDashboardPlan -SensorSource $sensorSource -Manifest $manifest -PerPc:$perPc -HostName $pc -Uid $dashArgs.Uid -UidGiven -Title $dashArgs.Title -TitleGiven `
             -PcUid (Get-PcDashboardUid $pc) -SensorPcUid (Get-PcDashboardUid $pc -Sensor) -SensorCaseUid (Get-PcCaseDisplayUid $pc)
         $dashArgs.CaseUid = $plan.CaseUid; $dashArgs.CaseHostName = $plan.CaseHostName; $dashArgs.LinkHistory = $plan.Has1x; $dashName = $plan.File
-        $dashArgs.CanvasHostName = $pc; $dashArgs.CanvasSettingsPath = Join-Path (Split-Path -Parent $choicesFile) 'canvas-settings.json'
+        if ($choice.Made -contains 'Canvas') { $dashArgs.CanvasHostName = $pc }; if ($choice.Made -contains 'Phone') { $dashArgs.PhoneHostName = $pc }
+        $dashArgs.CanvasSettingsPath = Join-Path (Split-Path -Parent $choicesFile) 'canvas-settings.json'
         $dashArgs.ChoicesPath = $choicesFile; $dashArgs.CatalogPath = Join-Path $genDir 'dashboard-catalog.json'
     }
     $files = New-WtfDashboardSet @dashArgs 6>&1 | ForEach-Object { if ($_ -is [Management.Automation.InformationRecord]) { $_ | & $say } else { $_ } }
@@ -165,7 +167,7 @@ try {
             $conn = New-GrafanaConnection -Url "http://127.0.0.1:$port" -Root "http://127.0.0.1:$port" -Token $t
         }
         $dashDir = Join-Path $grafanaData 'dashboards'
-        foreach ($pair in @(@($files.Dashboard, $dashName), @($files.Case, 'wintelefluxana-case.json'), @($files.Canvas, 'wintelefluxana-canvas.json'))) {
+        foreach ($pair in @(@($files.Dashboard, $dashName), @($files.Case, 'wintelefluxana-case.json'), @($files.Canvas, 'wintelefluxana-canvas.json'), @($files.Phone, 'wintelefluxana-phone.json'))) {
             if (-not $pair[0]) { continue }
             $title = (Get-Content -LiteralPath $pair[0] -Raw -Encoding UTF8 | ConvertFrom-Json).title
             switch (Update-ProvisionedDashboard -Connection $conn -NewFile $pair[0] -TargetFile (Join-Path $dashDir $pair[1]) -Choice $update) {
@@ -174,13 +176,13 @@ try {
                 default { Ok "Updated '$title' (Grafana loads it within 30 seconds)" }
             }
         }
-    } else {
+    } elseif (-not $choice.Made.Count) { Info 'This install makes no dashboards: nothing to send.' } else {
         $url = "$(& $get 'grafanaUrl' '')"
         $tokenFile = Join-Path $DataRoot 'grafana-token.json'
         $saved = if (Test-Path -LiteralPath $tokenFile) { Get-Content -LiteralPath $tokenFile -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
         if (-not $url -or -not $saved -or -not (Test-SameServer "$($saved.url)" $url) -or -not "$($saved.token)") {
             Step 'Done: import the dashboards'
-            Info "No saved Grafana token for this install: import $(@($files.Dashboard, $files.Canvas, $files.Overview | Where-Object { $_ } | ForEach-Object { Join-Path $outputDir (Split-Path -Leaf $_) }) -join ' and ') in Grafana (Dashboards > New > Import),"
+            Info "No saved Grafana token for this install: import $(@($files.Dashboard, $files.Canvas, $files.Phone, $files.Overview, $files.Case | Where-Object { $_ } | ForEach-Object { Join-Path $outputDir (Split-Path -Leaf $_) }) -join ' and ') in Grafana (Dashboards > New > Import),"
             Info 'or give a token once: .\install.ps1 -Upgrade -GrafanaUrl <address> -GrafanaToken (Read-Host -AsSecureString ''Token''), kept for next time.'
             exit 3      # done, with something to do (Invoke-TrayAction.ps1 keeps the tray's window open)
         }
@@ -189,10 +191,10 @@ try {
         $conn = New-GrafanaConnection -Url $url -Token $t
         $check = Test-GrafanaConnection $conn -Datasource $dashArgs.Datasource
         if (-not $check.Ok) { throw "Nothing was sent: $($check.Problems -join ' ') The dashboards are in $outputDir." }
-        $sendCanvas = $files.Canvas -and (Test-CanvasGrafana $check.Version)
-        if ($files.Canvas -and -not $sendCanvas) { Info "The Canvas overview needs Grafana 11.6 or newer and this is $($check.Version): it is not sent." }
-        $null = & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $conn -DashboardUpdate $update -ShownFolder $outputDir `
-            -DashboardPath (@($files.Dashboard, $(if ($sendCanvas) { $files.Canvas }), $files.Overview, $files.Case) | Where-Object { $_ })
+        $drawn = @($files.Canvas, $files.Phone | Where-Object { $_ }); $sendCanvas = $drawn.Count -and (Test-CanvasGrafana $check.Version)
+        if ($drawn.Count -and -not $sendCanvas) { Info "The Canvas and phone overviews need Grafana 11.6 or newer and this is $($check.Version): they are not sent." }
+        $toSend = @(@($files.Dashboard, $(if ($sendCanvas) { $drawn }), $files.Overview, $files.Case) | ForEach-Object { $_ } | Where-Object { $_ })
+        if ($toSend.Count) { $null = & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $conn -DashboardUpdate $update -ShownFolder $outputDir -DashboardPath $toSend }
         # The case display's kiosk copy follows the hardware too, when the install made one.
         if ($files.Case -and (& $get 'kioskUrl' '') -and $check.CanShare) {
             $gpu = $new.Gpu

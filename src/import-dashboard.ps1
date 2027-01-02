@@ -39,7 +39,7 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Token')][securestring]$Token,
     [Parameter(Mandatory, ParameterSetName = 'Credential')][pscredential]$Credential,
     [Parameter(Mandatory, ParameterSetName = 'Connection')]$Connection,   # the installer's, already checked
-    [string[]]$DashboardPath,                 # default: dashboard.json and, if there, overview.json, case-display.json and canvas.json, in .\output (from an installed package: C:\ProgramData\wintelefluxana\output)
+    [string[]]$DashboardPath,                 # default: those of dashboard.json, overview.json, case-display.json, canvas.json and phone.json that are there, in .\output (from an installed package: C:\ProgramData\wintelefluxana\output)
     [string]$FolderUid,                       # for a new dashboard (default: the PC's folder in the folder 'WTFA', and that one for All PCs; made if missing); one that you moved stays where it is
     [string]$Datasource = 'PC Metrics',
     [ValidateSet('Ask', 'Keep', 'Copy', 'Replace')][string]$DashboardUpdate = 'Ask',
@@ -53,13 +53,8 @@ Import-Module (Join-Path $scripts 'Wtf.Tui.psm1')
 
 if (-not $DashboardPath) {
     $output = Get-DefaultOutputDirectory -Package (Get-WtfPackage) -ScriptRoot $PSScriptRoot
-    $DashboardPath = @(Join-Path $output 'dashboard.json')
-    $overview = Join-Path $output 'overview.json'
-    if (Test-Path -LiteralPath $overview) { $DashboardPath += $overview }
-    $case = Join-Path $output 'case-display.json'
-    if (Test-Path -LiteralPath $case) { $DashboardPath += $case }
-    $canvas = Join-Path $output 'canvas.json'
-    if (Test-Path -LiteralPath $canvas) { $DashboardPath += $canvas }
+    $DashboardPath = @('dashboard.json', 'overview.json', 'case-display.json', 'canvas.json', 'phone.json' | ForEach-Object { Join-Path $output $_ } | Where-Object { Test-Path -LiteralPath $_ })
+    if (-not $DashboardPath) { throw "There is no dashboard to send in ${output}: this install makes none (.\install.ps1 -Upgrade -Dashboards Canvas,Full makes them)." }
 }
 $shown = { param([string]$file) if ($ShownFolder) { Join-Path $ShownFolder (Split-Path -Leaf $file) } else { $file } }
 $manual = "Import it by hand instead: in Grafana, Dashboards > New > Import, and upload $(@($DashboardPath | ForEach-Object { & $shown $_ }) -join ' and ')."

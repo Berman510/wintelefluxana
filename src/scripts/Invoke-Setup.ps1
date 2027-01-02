@@ -231,7 +231,7 @@ $setupInstallParameters = @{
     PresentMon = 'switch'; WireView = 'switch'; DiskBuffer = 'switch'; FrameCapture = 'switch'
     Tray = 'switch'; TrayAllUsers = 'switch'; TrayStartup = 'switch'; ResumeAfterRestart = 'switch'
     ExcludeSensor = 'list'; HideSensor = 'list'; HidePanel = 'list'
-    CaseDisplay = '^(Wide|Tall|Small|None)$'; FirstDashboard = '^(Canvas|Full)$'; DashboardUpdate = '^(Keep|Copy|Replace)$'; ForgetGrafanaToken = 'switch'
+    CaseDisplay = '^(Wide|Tall|Small|None)$'; FirstDashboard = '^(Canvas|Full|Phone)$'; Dashboards = '^(None|(Canvas|Full|Phone|AllPCs|Case)(,(Canvas|Full|Phone|AllPCs|Case))*)$'; DashboardUpdate = '^(Keep|Copy|Replace)$'; ForgetGrafanaToken = 'switch'
     GrafanaUrl = 'url'; GrafanaDatasource = 'text'; GrafanaCredential = 'text'; DashboardLink = 'url?'; OutputDir = 'folder'
 }
 $setupInstallSecrets = 'Password', 'Token', 'GrafanaToken', 'GrafanaPassword'
@@ -441,7 +441,7 @@ function Read-SetupCatalog([string]$Path) {
 
 function Get-SetupState([hashtable]$Parameters) {
     $scripts = $PSScriptRoot; $root = Split-Path -Parent $scripts
-    foreach ($m in 'Wtf.Common', 'AppInstall', 'CollectorInstall', 'HWiNFO.Setup', 'PawnIO', 'FrameCapture', 'Uninstall', 'AppStartup', 'SensorChoices') { Import-Module (Join-Path $scripts "$m.psm1") -Force }
+    foreach ($m in 'Wtf.Common', 'AppInstall', 'CollectorInstall', 'HWiNFO.Setup', 'PawnIO', 'FrameCapture', 'Uninstall', 'AppStartup', 'SensorChoices', 'Dashboards') { Import-Module (Join-Path $scripts "$m.psm1") -Force }
     $dataRoot = Join-Path $env:ProgramData 'wintelefluxana'
     $manifestPath = Get-WtfManifestPath -DataRoot $dataRoot
     $keptPath = Get-KeptRecordPath -DataRoot $dataRoot
@@ -467,6 +467,9 @@ function Get-SetupState([hashtable]$Parameters) {
             $v = Get-SetupProperty $s $k
             if ($null -ne $v -and "$v" -ne '') { $settings[$k] = $v }
         }
+        # What this install has, also one from before there was a choice. One text: names with commas between them.
+        $names = (Get-DashboardChoice -Settings $s -Local:("$($manifest.mode)" -eq 'local') -Collector2:([bool]"$(Get-SetupProperty $s 'sensorSource')")).Names
+        $settings['dashboards'] = if ($names.Count) { $names -join ',' } else { 'None' }
     }
     $installDir = if ("$(Get-SetupProperty $s 'installDir')") { "$($s.installDir)" } else { Join-Path $env:ProgramFiles 'wintelefluxana\telegraf' }
     $found = Find-PresentMonConsole -InstallRoot (Split-Path -Parent $installDir)

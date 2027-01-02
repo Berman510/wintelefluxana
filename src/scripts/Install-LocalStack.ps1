@@ -52,7 +52,7 @@ param(
     [securestring]$GrafanaAdminPassword,
     [switch]$GrafanaAnonymous,              # view dashboards without signing in (Viewer role)
     [string]$DashboardPath,                 # optional: provision this dashboard right away
-    [string]$HomeDashboard = 'wintelefluxana.json',   # the provisioned file Grafana opens first (a 2.0 install: wintelefluxana2.json)
+    [string]$HomeDashboard = 'wintelefluxana.json',   # the provisioned file Grafana opens first (a 2.0 install: wintelefluxana2.json); '' for Grafana's own home page
     [string]$TaskPrefix = 'wintelefluxana',
     [switch]$Force,                         # reinstall/upgrade the programs (data is kept)
     [switch]$ConfigOnly,                    # download + write config files only: no tasks, no ACLs, nothing started
@@ -148,7 +148,7 @@ $influxConf  = Join-Path $influxData 'influxdb.conf'
 $grafanaIni  = Join-Path $grafanaData 'grafana.ini'
 $provDir     = Join-Path $grafanaData 'provisioning'
 $dashDir     = Join-Path $grafanaData 'dashboards'
-$homeDashboardFile = Join-Path $dashDir $HomeDashboard
+$homeLine = if ($HomeDashboard) { "default_home_dashboard_path = $(Fwd (Join-Path $dashDir $HomeDashboard))" } else { '; no dashboard was chosen: Grafana shows its own home page' }
 $influxTask  = "$TaskPrefix InfluxDB"
 $grafanaTask = "$TaskPrefix Grafana"
 $influxUrl   = "http://127.0.0.1:$InfluxPort"
@@ -349,7 +349,7 @@ allow_sign_up = false
 $anonBlock
 [dashboards]
 ; http://127.0.0.1:/ opens the PC dashboard.
-default_home_dashboard_path = $(Fwd $homeDashboardFile)
+$homeLine
 
 [plugins]
 ; Grafana starts a ~75 MB helper process for every data-source plugin it loads. Only InfluxDB is

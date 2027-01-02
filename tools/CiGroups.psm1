@@ -6,7 +6,7 @@ $script:Always = '^\.github/workflows/ci\.yml$', '^tools/CiGroups\.psm1$', '^src
 $script:TestKit = '^tests/[^/]+\.(psm1|cs)$', '^tests/fixtures/', '^examples/'
 # Regular expressions on repository paths. Rather too many than too few: a file that is missing here goes untested until the merge.
 $script:Groups = [ordered]@{
-    dashboards  = @{ Uses = $TestKit + '^src/(?!app/)' + '^tests/(SensorDashboard|SensorDashboardChoices|InstallChoices|CanvasDashboard)\.Tests\.ps1$' + '^tests/Invoke-Tests\.ps1$' }
+    dashboards  = @{ Uses = $TestKit + '^src/(?!app/)' + '^tests/(SensorDashboard|SensorDashboardChoices|InstallChoices|CanvasDashboard|PhoneDashboard|DashboardChoice)\.Tests\.ps1$' + '^tests/Invoke-Tests\.ps1$' }
     dotnet      = @{ Uses = $TestKit + '^src/' + '^docs/' + '^tests/SensorProfile\.Tests\.ps1$' }
     integration = @{ Uses = $TestKit + '^src/(?!app/|(install|uninstall|get)\.ps1$)' + '^tests/Invoke-Integration\.ps1$' + '^tests/grafana-data/' }
     lifecycle   = @{ Uses = $TestKit + '^src/' + '^tools/' + '^LICENSE$' + '^tests/Invoke-(Lifecycle|FrameCaptureAcceptance)\.ps1$' }

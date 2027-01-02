@@ -78,7 +78,7 @@ function Invoke-InstallWizard {
     $changing = $mode -eq 'change'
     if ($changing) {
         $Current = $Current.Clone(); $s = $Manifest.settings
-        foreach ($k in 'PresentMon', 'FrameCapture', 'WireView', 'DiskBuffer', 'Tray', 'TrayAllUsers', 'ResumeAfterRestart', 'GrafanaLan', 'GrafanaAnonymous', 'CaseDisplay', 'RetentionDays', 'GrafanaUrl', 'DashboardLink') {
+        foreach ($k in 'PresentMon', 'FrameCapture', 'WireView', 'DiskBuffer', 'Tray', 'TrayAllUsers', 'ResumeAfterRestart', 'GrafanaLan', 'GrafanaAnonymous', 'CaseDisplay', 'SensorSource', 'RetentionDays', 'GrafanaUrl', 'DashboardLink') {
             $p = if ($s) { $s.PSObject.Properties[$k.Substring(0, 1).ToLower() + $k.Substring(1)] } else { $null }
             if ($p -and $null -ne $p.Value -and "$($p.Value)" -ne '') { $Current[$k] = $p.Value }
         }
@@ -184,15 +184,32 @@ function Invoke-InstallWizard {
     }
     if ($r.TrayAllUsers) { $r.Tray = [switch]$true }      # the tray for every user is still the tray
 
-    # Small-screen dashboard next to the full one (docs/dashboard.md#case-display).
-    $shapes = @('Wide', 'Tall', 'Small', 'None')
-    $cd = Read-TuiMenu -Title 'Case display dashboard' -Default ([Math]::Max(0, [array]::IndexOf($shapes, "$($Current.CaseDisplay)"))) -Options @(
-        @{ Label = 'Wide'; Description = 'one row of large tiles: bar screens such as 1920x480' },
-        @{ Label = 'Tall'; Description = 'one column: the same screens mounted upright' },
-        @{ Label = 'Small'; Description = 'two rows: 800x480 / 1024x600 panels, tablets' },
-        @{ Label = 'None'; Description = 'only the full dashboard' })
-    if ($null -eq $cd) { return $null }
-    $r.CaseDisplay = $shapes[$cd]
+    # Which dashboards (docs/installation.md#choosing-dashboards); those this install cannot have are not offered.
+    $collector2 = [bool]$(if ($r.SensorSource) { $r.SensorSource } else { $Current.SensorSource }); $isLocal = $mode -eq 'local'
+    # An install that is there starts with its own, also when it is set up anew: what is not ticked leaves Grafana.
+    $was = if ($Manifest) { $Manifest.settings }
+    $layout = if (-not $Current.CaseGiven -and $was -and $was.PSObject.Properties['caseDisplay'] -and $was.caseDisplay -in 'Wide', 'Tall', 'Small') { "$($was.caseDisplay)" } else { "$($Current.CaseDisplay)" }
+    $has = Get-DashboardChoice -Given $Current.Dashboards -Settings $was -CaseDisplay $layout -CaseGiven:([bool]$Current.CaseGiven) -Local:$isLocal -Collector2:$collector2
+    $kinds = @(
+        if ($collector2) { @{ Key = 'Canvas'; Label = 'Canvas overview'; Description = 'this PC as a picture' } }
+        @{ Key = 'Full'; Label = 'Full dashboard'; Description = 'every reading and its history' }
+        if ($collector2) { @{ Key = 'Phone'; Label = 'Phone overview'; Description = 'the most important readings in one column' } }
+        if (-not $isLocal) { @{ Key = 'AllPCs'; Label = 'All PCs'; Description = 'every PC that sends to the same database, side by side' } }
+        @{ Key = 'Case'; Label = 'Case display'; Description = 'large tiles for a small screen in or next to the case' })
+    Write-Host ''; Write-Host ' With none ticked, readings still go to InfluxDB, and you can add dashboards later.' -ForegroundColor DarkGray
+    $dashSel = Read-TuiMenu -Title 'Dashboards' -Multi -Options $kinds -Selected ([bool[]]@($kinds | ForEach-Object { $has.Made -contains $_.Key }))
+    if ($null -eq $dashSel) { return $null }
+    $chosen = @(for ($k = 0; $k -lt $kinds.Count; $k++) { if ($dashSel[$k]) { $kinds[$k].Key } })
+    $r.Dashboards = @(if ($chosen.Count) { $chosen } else { 'None' }); $r.CaseDisplay = 'None'
+    if ($chosen -contains 'Case') {
+        $shapes = @('Wide', 'Tall', 'Small')
+        $cd = Read-TuiMenu -Title 'Layout of the case display' -Default ([Math]::Max(0, [array]::IndexOf($shapes, $has.Case))) -Options @(
+            @{ Label = 'Wide'; Description = 'one row of large tiles: bar screens such as 1920x480' },
+            @{ Label = 'Tall'; Description = 'one column: the same screens mounted upright' },
+            @{ Label = 'Small'; Description = 'two rows: 800x480 / 1024x600 panels, tablets' })
+        if ($null -eq $cd) { return $null }
+        $r.CaseDisplay = $shapes[$cd]
+    }
 
     # ---- 5. Grafana (remote installs)
     $linkPrompt = {
@@ -209,7 +226,7 @@ function Invoke-InstallWizard {
     if ($mode -eq 'remote' -and -not $changing) {
         $gi = Read-TuiMenu -Title 'Grafana dashboard' -Default $(if ($Current.GrafanaUrl) { 0 } else { 1 }) -Options @(
             @{ Label = 'Send it to my Grafana now'; Description = 'a service-account token or a user with the Editor role; checked before anything is installed' },
-            @{ Label = 'I will import dashboard.json myself'; Description = 'Dashboards > New > Import; the end of the install says where the file is' })
+            @{ Label = 'I will import the dashboards myself'; Description = 'Dashboards > New > Import; the end of the install says where the file is' })
         if ($null -eq $gi) { return $null }
         while ($gi -eq 0) {
             $r.GrafanaUrl = Read-TuiText -Prompt 'Grafana URL' -Default $(if ($r.GrafanaUrl) { $r.GrafanaUrl } elseif ($Current.GrafanaUrl) { $Current.GrafanaUrl } else { 'https://' }) `
@@ -242,7 +259,7 @@ function Invoke-InstallWizard {
             foreach ($p in $problems) { Write-Host "  $p" -ForegroundColor Yellow }
             $again = Read-TuiMenu -Title 'Grafana check failed' -Options @(
                 @{ Label = 'Try again'; Description = 'change the address, the account or the datasource name' },
-                @{ Label = 'I will import dashboard.json myself'; Description = 'the install goes on; the end of it says how' })
+                @{ Label = 'I will import the dashboards myself'; Description = 'the install goes on; the end of it says how' })
             if ($null -eq $again) { return $null }
             if ($again -eq 1) { $r.Remove('GrafanaToken'); $r.Remove('GrafanaCredential'); $r.Remove('GrafanaUrl'); $gi = 1 }
         }
@@ -256,7 +273,7 @@ function Invoke-InstallWizard {
     if ($r.Local) { $rows['Keep data'] = $(if ($r.RetentionDays) { "$($r.RetentionDays) days" } else { 'forever' }); $rows['Grafana on LAN'] = [bool]$r.GrafanaLan; $rows['Grafana sign-in'] = $(if ($r.GrafanaAnonymous) { 'not needed (read-only viewers)' } else { 'required (user name: admin)' }) }
     if ($r.SensorSource) { $rows['Sensors from'] = $(if ($r.SensorSource -eq 'lhm') { 'LibreHardwareMonitor (can show fewer sensors than HWiNFO)' } else { 'HWiNFO' }) }
     $rows['Options'] = (@($optList | Where-Object { if ($_.Key -eq 'StayPaused') { -not $r.ResumeAfterRestart } else { $r[$_.Key] } } | ForEach-Object { $_.Label }) -join ', '); if (-not $rows['Options']) { $rows['Options'] = 'none' }
-    $rows['Case display'] = $r.CaseDisplay
+    $rows['Dashboards'] = if ($chosen.Count) { @($kinds | Where-Object { $chosen -contains $_.Key } | ForEach-Object { $_.Label + $(if ($_.Key -eq 'Case') { " ($($r.CaseDisplay))" }) }) -join ', ' } else { 'none: readings go to InfluxDB only' }
     if ($r.GrafanaUrl) { $rows['Grafana'] = $r.GrafanaUrl }
     Show-TuiSummary 'Summary' $rows
     $next = Read-TuiMenu -Title 'Ready' -Options @(

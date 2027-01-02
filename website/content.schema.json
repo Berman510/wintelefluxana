@@ -127,7 +127,11 @@
     "docs": {
       "type": "array", "minItems": 1,
       "items": { "type": "object", "additionalProperties": false, "required": ["path", "title"],
-        "properties": { "path": { "type": "string", "pattern": "^(README\\.md|LICENSE|docs/[A-Za-z0-9._-]+\\.md)$" }, "title": { "type": "string" } } }
+        "properties": { "path": { "type": "string", "pattern": "^(README\\.md|LICENSE|docs/[A-Za-z0-9._-]+\\.md)$" }, "title": { "type": "string" },
+          "site": { "type": "object", "additionalProperties": false, "required": ["group", "description"],
+            "description": "The guide is a page of the website's Documentation section, in this group; the order is that of this list.",
+            "properties": { "group": { "enum": ["Set up", "Use", "Analyze", "Reference", "Releases"] },
+              "description": { "allOf": [ { "$ref": "#/$defs/line" }, { "maxLength": 160 } ] } } } } }
     }
   }
 }

@@ -56,7 +56,10 @@ public sealed class SettingsModelTests
         { "DiskBuffer", "local", "DiskBuffer=True" },
         { "FrameCapture", "remote", "FrameCapture=True" },
         { "PresentMon", "remote", "PresentMon=False" },
-        { "CaseDisplay", "local", "CaseDisplay=None" },
+        { "CaseLayout", "local", "CaseDisplay=Small" },
+        { "NoCase", "local", "CaseDisplay=None Dashboards=Canvas,Full" },
+        { "Phone", "remote", "Dashboards=Canvas,Full,Phone,AllPCs,Case" },
+        { "NoDashboard", "remote", "CaseDisplay=None Dashboards=None" },
         { "FirstDashboard", "local", "FirstDashboard=Full" },
         { "Database", "remote", "Database=games" },
         { "Username", "remote", "InfluxUrl=https://influx.example.lan:8086 InfluxVersion=1 Username=reader (Password)" },
@@ -83,7 +86,10 @@ public sealed class SettingsModelTests
                 case "DiskBuffer": m.DiskBuffer = true; break;
                 case "FrameCapture": m.FrameCapture = true; break;
                 case "PresentMon": m.PresentMon = false; break;
-                case "CaseDisplay": m.CaseDisplay = "None"; break;
+                case "CaseLayout": m.CaseLayout = "Small"; break;
+                case "NoCase": m.SetMakes(SetupModel.Case, false); break;
+                case "Phone": m.SetMakes(SetupModel.Phone, true); break;
+                case "NoDashboard": foreach (var d in SetupModel.AllDashboards) m.SetMakes(d, false); break;
                 case "FirstDashboard": m.FirstDashboard = SetupModel.FullDashboard; break;
                 case "Database": m.Database = "games"; break;
                 case "Username": m.Username = "reader"; m.Password = Sentinel; break;
@@ -102,6 +108,15 @@ public sealed class SettingsModelTests
         Assert.True(s.HasChanges);
         Assert.Null(s.Problem);
         Assert.Equal("install", s.Request().Operation);
+    }
+
+    [Fact]
+    public void Unticking_says_what_happens_to_the_dashboard()
+    {
+        Assert.Equal("", Remote().UntickedNote);
+        Assert.StartsWith("Case display: removed from Grafana when you apply. One that you edited there stays", Remote(m => m.SetMakes(SetupModel.Case, false)).UntickedNote);
+        Assert.Equal("All PCs: no longer updated from this PC. It stays in Grafana, since other PCs may use it.", Remote(m => m.SetMakes(SetupModel.AllPCs, false)).UntickedNote);
+        Assert.Contains("delete in Grafana yourself", Remote(m => m.SetMakes(SetupModel.Case, false), token: false).UntickedNote);
     }
 
     [Fact]

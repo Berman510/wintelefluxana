@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace Wtf.Wizard;
 
-internal enum SettingsTab { General, Sensors, Dashboard, Database, Grafana, CaseDisplay, About }
+internal enum SettingsTab { General, Sensors, Dashboard, Database, Grafana, About }
 
 /// <summary>
 /// The settings window without its window. It holds two <see cref="SetupModel"/>s of the same install: one as it is
@@ -180,8 +180,27 @@ internal sealed class SettingsModel
         Edited.EffectiveSource.Length == 0 ? "Choosing sensors and panels needs the 2.0 collector. This install reads HWiNFO through the 1.x plugin, which collects everything." :
         "The sensors and panels of this PC are not listed yet. They are here after the next upgrade, or after any other change is applied.";
 
+    /// <summary>What applying does with the dashboards that were unticked; empty when there are none.</summary>
+    public string UntickedNote
+    {
+        get
+        {
+            var gone = Saved.Dashboards.Where(d => !Edited.Makes(d)).ToArray();
+            if (gone.Length == 0) return "";
+            static string Names(IEnumerable<string> of) => string.Join(", ", of.Select(d => Wording.Dashboard(d).Title));
+            if (!UpdatesDashboard) return $"{Names(gone)}: no longer made. What you imported, delete in Grafana yourself.";
+            var own = gone.Where(d => d != SetupModel.AllPCs).ToArray();
+            string[] notes =
+            [
+                .. own.Length > 0 ? [$"{Names(own)}: removed from Grafana when you apply. One that you edited there stays, and is no longer updated."] : Array.Empty<string>(),
+                .. gone.Contains(SetupModel.AllPCs) ? ["All PCs: no longer updated from this PC. It stays in Grafana, since other PCs may use it."] : Array.Empty<string>(),
+            ];
+            return string.Join(" ", notes);
+        }
+    }
+
     /// <summary>What becomes of the changed dashboard when nothing sends it to Grafana; null when something does.</summary>
-    public string? ImportNote => UpdatesDashboard ? null : "No dashboard is sent to your Grafana (Grafana tab). After applying, import the changed dashboard.json there yourself.";
+    public string? ImportNote => UpdatesDashboard ? null : "No dashboard is sent to your Grafana (Grafana tab). After applying, import the changed dashboards there yourself.";
 
     // ---- what applying does
     /// <summary>In one line, before it is done.</summary>

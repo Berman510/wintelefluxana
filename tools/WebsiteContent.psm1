@@ -14,6 +14,9 @@ $script:Utf8 = New-Object Text.UTF8Encoding $false
 # Files a claim may quote: shipped docs and the code that implements them.
 $script:QuotableRx = '^(README\.md|docs/[^/]+\.md|src/[^/]+\.ps1|src/scripts/[^/]+\.(ps1|psm1)|src/dependencies\.json|\.github/(SECURITY|CONTRIBUTING)\.md)$'
 $script:DocRx = '^(README\.md|LICENSE|docs/[^/]+\.md)$'
+# Docs for people who work on this project: not pages of the website's Documentation section. Every other one is, with "site" in
+# the "docs" list of website/content.json.
+$script:NotOnSiteRx = '^docs/(.+-checklist|app-design|tray-design|development|overhead-protocol|remediation-2\.0|roadmap|roadmap-history|screenshots|security-scanning|website-content)\.md$'
 $script:ImageRx = '^docs/images/[a-z0-9][a-z0-9-]*\.png$'
 $script:MaxFileBytes = 5MB
 $script:linkProblems = @()
@@ -128,6 +131,13 @@ function Test-WebsiteContent {
     # Docs links: docs/x.md#anchor must exist.
     foreach ($d in @($c.docs)) {
         if ("$($d.path)" -notmatch $script:DocRx -or -not $tracked.ContainsKey($d.path)) { "docs: $($d.path) is not an exportable tracked doc"; continue }
+    }
+    foreach ($d in @($c.docs | Group-Object path | Where-Object Count -gt 1)) { "docs: $($d.Name) is listed $($d.Count) times" }
+    # The Documentation section of the website: a guide is a page of it, or known not to be.
+    $onSite = @($c.docs | Where-Object { $_.PSObject.Properties['site'] } | ForEach-Object path)
+    foreach ($f in @($tracked.Keys | Where-Object { $_ -match '^docs/[^/]+\.md$' } | Sort-Object)) {
+        if ($f -match $script:NotOnSiteRx) { if ($f -in $onSite) { "docs: $f is both on the website and in NotOnSiteRx (tools/WebsiteContent.psm1)" } }
+        elseif ($f -notin $onSite) { "docs: $f is not on the website: give it a ""site"" in the ""docs"" list of $($script:ContentPath), or add it to NotOnSiteRx (tools/WebsiteContent.psm1)" }
     }
     $anchors = @{}
     foreach ($ref in @($c.capabilities.docs) + @($c.requirements.docs) + @($c.verification.docs) | Where-Object { $_ }) {

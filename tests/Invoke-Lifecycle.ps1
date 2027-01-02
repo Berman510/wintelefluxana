@@ -253,7 +253,8 @@ try {
     foreach ($q in 'CREATE DATABASE pcmetrics', "CREATE USER telegraf WITH PASSWORD '$telegrafPw'", 'GRANT ALL ON pcmetrics TO telegraf') { $null = Invoke-InfluxQL -Url $url -Query $q -Headers $adminH -Post }
     $noDataSec = '20'      # delivery checks that fail on purpose (no HWiNFO data on a runner); the installer first asks after 15 s
     $profilePath = Join-Path $PSScriptRoot 'fixtures\profiles\v1-rtx5090-amd.json'
-    $base = @('-InfluxUrl', $url, '-InfluxVersion', '1', '-Database', 'pcmetrics', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out'), '-NonInteractive', '-Username', 'telegraf', '-Tray', 'false')     # the tray is on by default; its own steps add it
+    $base = @('-InfluxUrl', $url, '-InfluxVersion', '1', '-Database', 'pcmetrics', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out'), '-NonInteractive', '-Username', 'telegraf',
+        '-Dashboards', 'Canvas,Full,AllPCs,Case', '-Tray', 'false')     # the tray is on by default; its own steps add it (and drop these last two)
     $uninstall = {
         param([string[]]$Arguments = @(), [string]$Log)
         # -Command, not -File: -File passes "-Confirm:$false" as a string, which a switch refuses.
@@ -1304,7 +1305,7 @@ try {
         }
         Test-Step '2.0: a plain -Upgrade keeps collector mode (the manifest records the choice) and the installed collector' {
             $scanned = (Read-SensorProfile -Path (Join-Path $dataDir 'hardware-profile.json')).GeneratedAt
-            $code = Invoke-Installer (@('-Upgrade', '-FirstDashboard', 'Full', '-OutputDir', (Join-Path $work 'out-c20-keep')) + $c20)
+            $code = Invoke-Installer (@('-Upgrade', '-Dashboards', 'Canvas,Full,Phone', '-FirstDashboard', 'Full', '-OutputDir', (Join-Path $work 'out-c20-keep')) + $c20)
             Assert ($code -in 0, 10) "exit $code"
             Assert ((Read-SensorProfile -Path (Join-Path $dataDir 'hardware-profile.json')).GeneratedAt -ne $scanned) 'a plain upgrade did not scan again'
             $m = Read-WtfManifest -Path $manifest
@@ -1312,6 +1313,9 @@ try {
             Assert (Test-Path (Join-Path $dataDir 'hardware-profile-1.x.json')) 'a plain upgrade removed the 1.x profile'
             Assert ($m.settings.sensorSource -eq 'lhm') 'a plain upgrade did not keep collector mode'
             Assert ($m.settings.firstDashboard -ceq 'Full') '-FirstDashboard Full was not recorded'
+            $made = @(Get-ChildItem -LiteralPath (Join-Path $work 'out-c20-keep') -Filter *.json | ForEach-Object Name)
+            Assert ("$(@($m.settings.dashboards) -join ',')" -ceq 'Canvas,Full,Phone' -and $m.settings.caseDisplay -eq 'None') "-Dashboards was recorded as '$($m.settings.dashboards)', the case display as '$($m.settings.caseDisplay)'"
+            Assert ($made -contains 'phone.json' -and $made -contains 'canvas.json' -and $made -contains 'dashboard.json' -and $made -notcontains 'case-display.json') "-Dashboards Canvas,Full,Phone made: $made"
             Assert (Test-Path (Join-Path $cdir 'Wtf.Collector.exe')) 'a plain upgrade lost the collector'
             Assert ($m.settings.collector.manifestSha256 -eq $pkgSha -and $m.settings.collector.trust -eq 'untrusted') "a plain upgrade recorded the collector as $($m.settings.collector | ConvertTo-Json -Compress)"
             Assert ($m.settings.allowUntrustedCollector -eq $false) 'the opt-in was carried over to a run that did not give it'
@@ -1395,6 +1399,7 @@ try {
             $d = Get-Content (Join-Path $setupDir 'output\dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
             Assert ($d.uid -eq $uid20 -and @($d.links | Where-Object title -eq '1.x history').Count -eq 1) "the rescan wrote dashboard $($d.uid)"
             Assert ((Get-Content (Join-Path $setupDir 'output\canvas.json') -Raw -Encoding UTF8 | ConvertFrom-Json).uid -ceq (Get-PcCanvasUid $pcName)) 'the rescan made no Canvas overview'
+            Assert ((Get-Content (Join-Path $setupDir 'output\phone.json') -Raw -Encoding UTF8 | ConvertFrom-Json).uid -ceq (Get-PcPhoneUid $pcName)) 'the rescan did not keep the phone overview'
             Assert ((Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId -eq $servicePid) 'the rescan restarted the service'
             & $noLeftovers
             "repaired without a scan; rescanned with the installed collector: $(@($rescanned.Readings).Count) readings"

@@ -64,9 +64,9 @@ public class SetupModelTests
 
     // ---- which pages
     [Theory]
-    [InlineData("Local", "Action Local Options CaseDisplay Summary")]
-    [InlineData("Remote", "Action Influx Account Options CaseDisplay Grafana Summary")]
-    [InlineData("Generate", "Action Influx Options CaseDisplay Summary")]
+    [InlineData("Local", "Action Local Options Dashboards Summary")]
+    [InlineData("Remote", "Action Influx Account Options Dashboards Grafana Summary")]
+    [InlineData("Generate", "Action Influx Options Dashboards Summary")]
     public void Pages_of_a_new_install(string action, string pages) => Assert.Equal(pages, Pages(Model(Enum.Parse<SetupAction>(action))));
 
     [Theory]
@@ -81,8 +81,8 @@ public class SetupModelTests
     public void Lhm_leads_to_the_driver_and_past_hwinfo()
     {
         var state = Snapshots.Sample(collector: "signed", hwinfo: "missing");
-        Assert.Equal("Action Local Source Hwinfo Options CaseDisplay Summary", Pages(Model(state: state)));
-        Assert.Equal("Action Local Source Driver Options CaseDisplay Summary", Pages(Model(state: state, answers: m => m.Source = SetupModel.Lhm)));
+        Assert.Equal("Action Local Source Hwinfo Options Dashboards Summary", Pages(Model(state: state)));
+        Assert.Equal("Action Local Source Driver Options Dashboards Summary", Pages(Model(state: state, answers: m => m.Source = SetupModel.Lhm)));
         Assert.DoesNotContain(WizardPage.Driver, Model(state: Snapshots.Sample(collector: "signed", pawnio: true), answers: m => m.Source = SetupModel.Lhm).Pages());
     }
 
@@ -185,7 +185,8 @@ public class SetupModelTests
     public void The_recorded_settings_are_filled_in()
     {
         var m = Model(SetupAction.Change, state: Snapshots.Sample(installed: "local"));
-        Assert.Equal("Tall", m.CaseDisplay);
+        Assert.Equal("Tall", m.CaseLayout);
+        Assert.Equal("Full Case", string.Join(" ", m.Dashboards));      // the 1.x plugin has no overview as a picture
         Assert.True(m.PresentMon);
         Assert.Equal("30", m.RetentionDays);
         var r = Model(SetupAction.Remote, state: Snapshots.Sample(installed: "remote"));
@@ -320,7 +321,7 @@ public class SetupModelTests
     {
         var r = Model().Build(false);
         Assert.Equal("install", r.Operation);
-        Assert.Equal("CaseDisplay=Wide DiskBuffer=False FirstDashboard=Canvas FrameCapture=False GrafanaAnonymous=True GrafanaLan=False Local=True PresentMon=False ResumeAfterRestart=False RetentionDays=30 Tray=True TrayAllUsers=False WireView=False",
+        Assert.Equal("CaseDisplay=None Dashboards=Canvas,Full DiskBuffer=False FirstDashboard=Canvas FrameCapture=False GrafanaAnonymous=True GrafanaLan=False Local=True PresentMon=False ResumeAfterRestart=False RetentionDays=30 Tray=True TrayAllUsers=False WireView=False",
             string.Join(" ", r.Parameters.Select(p => $"{p.Key}={p.Value}")));
         Assert.Empty(r.Secrets);
         Assert.Equal("plan", Model().Build(true).Operation);
@@ -535,8 +536,32 @@ public class SetupModelTests
         var labels = moving.Actions.Select(a => Wording.Action(a).Title)
             // The console wizard does not ask this one: install.ps1 removes them unless -KeepLocalStack is given.
             .Concat(Wording.Options(moving).Where(o => o.Key != "RemoveLocalStack").Select(o => o.Title))
-            .Concat(SetupModel.CaseDisplays.Select(c => Wording.CaseDisplay(c).Description));
+            .Concat(SetupModel.CaseDisplays.Select(c => Wording.CaseDisplay(c).Description))
+            .Concat(SetupModel.AllDashboards.SelectMany(d => new[] { Wording.Dashboard(d).Title, Wording.Dashboard(d).Description })).Append(Wording.NoDashboard);
         Assert.All(labels, l => Assert.Contains(l, console));
+    }
+
+    // ---- dashboards
+    [Theory]
+    [InlineData("Local", "Canvas Full Phone Case")]
+    [InlineData("Remote", "Canvas Full Phone AllPCs Case")]
+    [InlineData("Generate", "Full AllPCs Case")]
+    public void Only_dashboards_the_install_can_have_are_offered(string action, string offered) =>
+        Assert.Equal(offered, string.Join(" ", SetupModel.AllDashboards.Where(Model(Enum.Parse<SetupAction>(action), state: Snapshots.Sample(collector: "signed")).Offers)));
+
+    [Theory]
+    [InlineData("", "None", "none: readings go to InfluxDB only", null)]
+    [InlineData("Canvas,Full", "Canvas,Full", "Canvas overview, Full dashboard", "Canvas")]
+    [InlineData("Phone,Full", "Full,Phone", "Full dashboard, Phone overview", "Full")]
+    [InlineData("Phone", "Phone", "Phone overview", "Phone")]
+    [InlineData("Case", "Case", "Case display (Wide)", null)]
+    public void The_dashboards_that_are_ticked_are_sent_and_summed_up(string ticked, string sent, string summary, string? first)
+    {
+        var m = Model(state: Snapshots.Sample(collector: "signed"), answers: x => { foreach (var d in SetupModel.AllDashboards) x.SetMakes(d, ticked.Split(',').Contains(d)); });
+        Assert.Equal(sent, m.Build(false).Parameters["Dashboards"]);
+        Assert.Equal(ticked == "Case" ? "Wide" : "None", m.Build(false).Parameters["CaseDisplay"]);
+        Assert.Contains(("Dashboards", summary), m.Summary());
+        Assert.Equal(first, m.OpensFirst);
     }
 
     // ---- secrets

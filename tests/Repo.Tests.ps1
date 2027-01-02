@@ -249,6 +249,7 @@ Describe 'Install options survive upgrade and repair' {
             AppDir = 'this run: the package source; an upgrade without it takes app\ of the setup folder, or keeps the installed app'
             AllowUntrustedApp = 'consent for this run only (the installed app keeps the trust recorded in settings.app)'
             ExcludeSensor = 'kept in sensor-choices.json, and read from it'; HideSensor = 'kept in sensor-choices.json'; HidePanel = 'kept in sensor-choices.json'
+            Dashboards = 'restored from the recorded choice (settings.dashboards, Get-DashboardChoice)'
             TrayStartup = 'restored from the recorded choice, off or on (settings.trayStartup, $startWithWindows)'
         }
         $text = [IO.File]::ReadAllText($path)
