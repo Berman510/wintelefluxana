@@ -37,7 +37,7 @@ With your own Grafana, add a data source of the type **InfluxDB**:
 | Database | `pcmetrics` | the bucket or database, `pcmetrics` unless you chose another |
 | Sign-in | a user that may only read | header `Authorization` with the value `Token <read token>` |
 
-Use an account that can only read. [InfluxDB accounts](installation.md#influxdb) shows how to make one.
+Use an account that can only read. [Create the database and credentials](installation.md#2-create-the-database-and-credentials-optional) shows how to make one.
 
 ## Find your PC's metrics
 

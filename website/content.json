@@ -1568,21 +1568,39 @@
     },
     {
       "file": "docs/images/settings-dashboard.png",
-      "sha256": "c0795b58d34f28ffd539c0b4ad5b94574d87e72083cdc08512fe6d5c9d3ff57f",
-      "alt": "The settings window's Dashboard tab: the dashboard's rows and panels with a checkbox each; 98 of 98 are shown",
+      "sha256": "413bb385d6adcb7417b60eb0a04891aa96e20ef79580ba6d6813f19cd520ec5c",
+      "alt": "The settings window's Dashboard tab with example data: which dashboards there are, what opens first, a link to this PC's metrics, and the full dashboard's panels with a checkbox each",
       "provenance": {
         "kind": "app-window",
-        "description": "The 2.0 app's window on a real PC."
+        "description": "The app's own window with example data (wintelefluxana.exe settings --snapshot)."
       },
       "review": {
         "agent": {
           "status": "reviewed",
-          "date": "2026-12-29",
+          "date": "2027-01-01",
           "notes": "Reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none private found)."
         },
         "owner": {
-          "status": "approved",
-          "date": "2026-12-29"
+          "status": "pending"
+        }
+      }
+    },
+    {
+      "file": "docs/images/metrics-list.png",
+      "sha256": "15442737d851c56caecf30d0e0555c57affca0551c51f8b3cb2bd50ef1273eb4",
+      "alt": "The window This PC's metrics with example data: a search for gpu 0 temp found three temperatures of a graphics card, each with device, name, measurement, reading and unit, and the query of the first one below",
+      "provenance": {
+        "kind": "app-window",
+        "description": "The app's own window with example data (wintelefluxana.exe settings --snapshot)."
+      },
+      "review": {
+        "agent": {
+          "status": "reviewed",
+          "date": "2027-01-01",
+          "notes": "Reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none private found; the PC name is EXAMPLE-PC)."
+        },
+        "owner": {
+          "status": "pending"
         }
       }
     },
@@ -1885,6 +1903,8 @@
       "site": { "group": "Use", "description": "What the panels mean, and how to use the dashboard." } },
     { "path": "docs/tray.md", "title": "Tray icon",
       "site": { "group": "Use", "description": "Status at a glance, pausing, benchmarks, settings and updates." } },
+    { "path": "docs/own-dashboards.md", "title": "Build your own dashboards",
+      "site": { "group": "Use", "description": "Every metric your PC sends, queries to copy, and tips for panels of your own." } },
     { "path": "docs/customization.md", "title": "Customization",
       "site": { "group": "Use", "description": "Change panels, labels and limits, or find a sensor for a panel of your own." } },
     { "path": "docs/benchmarks.md", "title": "Benchmarks",

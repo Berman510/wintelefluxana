@@ -81,6 +81,7 @@ See [Dashboard guide](dashboard.md), [Customization](customization.md) and [Inst
 - Host, GPU and datasource selectors; support for monitoring multiple PCs from one generated dashboard.
 - Timeline annotations for crash-relevant events, configuration changes/manual notes, benchmark sessions and collection pauses, plus event/change/session tables. A collapsed **Legend & help** row at the top explains the markers on the dashboard itself, with a short how-to and links to the guides.
 - [Choice of dashboards](dashboard.md#choosing-dashboards) in setup, the settings window and `install.ps1`: Canvas overview, full dashboard, phone overview, All PCs, case display, or none.
+- [Your own dashboards](own-dashboards.md): a list of every metric this PC sends, with a query for each, in the settings or as a file.
 - [Phone overview](canvas-dashboard.md#phone-overview): the most important readings in one column, made from the PC's own hardware.
 - Optional separate compact case-display dashboard (see below).
 - [Canvas overview](canvas-dashboard.md): the PC drawn as a picture with live values, a state for each part, and a status card that names the most important problem. It opens first; [the full dashboard can instead](canvas-dashboard.md#opening-first).

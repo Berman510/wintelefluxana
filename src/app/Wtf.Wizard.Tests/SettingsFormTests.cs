@@ -638,7 +638,7 @@ public sealed class SettingsFormTests
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
             Assert.True(thread.Join(TimeSpan.FromMinutes(2)));
-            Assert.Equal(54, Directory.GetFiles(folder, "*.png").Length);
+            Assert.Equal(55, Directory.GetFiles(folder, "*.png").Length);
             Assert.All(Directory.GetFiles(folder), p => Assert.True(new FileInfo(p).Length > 5000));
         }
         finally { Directory.Delete(folder, recursive: true); }

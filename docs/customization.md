@@ -18,7 +18,7 @@
 | show new hardware | **Rescan hardware...** in the [tray](tray.md#rescan-hardware) |
 | set fan names and places, text size or parts of the Canvas overview | its [settings file](canvas-dashboard.md#settings) |
 | change a panel yourself | Grafana: save your copy under another name, so that an upgrade does not replace it |
-| build your own dashboard | the [data model](data-model.md#query-your-data): names, units and example queries |
+| build your own dashboard | [Build your own dashboards](own-dashboards.md): your PC's metrics, queries to copy and tips |
 | change how the dashboards are made | [Add or change panels](#add-or-change-panels) |
 
 ## Regenerate after hardware or HWiNFO changes

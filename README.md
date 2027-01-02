@@ -206,6 +206,7 @@ The tray never queries InfluxDB or Grafana itself; the scripts need database cre
 | [Benchmarks](docs/benchmarks.md) | Repeatable sessions, exact FPS statistics, before/after comparisons |
 | [Change tracking](docs/annotations.md) | Manual notes and automatically detected driver/BIOS/Windows/hardware changes |
 | [Alerting](docs/alerting.md) | Optional Grafana alert rules |
+| [Build your own dashboards](docs/own-dashboards.md) | Metrics without our dashboards: every metric of your PC, queries to copy, tips |
 | [Customization](docs/customization.md) | Hardware profile, sensor names, WireView, adding panels, Telegraf settings |
 | [Release notes: 2.1.2](docs/release-notes-2.1.2.md) | Benchmarks, notes and reports on PCs with lowercase or long names |
 | [Release notes: 2.1.1](docs/release-notes-2.1.1.md) | The Canvas overview opens first, updates from the tray |

@@ -1,3 +1,5 @@
+using Wtf.Branding;
+
 namespace Wtf.Wizard;
 
 /// <summary>This PC's metrics: a list to search, the query of the chosen one to copy, and the whole list as a file.</summary>
@@ -19,6 +21,7 @@ internal sealed class MetricsForm : Form
         _report = report;
         Text = Title;
         Font = SystemFonts.MessageBoxFont!;
+        Icon = Brand.CreateIcon(32);
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = ShowInTaskbar = false;
         int Px(int logical) => logical.Px(DeviceDpi);

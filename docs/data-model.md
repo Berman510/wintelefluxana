@@ -55,7 +55,7 @@ sensor source.
 
 ### Example queries
 
-The examples are InfluxQL. Replace `MY-GAMING-PC` with your PC's name as the `host` tag has it (upper and lower case count).
+[Build your own dashboards](own-dashboards.md) shows how to get the query for each of your own sensors. The examples are InfluxQL. Replace `MY-GAMING-PC` with your PC's name as the `host` tag has it (upper and lower case count).
 
 Which PCs send data, and which readings there are:
 
