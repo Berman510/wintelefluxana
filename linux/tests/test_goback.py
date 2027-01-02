@@ -1,319 +1,55 @@
-"""The way back as a whole: setup fails, or is killed, at every step with every kind of changed choice, and then everything is as it was.
+"""The way back as a whole: setup fails, is killed or has no space left, at every step with every kind of changed choice, and then
+everything is as it was.
 
 setup.py, localstack.py, collector.py, program.py, dashboards.py and both HTTP clients are the real ones. Stand-ins: systemd, the two
-servers behind web.send (World), the downloads, PowerShell, the sensors and the part that runs as root. The same with real servers: the
-part "back" of live_setup.py. What may differ afterwards has to be in the table at the top of setup.py, and named by setup.
+servers and the disk (fake_servers.py), the downloads, PowerShell, the sensors and the part that runs as root. The same with real servers:
+the parts "back", "moves", "cut" and "drive" of live_setup.py. What may differ afterwards has to be in the table at the top of setup.py,
+and named by setup.
+
+Two rules are checked after every run, whatever it was (assert_rules):
+- No account is deleted while the settings on this PC, its collector or a datasource in Grafana still sign in with it.
+- Going back needs no new space: it works just as well when not one more file can be written.
+
+Each class takes some seconds and shares nothing with the others, so they can run at the same time:
+    for c in $(grep -o "^class [A-Za-z]*" tests/test_goback.py | cut -c7-); do python3 -m unittest tests.test_goback.$c & done; wait
 """
-import base64
 import contextlib
 import copy
+import errno
 import json
 import os
 import re
 import shutil
 import time
-import tomllib
 import unittest
+from collections.abc import Callable
 from datetime import UTC, datetime
-from email.message import Message
 from pathlib import Path
 from unittest import mock
-from urllib.parse import parse_qs, unquote, urlsplit
 
 from ltfa import collector, dashboards, downloads, localstack, paths, pcidentity, program, rootpart, setup
 from ltfa import http as web
 from ltfa import settings as store
-from ltfa.collector import UNIT
-from ltfa.localstack import GRAFANA, INFLUXDB, PORT
-from ltfa.settings import EXISTING, LOCAL, Login, Settings
+from ltfa.localstack import GRAFANA
+from ltfa.settings import EXISTING, LOCAL, Login
 from ltfa.setup import Choices, SetupError
+from tests.fake_servers import BOARD, SERVER, World, stamp
 from tests.test_setup import Home
 
 POSIX = os.name == "posix"
-SERVER, BOARD = "http://10.0.0.5:8086", "http://10.0.0.5:3000"
 HOST = setup.socket.gethostname()
 X_ID = "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e"
+NOTE = "setup-undo.json"
+# What is on a PC only while a setup runs, or after one that was cut off.
+OF_A_RUN = re.compile(r"ltfa-before|ltfa-servers|setup-undo|localstack-undo|/\.setup-|/\.new-|/\.before-|\.(back|part)$")
+# Of these, in the data folders, only the names are compared: they hold what was recorded.
+RECORDED = re.compile(r"ltfa/(influxdb|grafana)/(data|meta)[^/]*$")
+OLD, NEW = {"influxdb": "1.13.2", "grafana": "13.4.1"}, {"influxdb": "1.13.3", "grafana": "13.5.0"}
+FULL = OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
 
 
 class Killed(BaseException):
     """The run ends here, without a chance to clean up."""
-
-
-def answer(status: int, data: object = None, **headers: str) -> web.Response:
-    message = Message()
-    for name, value in headers.items():
-        message[name.replace("_", "-")] = value
-    return web.Response(status, message, b"" if data is None else json.dumps(data).encode())
-
-
-def stamp(seconds: float) -> str:
-    return datetime.fromtimestamp(seconds, UTC).isoformat().replace("+00:00", "Z")
-
-
-class InfluxDB:
-    """An InfluxDB 1.x: accounts, databases with their history, registrations and the values of each PC."""
-
-    def __init__(self, **users: str):
-        self.users = {name: [password, True] for name, password in users.items()}
-        self.grants: dict[tuple[str, str], str] = {}                    # user, database: READ, WRITE or ALL PRIVILEGES
-        self.databases: dict[str, str] = {}                             # name: duration
-        self.points: dict[str, list[dict]] = {}                         # by database: registrations and keys
-        self.values: dict[str, list[tuple[str, float]]] = {}            # by database: host and time
-        self.shortened: list[str] = []
-        self.down = False
-        self.before_select = lambda: None
-
-    def send(self, method: str, path: str, query: dict[str, str], headers: dict[str, str], body: str) -> web.Response:
-        if self.down:
-            raise web.ClientError("InfluxDB does not answer.")
-        if path == "/ping":
-            return answer(204, X_Influxdb_Version="1.13.2")
-        user, _, password = base64.b64decode(headers.get("Authorization", "Basic ").split(" ")[1]).decode().partition(":")
-        if user not in self.users or self.users[user][0] != password:
-            return answer(401, {"error": "authorization failed"})
-        database = query.get("db", "")
-        if path == "/write":
-            if not self.may(user, database, "WRITE"):
-                return answer(403, {"error": "not authorized to write"})
-            if database not in self.databases:
-                return answer(404, {"error": "database not found"})
-            for line in body.splitlines():
-                self.write(database, line)
-            return answer(204)
-        return self.query(user, query.get("db", ""), query["q"])
-
-    def may(self, user: str, database: str, right: str) -> bool:
-        return self.users[user][1] or self.grants.get((user, database)) in (right, "ALL PRIVILEGES")
-
-    def write(self, database: str, line: str) -> None:
-        name, host, fields, at = re.fullmatch(r"(\w+),host=(\S+) (.*) (\d+)", line).groups()
-        values = {k: v[1:-1] if v.startswith('"') else int(v[:-1]) for k, v in re.findall(r'(\w+)=("[^"]*"|\d+i)', fields)}
-        self.points[database].append({"_": name, "host": host, "time": stamp(int(at) / 1e9), **values})
-
-    def query(self, user: str, database: str, q: str) -> web.Response:
-        def rows(*found: dict) -> web.Response:
-            return answer(200, {"results": [{"series": [{"columns": list(f), "values": [list(f.values())]} for f in found]}]})
-
-        def refused(text: str) -> web.Response:
-            return answer(200, {"results": [{"error": text}]})
-        names = [n.replace('\\"', '"') for n in re.findall(r'"([^"]*)"', q)]
-        if re.match("SELECT|SHOW (MEASUREMENTS|TAG)", q):
-            if not self.may(user, database, "READ"):
-                return answer(403, {"error": f"{user} not authorized to read"})
-            if database not in self.databases:
-                return refused(f"database not found: {database}")
-            self.before_select()
-            if 'FROM "wtf_pc' in q:
-                kept = [p for p in self.points[database] if p["_"] == re.search(r'FROM "(\w+)"', q)[1]]
-                return rows(*sorted(kept, key=lambda p: p["time"], reverse=True))
-            values = self.values[database]
-            if limit := re.search(r"time <= (\d+)", q):
-                values = [v for v in values if v[1] * 1e9 <= int(limit[1])]
-            if host := re.search(r"\"host\" = '([^']*)'", q):
-                values = [v for v in values if v[0] == host[1]]
-            last = {host: max(t for h, t in values if h == host) for host, _ in values}
-            if q.startswith("SHOW TAG"):
-                return rows(*({"key": "host", "value": host} for host in last if "wtf_sensor" in q))
-            return rows(*({"host": host, "time": stamp(at), "v": 1} for host, at in last.items() if "wtf_collector_health" in q))
-        if not self.users[user][1]:
-            return answer(403, {"error": "requires admin privilege"})
-        if q == "SHOW USERS":
-            return rows(*({"user": name, "admin": admin} for name, (_, admin) in self.users.items()))
-        if q == "SHOW DATABASES":
-            return rows(*({"name": name} for name in self.databases))
-        if q.startswith("SHOW RETENTION"):
-            return rows({"name": "autogen", "duration": self.databases[names[0]], "shardGroupDuration": "24h0m0s", "default": True})
-        if q.startswith("SHOW GRANTS"):
-            return rows(*({"database": db, "privilege": right} for (name, db), right in self.grants.items() if name == names[0]))
-        if q.startswith("CREATE DATABASE"):
-            days = re.search(r"DURATION (\d+)d SHARD", q)
-            self.databases[names[0]], self.points[names[0]], self.values[names[0]] = f"{int(days[1]) * 24}h0m0s" if days else "0s", [], []
-        elif q.startswith("ALTER RETENTION"):
-            said = re.search(r"DURATION (\S+) SHARD", q)[1]
-            hours = 0 if said == "INF" else int(said[:-1]) * 24 if said.endswith("d") else int(said.split("h")[0])
-            had = int(self.databases[names[1]].split("h")[0].rstrip("s"))
-            if hours and (not had or hours < had):
-                self.shortened.append(names[1])
-            self.databases[names[1]] = f"{hours}h0m0s" if hours else "0s"
-        elif q.startswith("CREATE USER"):
-            self.users[names[0]] = [re.search("PASSWORD '([^']*)'", q)[1], "ALL PRIVILEGES" in q]
-        elif q.startswith("SET PASSWORD"):
-            self.users[names[0]][0] = re.search("= '([^']*)'", q)[1]
-        elif q.startswith("DROP USER"):
-            del self.users[names[0]]
-            self.grants = {k: v for k, v in self.grants.items() if k[0] != names[0]}
-        elif q.startswith("GRANT"):
-            self.grants[names[1], names[0]] = q.split(" ON ")[0][6:].replace("ALL", "ALL PRIVILEGES")
-        elif q.startswith("REVOKE"):
-            self.grants.pop((names[1], names[0]), None)
-        else:
-            raise AssertionError(q)
-        return rows()
-
-
-class Board:
-    """A Grafana: datasources, folders and dashboards with their versions. Every token may do everything."""
-
-    def __init__(self, world: "World"):
-        self.world, self.down = world, False
-        self.datasources: dict[str, dict] = {}
-        self.folders: dict[str, str] = {}
-        self.dashboards: dict[str, list[dict]] = {}
-
-    def send(self, method: str, path: str, query: dict[str, str], body: dict) -> web.Response:
-        if self.down:
-            raise web.ClientError("Grafana does not answer.")
-        parts = path.strip("/").split("/")[1:]
-        what, name = parts[0], unquote(parts[-1])
-        if what == "health":
-            return answer(200, {"database": "ok", "version": "13.4.1"})
-        if what in ("user", "org"):
-            return answer(200, {"login": "sa", "name": "Main", "id": 1})
-        if what == "access-control":
-            return answer(200, {"dashboards:create": ["*"], "folders:create": ["*"], "dashboards:write": ["*"]})
-        if what == "folders":
-            if method == "POST":
-                self.folders[body["uid"]] = body["title"]
-            return answer(200 if (body or {}).get("uid", name) in self.folders else 404, {"uid": name, "title": self.folders.get(name)})
-        if what == "datasources":
-            return self.datasource(method, parts, name, query, body)
-        if parts[1:] == ["db"]:
-            one = dict(body["dashboard"])
-            versions = self.dashboards.setdefault(one["uid"], [])
-            one["version"] = len(versions) + 1
-            versions.append({"dashboard": one, "meta": {"folderUid": body.get("folderUid", "")}, "message": body["message"]})
-            return answer(200, {"uid": one["uid"], "url": "/d/" + one["uid"]})
-        versions = self.dashboards.get(parts[2])
-        if not versions:
-            return answer(404)
-        if method == "DELETE":
-            del self.dashboards[parts[2]]
-            return answer(200, {})
-        if "versions" in parts:
-            return answer(200, {"versions": [{"version": n, "message": v["message"], "data": v["dashboard"]} for n, v in enumerate(versions, 1)]})
-        return answer(200, versions[-1])
-
-    def datasource(self, method: str, parts: list[str], name: str, query: dict[str, str], body: dict) -> web.Response:
-        if method == "POST":
-            self.datasources[body["name"]] = {**body, "uid": f"uid{len(self.datasources)}-{body['name']}"}
-            return answer(200, {"datasource": self.datasources[body["name"]]})
-        if len(parts) == 1:
-            return answer(200, list(self.datasources.values()))
-        if parts[-1] == "health":
-            return answer(200, {"status": "OK"})
-        if parts[1] == "name":
-            return answer(200, self.datasources[name]) if name in self.datasources else answer(404)
-        if parts[1] == "proxy":
-            one = next(d for d in self.datasources.values() if d["uid"] == unquote(parts[3]))
-            sign = base64.b64encode(f"{one['user']}:{one['secureJsonData']['password']}".encode()).decode()
-            there = (self.world.influx.get(web.address(one["url"])) or self.world.here).send("GET", "/query", query, {"Authorization": "Basic " + sign}, "")
-            return answer(there.status if there.status == 200 else 400, there.json())
-        uid = next((n for n, d in self.datasources.items() if d["uid"] == name), None)
-        if method == "DELETE" and uid:
-            del self.datasources[uid]
-        return answer(200 if uid else 404, {"status": "OK"})
-
-
-class World:
-    """The servers, systemd and the part that runs as root."""
-
-    def __init__(self):
-        self.influx, self.boards = {SERVER: InfluxDB(root="r00t")}, {BOARD: Board(self)}
-        self.here, self.board = InfluxDB(), Board(self)     # those on this PC, which answer while their services run
-        self.asked, self.fail_at = 0, 0                     # requests to servers and systemd, and the one that gets no answer
-        self.enabled: dict[str, str] = {}
-        self.active: set[str] = set()
-        self.root: str | None = None
-        self.sends = True                                   # the collector's values arrive
-        self.restarts: list[str] = []
-        for server in (self.here, *self.influx.values()):
-            server.before_select = self.collect
-
-    def local(self, url: str) -> tuple[object, str] | None:
-        """The server of this PC behind an address, and the unit that has to run for it."""
-        for unit, server, file, port in ((PORT, self.here, paths.user_units_dir() / PORT, r"ListenStream=127.0.0.1:(\d+)"),
-                                         (GRAFANA, self.board, paths.grafana_conf(), r"http_port = (\d+)")):
-            if file.exists() and f"http://127.0.0.1:{re.search(port, file.read_text())[1]}" == url:
-                return server, unit
-        return None
-
-    def send(self, method: str, url: str, what: str, *, headers: dict | None = None, body: bytes | None = None, timeout: float = 0) -> web.Response:
-        self.ask(web.ClientError)
-        parts = urlsplit(url)
-        base, query = f"{parts.scheme}://{parts.netloc}", {k: v[0] for k, v in parse_qs(parts.query).items()}
-        server = {**self.influx, **self.boards}.get(base)
-        if server is None:
-            server, unit = self.local(base) or (None, "")
-            if unit not in self.active or INFLUXDB not in self.active:
-                raise web.ClientError(f"Cannot reach {what} at {base}.")
-        text = (body or b"").decode()
-        if isinstance(server, Board):
-            return server.send(method, parts.path, query, json.loads(text) if text else None)
-        if "form-urlencoded" in (headers or {}).get("Content-Type", ""):
-            query |= {k: v[0] for k, v in parse_qs(text).items()}
-        return server.send(method, parts.path, query, headers or {}, text)
-
-    def ask(self, error: type[Exception]) -> None:
-        self.asked += 1
-        if self.asked == self.fail_at:
-            raise error("made up")
-
-    def ask_influxdb(self, path: str, statement: str = "", login: tuple[str, str] | None = None) -> tuple[int, dict]:
-        self.ask(ConnectionRefusedError)
-        if INFLUXDB not in self.active:
-            raise ConnectionRefusedError
-        if path == "/ping":
-            return 204, {}
-        if statement.startswith("CREATE USER") and not self.here.users:
-            self.here.users[localstack.ADMIN] = [re.search("PASSWORD '(.*)' WITH", statement)[1], True]
-            return 200, {}
-        sign = base64.b64encode(":".join(login or ("", "")).encode()).decode()
-        got = self.here.send("GET", "/query", {"q": statement}, {"Authorization": "Basic " + sign}, "")
-        return got.status, {"results": [{"series": [{"values": [[u, admin] for u, (_, admin) in self.here.users.items()]}]}]}
-
-    def collect(self) -> None:
-        """What the collector sent since somebody looked last: with the settings, sign-in and name that are in its files now."""
-        if UNIT not in self.active or not self.sends:
-            return
-        conf = tomllib.loads(paths.telegraf_conf().read_text(encoding="utf-8"))
-        out, secret = conf["outputs"]["influxdb"][0], lambda name: (collector.secrets_dir() / name).read_text()
-        found = self.local(out["urls"][0])
-        server = self.influx.get(out["urls"][0]) or found and found[0]
-        if server.users.get(secret("influx_user"), [""])[0] == secret("influx_password") and server.may(secret("influx_user"), out["database"], "WRITE"):
-            values, host = server.values[out["database"]], conf["agent"]["hostname"]
-            # Later than the last one also when the clock of a virtual machine is set back, for which a test does not wait.
-            values.append((host, max([time.time(), *(at + 0.001 for name, at in values if name == host and at < time.time() + 60)])))
-
-    def systemctl(self, verb: str, *units: str, check: bool = True) -> str:
-        if check:
-            self.ask(collector.CollectorError)
-        if verb == "show":
-            unit, there = units[-1], (paths.user_units_dir() / units[-1]).exists()
-            return {"--property=ActiveState": "active" if unit in self.active else "inactive", "--property=MainPID": "0",
-                    "--property=FragmentPath": str(paths.user_units_dir() / unit) if there else "",
-                    "--property=UnitFileState": self.enabled.get(unit, "disabled") if there else ""}.get(units[0], "")
-        for unit in units:
-            if verb in ("start", "restart"):
-                if not (paths.user_units_dir() / unit).exists():
-                    raise collector.CollectorError(f"Unit {unit} not found")
-                self.active.add(unit)
-                self.restarts.append(unit)
-                if unit == GRAFANA:
-                    (paths.grafana_data_dir() / "data").mkdir(exist_ok=True)
-                    (paths.grafana_data_dir() / "data/grafana.db").touch()
-                    # Provisioned at its start, from the file that localstack wrote.
-                    text = localstack._datasource_file().read_text()
-                    self.board.datasources["PC Metrics"] = {"name": "PC Metrics", "uid": localstack.DATASOURCE_UID, "type": "influxdb",
-                                                            "url": re.search("url: (.*)", text)[1], "user": "grafana",
-                                                            "jsonData": {"dbName": json.loads(re.search("dbName: (.*)", text)[1])},
-                                                            "secureJsonData": {"password": (paths.influxdb_data_dir() / "secrets/grafana").read_text()}}
-                elif unit == INFLUXDB:
-                    (paths.influxdb_data_dir() / "meta").mkdir(exist_ok=True)
-            elif verb == "stop":
-                self.active.discard(unit)
-            elif verb in ("enable", "disable"):
-                self.enabled[unit] = verb + "d"
-        return ""
 
 
 @unittest.skipUnless(POSIX, "setup needs Linux")
@@ -323,20 +59,20 @@ class Back(Home):
         self.kind = None
         self.use(mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.home / "run")}))
         self.world = world = World()
-        source = self.home.parent / "program"               # a small one: it is copied at every run
-        for name in ("ltfa", "root", "src/scripts"):
-            (source / name).mkdir(parents=True)
-            (source / name / "file").write_text("of this version")
-        (source / "dependencies.json").write_text("{}")
-        (source / "src/VERSION").write_text("2.0.0")
-        self.source = source
-        versions = {"telegraf": "1", "powershell": "7", "influxdb": "1.13.2", "grafana": "13.4.1"}
+        self.versions = {"telegraf": "1", "powershell": "7", **OLD}
+        for number in ("2.0.0", "2.1.0"):                   # two packages, small ones: they are copied at every run
+            tree = self.home.parent / f"package-{number}"
+            for name in ("ltfa", "root", "src/scripts"):
+                (tree / name).mkdir(parents=True)
+                (tree / name / "file").write_text(f"of {number}")
+            (tree / "dependencies.json").write_text("{}")
+            (tree / "src/VERSION").write_text(number)
 
         def fetch(name, into, progress=None):
-            folder = into / f"{name}-{versions[name]}"
-            folder.mkdir(parents=True, exist_ok=True)
+            folder = into / f"{name}-{self.versions[name]}"
+            if not folder.exists():
+                folder.mkdir(parents=True)
             return folder
-        self.versions = versions
 
         def generate(scan, into, host, kinds, powershell, files, datasource):
             made = {}
@@ -347,38 +83,63 @@ class Back(Home):
             return dashboards.Made(made, [])
         self.content = "first"
 
-        def root(version):
+        def root(version: Callable[[], str | None]):
             def act(*_):
-                world.root = version
+                world.root = version()
                 return []
             return act
-        for what, changes in ((web, {"send": world.send}), (program, {"HERE": source}),
+        quick = {name: getattr(pcidentity, name) for name in ("ensure_key", "read_database")}         # they pause for seconds
+        for what, changes in ((web, {"send": world.send}), (program, {"HERE": self.home.parent / "package-2.0.0"}),
                               (collector, {"systemctl": world.systemctl, "hardware": lambda: ("CPU", "GPU"), "wait_for_services": lambda: [],
                                            "missing": lambda services: [], "scan": lambda into, tree: into.write_text('{"readings": [1]}')}),
                               (localstack, {"_systemctl": world.systemctl, "_ask_influxdb": world.ask_influxdb, "_check_system": lambda: None, "_apart": lambda pid: True,
                                             "_listeners": lambda ipv4=False: {}, "_healthy": lambda url: GRAFANA in world.active, "_sockets": lambda pid: set(),
                                             "_listening": lambda pid: set(range(3000, 3100)), "_new_token": lambda url, password: "token",
-                                            "_grafana_up": lambda: "13.4.1" if GRAFANA in world.active else None}),
-                              (downloads, {"fetch": fetch, "pins": lambda: {n: downloads.Pin(n, v, "", "", 1, "", "bin/" + n) for n, v in versions.items()}}),
+                                            "_grafana_up": lambda: world.grafana() if GRAFANA in world.active else None}),
+                              (downloads, {"fetch": fetch, "pins": lambda: {n: downloads.Pin(n, v, "", "", 1, "", "bin/" + n) for n, v in self.versions.items()}}),
                               (dashboards, {"generate": generate}), (setup, {"ARRIVE": 2}),
-                              (rootpart, {"installed_version": lambda: world.root, "install_root_part": root("2.0.0"), "update_root_part": root("2.0.0"),
-                                          "remove_root_part": root(None), "has_password": lambda: True,
+                              (pcidentity, {n: lambda *a, real=real: real(*a, pause=lambda s: None) for n, real in quick.items()}),
+                              (rootpart, {"installed_version": lambda: world.root, "install_root_part": root(program.version), "update_root_part": root(program.version),
+                                          "remove_root_part": root(lambda: None), "has_password": lambda: True,
                                           "service_states": lambda: {s: "active" for s in rootpart.SERVICES}})):
             self.use(mock.patch.multiple(what, **changes))
         self.use(mock.patch.object(collector.time, "sleep", lambda s: None))
         self.use(mock.patch.object(os, "fsync", lambda handle: None))
-        ensure_key = pcidentity.ensure_key
-        self.use(mock.patch.object(pcidentity, "ensure_key", lambda *a: ensure_key(*a, pause=lambda s: None)))
         monotonic = iter(range(10**9))
         self.use(mock.patch.object(collector.time, "monotonic", lambda: next(monotonic) / 10))
 
+    def use_version(self, number: str) -> None:
+        """From here on setup is the one of this package, with the servers that are pinned in it."""
+        program.HERE = self.home.parent / f"package-{number}"
+        self.versions |= NEW if number == "2.1.0" else OLD
+
     # ------------------------------------------------------------------ what there is
+
+    def files(self) -> dict[str, str]:
+        """Every file by its path, without the programs in tools/. Of what was recorded only the names."""
+        found, top = {}, str(self.home)
+        for folder, folders, names in os.walk(top):
+            inside = folder[len(top) + 1:]
+            if inside.endswith("ltfa/tools"):
+                folders.clear()
+                continue
+            for name in [n for n in folders if os.path.islink(f"{folder}/{n}") or RECORDED.search(f"{inside}/{n}")]:
+                found[f"{inside}/{name}"] = os.readlink(f"{folder}/{name}") if os.path.islink(f"{folder}/{name}") else "recorded"
+                folders.remove(name)
+            for name in names:
+                path = f"{folder}/{name}"
+                if os.path.islink(path):
+                    found[f"{inside}/{name}"] = os.readlink(path)
+                elif not name.endswith(".lock"):
+                    with open(path, encoding="utf-8", errors="replace") as file:
+                        found[f"{inside}/{name}"] = file.read()
+        return found
 
     def picture(self) -> dict[str, object]:
         """Everything that setup can change, but for the recorded values and when a registration was written."""
         servers = {"this PC": (self.world.here, self.world.board), "elsewhere": (self.world.influx[SERVER], self.world.boards[BOARD])}
-        found = {"files": {n: t for n, t in self.files().items() if not re.search(r"ltfa/(influxdb|grafana)/(data|meta)|/tools/", n)},
-                 "modes": {n: (self.home / n).stat().st_mode & 0o777 for n in self.files() if "secret" in n},
+        files = self.files()
+        found = {"files": files, "modes": {n: (self.home / n).stat().st_mode & 0o777 for n in files if "secret" in n},
                  "runs": {u for u in self.world.active}, "starts": {u for u, state in self.world.enabled.items() if state == "enabled"},
                  "services": self.world.root, "status": store.load_settings() and setup.status()["state"]}
         if GRAFANA not in self.world.active:                # it reads the file that localstack wrote, which is in files, at its next start
@@ -403,10 +164,12 @@ class Back(Home):
             new = {k: v for k, v in now.items() if was.get(k, None) != v} if isinstance(now, dict) else now - was if isinstance(now, set) else now
             gone = {k: v for k, v in was.items() if k not in now} if isinstance(was, dict) else was - now if isinstance(was, set) else was
             self.assertFalse(gone, f"{what}: gone")
+            if what.endswith("history") and "the new length of history" in left:
+                continue
             if what.endswith(("history", "PCs", "rights")):           # of databases that are new, or names
                 for key, value in new.items():
                     database = key[1] if what.endswith("rights") else key
-                    if what.endswith("rights") and f"the InfluxDB account {key[0]}" in left:
+                    if what.endswith("rights") and f"the InfluxDB account {key[0]}" in left or what.endswith("PCs") and f"this PC's registration in the database {key}" in left:
                         continue
                     if f"the new database {database}" in left or "what InfluxDB and Grafana on this PC keep" in left and what.startswith("this PC"):
                         continue
@@ -415,9 +178,13 @@ class Back(Home):
                     names = {p[0] for p in value - was[key]} if what.endswith("PCs") else set()
                     self.assertTrue(names and all(f"the name {n} in the database {database}" in left for n in names), f"{what}: {key} {value} against {was.get(key)}")
                 continue
+            if what.endswith(("folders", "dashboards")) and "the new dashboards and folders in Grafana" in left:
+                continue                                    # Grafana did not answer
             if what.endswith("folders"):
                 self.assertTrue(all(f"the folder {title} in Grafana" in left for title in new.values()), (new, left))
                 continue
+            if what.endswith("dashboards"):
+                new = {k: v for k, v in new.items() if f"the new dashboard {k} in Grafana" not in left}
             if what.endswith(("accounts", "datasources")) and what.startswith("elsewhere"):
                 named = "the InfluxDB account {}" if what.endswith("accounts") else "the datasource {} in Grafana"
                 new = {k: v for k, v in new.items() if k in was or named.format(k) not in left}
@@ -425,8 +192,29 @@ class Back(Home):
                 continue
             if what in ("files", "modes"):
                 new = {n: v for n, v in new.items() if not (n.endswith("ltfa/pc.json") and n not in was and "the name " in left)
-                       and not ("what InfluxDB and Grafana" in left and re.search("ltfa/(influxdb|grafana)", n))}
+                       and not ("what InfluxDB and Grafana" in left and re.search("ltfa/(influxdb|grafana)", n))
+                       and not (n.endswith(".newer") and "what the newer version had made of its data" in left)
+                       and not ("newer than before" in left and re.search(r"(state\.json|user/ltfa-(influxdb|grafana)\.service)$", n))}
             self.assertFalse({k: (was.get(k), v) for k, v in new.items()} if isinstance(new, dict) else new, f"{what}: new or other")
+
+    def assert_rules(self, ended: bool = True) -> None:
+        """What holds after every run, and ended: one that was not cut off."""
+        world, used = self.world, []
+        settings, secrets = store.load_settings(), store.load_secrets()
+        if settings and settings.influx_url:
+            accounts = world.influx[SERVER].users if settings.influx_url == SERVER else world.here.users
+            used += [(accounts, login.user, login.password, "the settings") for login in (secrets.influx_write, secrets.influx_read) if login]
+            self.assertLessEqual({*settings.accounts}, accounts.keys(), "the settings name an account that is gone")
+        if collector.UNIT in world.active:
+            conf, user, password = world.sender
+            used.append((world.influx[SERVER].users if conf["outputs"]["influxdb"][0]["urls"] == [SERVER] else world.here.users, user, password, "the collector"))
+        for board in (world.board, *world.boards.values()):
+            used += [(world.influx[SERVER].users if d["url"] == SERVER else world.here.users, d["user"], d["secureJsonData"]["password"], f"the datasource {d['name']}")
+                     for d in board.datasources.values()]
+        for accounts, user, password, where in used:
+            self.assertEqual(accounts.get(user, ["gone"])[0], password, f"{where} cannot sign in as {user}")
+        if ended:
+            self.assertFalse([n for n in self.files() if OF_A_RUN.search(n)], "left behind by setup")
 
     # ------------------------------------------------------------------ installs, and choices that change them
 
@@ -462,32 +250,14 @@ class Back(Home):
                        "its own sign-in": dict(influx_read=Login("root", "r00t")),
                        "all": self.elsewhere(database="games", continue_pc="", pc_name="new-name", dashboards=("Full", "Case"), days=5)}
 
-    def fails(self, step: str, choices: dict, error: BaseException) -> str:
-        """What setup names as still there when this step fails after its work."""
-        real = getattr(setup._Run, "_" + step)
-
-        def worse(run):
-            with contextlib.suppress(setup._Skip):
-                real(run)
-            raise error
-        said = []
-        with mock.patch.object(setup._Run, "_" + step, worse), self.assertRaises(type(error) if isinstance(error, Killed) else (SetupError, type(error))):
-            if isinstance(error, Killed):
-                with mock.patch.object(setup._Run, "_failed", lambda run, e: (_ for _ in ()).throw(e)):
-                    setup.run(Choices(**choices), said.append)
-            else:
-                setup.run(Choices(**choices), said.append)
-        if isinstance(error, Killed):
-            localstack._undoable = False                    # the next run is a process of its own
-        return said[-1].detail if said and said[-1].state == "undone" else ""
-
     def as_new(self, mode: str, paused: bool = False) -> None:
         """Another PC, as it is after an install, with other servers. Of the same kind as the last one it is a copy of that."""
         kept = self.home.parent / "kept"
         if self.kind != (mode, paused):
             self.doCleanups()
             self.setUp()
-            self.install(mode, paused)
+            if mode:
+                self.install(mode, paused)
             self.kind, kept, self.world_then = (mode, paused), self.home.parent / "kept", copy.deepcopy(self.world)
             shutil.copytree(self.home, kept, symlinks=True)
         else:
@@ -496,47 +266,76 @@ class Back(Home):
             shutil.copytree(kept, self.home, symlinks=True)
             self.world.__dict__ = copy.deepcopy(self.world_then).__dict__
             localstack._undoable = False
+        self.use_version("2.0.0")
         self.content = "second"                             # the next dashboards differ
 
-    # ------------------------------------------------------------------ the tests
+    # ------------------------------------------------------------------ a run that does not get through
+
+    def cut_off(self, run: Callable[[], object]) -> None:
+        """This run is killed by whatever raises Killed in it, and the next one is a process of its own."""
+        with mock.patch.object(setup._Run, "_failed", lambda run, e: (_ for _ in ()).throw(e)), self.assertRaises(Killed):
+            run()
+        localstack._undoable = False
+        self.assert_rules(ended=False)
+
+    def fails(self, step: str, choices: dict, error: BaseException, half: bool = False) -> str:
+        """What setup names as still there when this step fails after its work. FULL: because the disk is full from then on.
+        half: going back does not get through either."""
+        real, said = getattr(setup._Run, "_" + step), []
+
+        def worse(run):
+            with contextlib.suppress(setup._Skip):
+                real(run)
+            if error is FULL:
+                self.world.disk.fill()
+                with open(self.home / "one more", "w"):
+                    pass
+            raise error
+        with mock.patch.object(setup._Run, "_" + step, worse):
+            if isinstance(error, Killed):
+                self.cut_off(lambda: setup.run(Choices(**choices), said.append))
+                return ""
+            with self.world.disk.watched() if error is FULL else contextlib.nullcontext(), self.assertRaises((SetupError, type(error))) as caught:
+                setup.run(Choices(**choices), said.append)
+        self.world.disk.empty()
+        if error is FULL:
+            self.assertRegex(str(caught.exception), "The disk is full. Free some space and run this again")
+        self.assertEqual("failed too" in str(caught.exception), half, caught.exception)
+        return said[-1].detail if said and said[-1].state == "undone" else ""
+
+    def works_again(self, choices: dict) -> str:
+        """The same setup once more: nothing that is still there is in its way. Returns its notes."""
+        notes = " ".join(setup.run(Choices(**choices)).notes)
+        self.assertEqual(setup.status()["state"], "working")
+        self.assert_rules()
+        return notes
+
+
+class Cases(Back):
+    """What the classes below try with one kind of install each."""
 
     def check_failures(self, mode: str, names: list[str] | None = None, paused: bool = False) -> None:
         for name in names or self.changes(mode):
             for step in setup.STEPS:
-                for error in (SetupError("made up"), KeyboardInterrupt()) if step in ("servers", "collector", "commit") else (SetupError("made up"),):
-                    with self.subTest(mode, change=name, step=step, error=type(error).__name__, paused=paused):
+                for error in (SetupError("made up"), FULL, *([KeyboardInterrupt()] if step in ("servers", "collector", "commit") else [])):
+                    with self.subTest(mode, change=name, step=step, error=error, paused=paused):
                         self.as_new(mode, paused)
                         choices, before = self.changes(mode)[name], self.picture()
                         left = self.fails(step, choices, error)
                         self.assert_same(before, self.picture(), left)
+                        self.assert_rules()
                         for influx in (self.world.here, self.world.influx[SERVER]):
                             self.assertFalse(influx.shortened if step != "commit" else [], "the history was shortened")
-                        self.assertFalse((paths.data_dir() / "setup-undo.json").exists())
-                        setup.run(Choices(**choices))       # and nothing that is still there is in the way of the same again
-                        self.assertEqual(setup.status()["state"], "working")
-
-    def test_an_install_with_its_own_servers_is_as_it_was_after_a_failure(self):
-        self.check_failures(LOCAL)
-
-    def test_an_install_with_other_servers_is_as_it_was_after_a_failure(self):
-        self.check_failures(EXISTING)
-
-    def test_a_paused_install_is_as_it_was_after_a_failure(self):
-        self.check_failures(LOCAL, ["none", "all", "other servers"], paused=True)
-        self.check_failures(EXISTING, ["none", "all", "this PC"], paused=True)
-
-    def test_a_paused_install_is_as_it_was_after_a_run_that_was_killed(self):
-        self.check_killed(LOCAL, ["none", "all"], paused=True)
-        self.check_killed(EXISTING, ["this PC"], paused=True)
+                        self.works_again(choices)
 
     def check_killed(self, mode: str, names: list[str] | None = None, paused: bool = False) -> None:
-        """Killed at a step, and then a later setup without choices fails: early, and after everything was done."""
+        """Killed at a step, and then a later setup without choices fails: early, late, and when the disk is full by then."""
         for name in names or self.changes(mode):
             for step in setup.STEPS:
                 if step == "check":
                     continue                                # nothing is changed by it
-                for then in ("download", "verify") if name in ("none", "all", "other servers", "this PC") else ("verify",):
-                    with self.subTest(mode, change=name, killed=step, then=then, paused=paused):
+                for then, error in (("download", FULL), ("verify", SetupError("made up"))) if name in ("none", "all", "other servers", "this PC") else (("verify", FULL),):
+                    with self.subTest(mode, change=name, killed=step, then=then, error=error, paused=paused):
                         self.as_new(mode, paused)
                         choices, before = self.changes(mode)[name], self.picture()
                         self.fails(step, choices, Killed())
@@ -545,42 +344,200 @@ class Back(Home):
                         # Values that arrived in time, or after it: see _has_recorded. Otherwise it goes back to before the first.
                         works = step in ("verify", "publish", "commit")
                         again = {k: v for k, v in choices.items() if k in ("influx_admin", "data_folder")}      # neither is stored
-                        left = self.fails(then, again, SetupError("made up"))
-                        if works:
-                            now = self.picture()
-                            for files in (killed["files"], now["files"]):           # the notes for going back
-                                files.pop(".local/share/ltfa/localstack-undo/before.json", None)
-                                files.pop(".local/share/ltfa/setup-undo.json")
+                        left = self.fails(then, again, error)
+                        now = self.picture()
+                        if works:                           # status goes on saying so
+                            self.assertTrue((paths.data_dir() / NOTE).exists())
+                            for one in (killed, now):
+                                for what in ("files", "modes"):
+                                    one[what] = {n: v for n, v in one[what].items() if not OF_A_RUN.search(n) and not n.endswith(".newer")}
                             self.assert_same({**killed, "services": "2.0.0"}, now, left)
-                            self.assertTrue((paths.data_dir() / "setup-undo.json").exists())        # status goes on saying so
                         else:
-                            self.assert_same(before, self.picture(), left)
-                            self.assertFalse((paths.data_dir() / "setup-undo.json").exists())
-                        notes = " ".join(setup.run(Choices(**choices)).notes)
-                        self.assertEqual(setup.status()["state"], "working")
-                        self.assertFalse((paths.data_dir() / "setup-undo.json").exists())
+                            self.assert_same(before, now, left)
+                        self.assert_rules(ended=not works)
+                        notes = self.works_again(choices)
                         unused = {u for u in self.world.influx[SERVER].users if u.startswith("ltfa_")} - {*store.load_settings().accounts}
                         self.assertFalse({u for u in unused if u not in notes + left}, "accounts left behind without a word")
 
-    def test_an_install_with_its_own_servers_is_as_it_was_after_a_run_that_was_killed(self):
+
+class OwnServersFail(Cases):
+    def test_an_install_with_its_own_servers_is_as_it_was(self):
+        self.check_failures(LOCAL)
+
+
+class OtherServersFail(Cases):
+    def test_an_install_with_other_servers_is_as_it_was(self):
+        self.check_failures(EXISTING)
+
+
+class PausedFail(Cases):
+    def test_a_paused_install_is_as_it_was(self):
+        self.check_failures(LOCAL, ["none", "all", "other servers"], paused=True)
+        self.check_failures(EXISTING, ["none", "all", "this PC"], paused=True)
+
+
+class OwnServersKilled(Cases):
+    def test_an_install_with_its_own_servers_is_as_it_was(self):
         self.check_killed(LOCAL)
 
-    def test_an_install_with_other_servers_is_as_it_was_after_a_run_that_was_killed(self):
+
+class OtherServersKilled(Cases):
+    def test_an_install_with_other_servers_is_as_it_was(self):
         self.check_killed(EXISTING)
 
-    def test_what_a_killed_run_made_elsewhere_is_named_without_an_administrator(self):
-        """A later setup has no right to delete the accounts, and names them. With an administrator the next one does it."""
-        for name in ("a new database", "all"):
-            for step in ("servers", "collector", "dashboards"):
-                with self.subTest(change=name, killed=step):
-                    self.as_new(EXISTING)
-                    choices, before = self.changes(EXISTING)[name], self.picture()
-                    self.fails(step, choices, Killed())
-                    left = self.fails("verify", {}, SetupError("made up"))
-                    self.assertIn("the InfluxDB account ltfa_", left)
-                    self.assert_same(before, self.picture(), left)
-                    self.assertEqual(setup.status()["state"], "working")
 
+class PausedKilled(Cases):
+    def test_a_paused_install_is_as_it_was(self):
+        self.check_killed(LOCAL, ["none", "all"], paused=True)
+        self.check_killed(EXISTING, ["this PC"], paused=True)
+
+
+class Upgrades(Back):
+    """To a version with other servers pinned in it. An older Grafana cannot use the data of a newer one."""
+
+    KINDS = ((LOCAL, "none"), (LOCAL, "all"), (LOCAL, "other servers"), (EXISTING, "none"), (EXISTING, "this PC"))
+
+    def installed(self) -> None:
+        """The command on this PC is used: the version that it starts."""
+        self.use_version(program.current())
+
+    def test_one_that_fails_leaves_the_old_version_and_its_servers(self):
+        for mode, name in self.KINDS:
+            for step in setup.STEPS:
+                for error in (SetupError("made up"), FULL):
+                    with self.subTest(mode, change=name, step=step, error=error):
+                        self.as_new(mode)
+                        choices, before = self.changes(mode)[name], self.picture()
+                        self.use_version("2.1.0")
+                        left = self.fails(step, choices, error)
+                        self.assert_same(before, self.picture(), left)
+                        self.assertNotIn("newer than before", left)
+                        self.assert_rules()
+                        self.installed()
+                        self.works_again({})                # the old version can still repair and change everything
+                        self.use_version("2.1.0")
+                        self.works_again(choices)
+
+    def test_one_that_was_killed_and_then_fails(self):
+        for mode, name in self.KINDS:
+            for step in list(setup.STEPS)[1:-3]:            # from verify on it works, and counts
+                for then, error in (("download", SetupError("made up")), ("verify", FULL)):
+                    with self.subTest(mode, change=name, killed=step, then=then, error=error):
+                        self.as_new(mode)
+                        choices, before = self.changes(mode)[name], self.picture()
+                        self.use_version("2.1.0")
+                        self.fails(step, choices, Killed())
+                        # Only servers that ran as the newer version stay one, as people may have used them, and that is said.
+                        newer = mode == LOCAL and name != "other servers" and step not in ("download", "program")
+                        admin = {k: v for k, v in choices.items() if k == "influx_admin"}
+                        half = newer and name == "all" and error is FULL
+                        left = self.fails(then, admin, error, half)
+                        if half:                            # the one exception: their settings from before have to be written for the newer ones
+                            self.assert_rules(ended=False)
+                            self.assertEqual(setup.status()["problems"], ["The last setup was cut off. Run ltfa setup to finish it."])
+                            left = self.fails("download", admin, SetupError("made up"))             # now there is space
+                        self.assert_same(before, self.picture(), left)
+                        self.assert_rules()
+                        self.assertEqual("newer than before" in left, newer, left)
+                        self.installed()
+                        if newer:
+                            with self.assertRaisesRegex(SetupError, "Install a newer LTFA"):
+                                setup.run(Choices())
+                            self.assert_same(before, self.picture(), left)
+                        else:
+                            self.works_again({})
+                        self.use_version("2.1.0")
+                        self.works_again(choices)
+
+    def test_status_gives_advice_that_works_after_one_that_was_killed(self):
+        """It says: run ltfa setup. That is the installed command, which is the old one until the new one is in its place."""
+        for mode, name in self.KINDS:
+            for step in list(setup.STEPS)[1:]:
+                with self.subTest(mode, change=name, killed=step):
+                    self.as_new(mode)
+                    self.use_version("2.1.0")
+                    self.fails(step, self.changes(mode)[name], Killed())
+                    self.installed()
+                    self.assertEqual(program.version(), "2.0.0" if step == "download" else "2.1.0")
+                    got = setup.status()
+                    self.assertEqual((got["version"], got["problems"][0]), (program.version(), "The last setup was cut off. Run ltfa setup to finish it."))
+                    self.works_again(dict(influx_admin=Login("root", "r00t")) if name == "other servers" else {})     # it asks for that
+                    self.assertEqual(setup.status()["version"], program.version())
+
+
+class OtherChoices(Back):
+    """A run that was killed is finished with other choices than it had."""
+
+    def finished(self, first: dict, then: dict) -> None:
+        for step in list(setup.STEPS)[1:]:
+            with self.subTest(killed=step):
+                self.as_new(EXISTING)
+                old = {*store.load_settings().accounts}
+                self.fails(step, first, Killed())
+                notes = self.works_again(then)              # and every datasource still has its account: assert_rules
+                s = store.load_settings()
+                unused = {u for u in self.world.influx[SERVER].users if u.startswith("ltfa_")} - {*s.accounts}
+                self.assertFalse({u for u in unused if u not in notes}, "accounts left behind without a word")
+                for d in self.world.boards[BOARD].datasources.values():
+                    # Once the killed run worked, its datasource is that of an install before this one, as PC Metrics is.
+                    if d["name"] not in ("PC Metrics", s.datasource) and step not in ("verify", "publish", "commit"):
+                        self.assertIn(d["name"], notes)
+                # What the killed run made only for this PC is gone again.
+                if "influx_admin" in then and step not in ("verify", "publish", "commit"):
+                    self.assertFalse([u for u in unused - old if u.endswith("_write")])
+                # Another PC can use the database of the killed run.
+                for database in {d["jsonData"]["dbName"] for d in self.world.boards[BOARD].datasources.values()}:
+                    self.uses(database)
+                said = " ".join(setup.uninstall())
+                reads = {d["user"] for d in self.world.boards[BOARD].datasources.values() if d["uid"] == s.datasource_uid} - {"root"}
+                self.assertFalse({u for u in reads if u not in said}, "the account that Grafana goes on reading with")
+
+    def uses(self, database: str) -> None:
+        """A setup of another PC asks Grafana for this database."""
+        client = setup.Grafana(BOARD, "g")
+        uid = client.ensure_datasource(SERVER, database, 1)
+        ask = setup._through_grafana(client, Login(token="g"), setup.Settings(influx_url=SERVER, database=database, datasource_uid=uid))
+        self.assertTrue(setup._answers(ask, 1), f"no PC can read {database}")
+
+    def test_with_a_sign_in_of_ones_own_for_reading(self):
+        self.finished(self.elsewhere(database="games"), self.elsewhere(database="games", influx_read=Login("root", "r00t")))
+
+    def test_with_another_database(self):
+        self.finished(self.elsewhere(database="games"), self.elsewhere(database="second"))
+
+    def test_with_the_database_from_before(self):
+        self.finished(self.elsewhere(database="games"), self.elsewhere(database="pcmetrics"))
+
+    def test_without_grafana(self):
+        self.finished(self.elsewhere(database="games"), self.elsewhere(database="second", grafana_url=""))
+
+    def test_with_servers_on_this_pc(self):
+        self.finished(self.elsewhere(database="games"), dict(mode=LOCAL))
+
+    def test_killed_twice(self):
+        for step in ("servers", "collector", "publish"):
+            with self.subTest(killed=step):
+                self.as_new(EXISTING)
+                self.fails(step, self.elsewhere(database="games"), Killed())
+                self.fails(step, self.elsewhere(database="second"), Killed())
+                notes = self.works_again(self.elsewhere(database="third"))
+                unused = {u for u in self.world.influx[SERVER].users if u.startswith("ltfa_")} - {*store.load_settings().accounts}
+                self.assertFalse({u for u in unused if u not in notes}, "accounts left behind without a word")
+
+    def test_an_uninstall_names_everything_that_stays(self):
+        """Also the accounts of the install from before the killed run, which only its note knows."""
+        for mode, name in ((EXISTING, "a new database"), (EXISTING, "this PC"), (LOCAL, "other servers")):
+            for step in list(setup.STEPS)[1:]:
+                with self.subTest(mode, change=name, killed=step):
+                    self.as_new(mode)
+                    self.fails(step, self.changes(mode)[name], Killed())
+                    notes = " ".join(setup.uninstall())
+                    self.assertFalse({u for u in self.world.influx[SERVER].users if u.startswith("ltfa_") and u not in notes}, notes)
+                    self.assertFalse({d for d in self.world.boards[BOARD].datasources if d not in notes and d != "PC Metrics"}, notes)
+                    self.assertFalse([n for n in self.files() if OF_A_RUN.search(n)], "left behind")
+
+
+class AnyRequest(Back):
     def test_any_request_can_fail(self):
         """To a server or to systemd, in the middle of a step. Either setup copes with it, or everything is as it was."""
         for mode, name, paused, every in ((EXISTING, "all", False, 1), (LOCAL, "all", False, 3), (EXISTING, "this PC", False, 4), (LOCAL, "other servers", True, 4)):
@@ -599,10 +556,219 @@ class Back(Home):
                         self.world.fail_at, failed = 0, failed + 1
                         self.assertNotIn("Going back to what was there failed", str(error))
                         self.assert_same(before, self.picture(), said[-1].detail)
-                        setup.run(Choices(**choices))
+                        self.assert_rules()
                     self.world.fail_at = 0
-                    self.assertEqual(setup.status()["state"], "working")
+                    self.works_again(choices)
             self.assertGreater(failed, 10)
+
+    def test_grafana_alone_goes_away(self):
+        """Its datasource stays, and so the account that it reads with. Both are named, and not in the way of the same setup."""
+        for name in ("a new database", "all"):
+            for step in ("servers", "collector", "publish"):
+                with self.subTest(change=name, step=step):
+                    self.as_new(EXISTING)
+                    choices, before, board = self.changes(EXISTING)[name], self.picture(), self.world.boards[BOARD]
+                    real = setup._Run._failed
+
+                    def gone(run, error):
+                        board.down = True
+                        real(run, error)
+                    with mock.patch.object(setup._Run, "_failed", gone):
+                        left = self.fails(step, choices, SetupError("made up"))
+                    board.down = False
+                    reads = board.datasources["PC Metrics 2"]["user"]
+                    self.assertIn(reads, self.world.influx[SERVER].users)
+                    for named in ("the datasource PC Metrics 2 in Grafana", f"the InfluxDB account {reads}"):
+                        self.assertIn(named, left)
+                    self.assertEqual("the new dashboards and folders in Grafana" in left, step == "publish")
+                    self.assert_same(before, self.picture(), left)
+                    self.assert_rules()
+                    self.works_again(choices)
+
+
+class NoSpace(Back):
+    """A disk that is full from any moment on, as by a game that downloads meanwhile."""
+
+    def check(self, mode: str, name: str, every: int, newer: bool = False) -> None:
+        self.as_new(mode)
+        if newer:
+            self.use_version("2.1.0")
+        with self.world.disk.watched():
+            setup.run(Choices(**self.changes(mode)[name]))
+        writes, failed = self.world.disk.writes, 0
+        for number in range(1, writes + 1, every):
+            with self.subTest(mode, change=name, full_at=number, of=writes, newer=newer):
+                self.as_new(mode)
+                choices, before, said, error = self.changes(mode)[name], self.picture(), [], None
+                if newer:
+                    self.use_version("2.1.0")
+                self.world.disk.full_at = number
+                with self.world.disk.watched():
+                    try:
+                        setup.run(Choices(**choices), said.append)
+                    except SetupError as caught:
+                        error = str(caught)
+                self.world.disk.empty()
+                if error:
+                    failed += 1
+                    self.assertNotIn("failed too", error)
+                    self.assertEqual(error, "The disk is full. Free some space and run this again.")       # also when a server said something else
+                    self.assert_same(before, self.picture(), said[-1].detail if said and said[-1].state == "undone" else "")
+                    self.assert_rules()
+                self.assertEqual(setup.status()["state"], "working")
+                self.works_again(choices)
+        self.assertGreater(failed, writes // every // 2)
+
+    def test_at_any_moment_with_other_servers(self):
+        self.check(EXISTING, "all", 1)
+
+    def test_at_any_moment_with_its_own_servers(self):
+        self.check(LOCAL, "all", 2)
+
+    def test_at_any_moment_of_an_upgrade(self):
+        self.check(LOCAL, "none", 2, newer=True)
+
+    def test_at_any_moment_of_a_move(self):
+        self.check(EXISTING, "this PC", 3)
+        self.check(LOCAL, "other servers", 3)
+
+
+class CutOffGoingBack(Back):
+    """Killed while it goes back, at any moment of that: the next run goes on going back."""
+
+    def check(self, mode: str, name: str, every: int, newer: bool = False) -> None:
+        number, more = 1, True
+        while more:
+            with self.subTest(mode, change=name, moment=number, newer=newer):
+                self.as_new(mode)
+                choices, before, said = self.changes(mode)[name], self.picture(), []
+                if newer:
+                    self.use_version("2.1.0")
+                count, real = [0], {n: getattr(os, n) for n in ("replace", "unlink")} | {"failed": setup._Run._failed, "systemctl": collector.systemctl}
+
+                def moment() -> None:
+                    count[0] += 1
+                    if count[0] == number:
+                        raise Killed
+
+                def counted(act: Callable) -> Callable:
+                    return lambda *a, **k: (moment(), act(*a, **k))[1]
+
+                def failed(run, error):
+                    with mock.patch.object(os, "replace", counted(real["replace"])), mock.patch.object(os, "unlink", counted(real["unlink"])), \
+                            mock.patch.object(collector, "systemctl", counted(real["systemctl"])), mock.patch.object(localstack, "_systemctl", counted(real["systemctl"])):
+                        real["failed"](run, error)
+                with mock.patch.object(setup._Run, "_commit", mock.Mock(side_effect=SetupError("made up"))), mock.patch.object(setup._Run, "_failed", failed):
+                    try:
+                        setup.run(Choices(**choices), said.append)
+                    except Killed:
+                        pass
+                    except SetupError:
+                        more = False                        # it got to its end before this moment
+                localstack._undoable = False
+                self.assert_rules(ended=False)
+                if number == 1:                             # not begun yet, and values have arrived: that install works, and stays
+                    self.assertTrue((paths.data_dir() / NOTE).exists())
+                elif more:
+                    left = said[-1].detail if said[-1].state == "undone" else ""          # it was done but for clearing up
+                    left += self.fails("download", {k: v for k, v in choices.items() if k == "influx_admin"}, SetupError("made up"))
+                    if (paths.data_dir() / NOTE).exists():
+                        self.fail("it did not go on going back")
+                    self.assert_same(before, self.picture(), left)
+                    self.assert_rules()
+                    self.works_again(choices)
+            number += every
+        self.assertGreater(number, 20)
+
+    def test_with_its_own_servers(self):
+        self.check(LOCAL, "all", 2)
+
+    def test_with_other_servers(self):
+        self.check(EXISTING, "all", 1)
+
+    def test_an_upgrade(self):
+        self.check(LOCAL, "none", 2, newer=True)
+
+
+class FirstInstall(Back):
+    CHOICES = ((LOCAL, {}), (EXISTING, dict(database="games")))
+
+    def first(self, mode: str, more: dict) -> dict:
+        self.as_new("")
+        return self.elsewhere(**more) if mode == EXISTING else {}
+
+    def test_one_that_fails_leaves_only_what_it_names(self):
+        for mode, more in self.CHOICES:
+            for step in setup.STEPS:
+                for error in (SetupError("made up"), FULL):
+                    with self.subTest(mode, step=step, error=error):
+                        choices, before = self.first(mode, more), self.picture()
+                        left = self.fails(step, choices, error)
+                        self.assert_same(before, self.picture(), left)
+                        self.assert_rules()
+                        self.works_again(choices)
+
+    def test_one_that_was_killed_and_then_fails(self):
+        for mode, more in self.CHOICES:
+            for step in list(setup.STEPS)[1:-3]:
+                for then, error in (("download", SetupError("made up")), ("verify", FULL)):
+                    with self.subTest(mode, killed=step, then=then, error=error):
+                        choices, before = self.first(mode, more), self.picture()
+                        self.fails(step, choices, Killed())
+                        left = self.fails(then, {k: v for k, v in choices.items() if k == "influx_admin"}, error)
+                        self.assert_same(before, self.picture(), left)      # also the system services, which the first run installed
+                        self.assert_rules()
+                        self.works_again(choices)
+
+
+class Single(Back):
+    """Cases of their own."""
+
+    def test_what_a_killed_run_made_elsewhere_is_named_without_an_administrator(self):
+        """A later setup has no right to delete the accounts, and names them. With an administrator the next one does it."""
+        for name in ("a new database", "all"):
+            for step in ("servers", "collector", "dashboards"):
+                with self.subTest(change=name, killed=step):
+                    self.as_new(EXISTING)
+                    choices, before = self.changes(EXISTING)[name], self.picture()
+                    self.fails(step, choices, Killed())
+                    left = self.fails("verify", {}, SetupError("made up"))
+                    self.assertIn("the InfluxDB account ltfa_", left)
+                    self.assert_same(before, self.picture(), left)
+                    self.assertEqual(setup.status()["state"], "working")
+
+    def test_a_full_disk_is_named_whoever_finds_it(self):
+        """The program that reads the sensors, PowerShell and the servers tell it in words of their own."""
+        self.install(LOCAL)
+        before = self.picture()
+
+        def scan(into, tree):
+            self.world.disk.fill()
+            raise collector.CollectorError("No sensor of this PC could be read. ^^^^^ File x.py, line 364, in scan json.dump(doc, file)")
+        with mock.patch.object(collector, "scan", scan), self.world.disk.watched(), \
+                self.assertRaisesRegex(SetupError, "^The disk is full. Free some space and run this again.$"):
+            setup.run(Choices())
+        self.world.disk.empty()
+        self.assert_same(before, self.picture(), "")
+        self.assert_rules()
+
+    def test_servers_that_cannot_go_back_keep_their_own_note(self):
+        """With it goes the copy of Grafana's data from before the upgrade."""
+        self.install(LOCAL)
+        before = self.picture()
+        self.use_version("2.1.0")
+        self.fails("program", {}, Killed())
+        data = paths.data_dir()
+        store.write_file(data / NOTE, json.dumps({**json.loads((data / NOTE).read_text()), "servers": True}))      # killed as it began with them
+        with mock.patch.object(localstack, "_restore", side_effect=localstack.StackError("made up")):
+            self.fails("verify", {}, SetupError("made up"), half=True)
+        self.assertTrue((paths.grafana_data_dir() / "data.back").exists())
+        localstack._undoable = False
+        self.world.active.discard(GRAFANA)                  # once it ran, people may have used it, and it stays as it is
+        left = self.fails("download", {}, SetupError("made up"))
+        self.assert_same(before, self.picture(), left)
+        self.assertNotIn("newer than before", left)
+        self.assert_rules()
 
     def test_a_value_of_a_clock_that_was_ahead_stops_nothing(self):
         """Stored months from now, it would be the newest for months."""
@@ -654,18 +820,13 @@ class Back(Home):
         for name in old:
             self.assertIn(name, notes)
 
-    def test_a_first_install_leaves_only_what_it_names(self):
-        for mode, choices in ((LOCAL, {}), (EXISTING, self.elsewhere(database="games"))):
-            for step in setup.STEPS:
-                with self.subTest(mode, step=step):
-                    self.doCleanups()
-                    self.setUp()
-                    before = self.picture()
-                    self.assert_same(before, self.picture(), "")
-                    left = self.fails(step, choices, SetupError("made up"))
-                    self.assert_same(before, self.picture(), left)
-                    setup.run(Choices(**choices))
-                    self.assertEqual(setup.status()["state"], "working")
+    def test_as_root_nothing_is_made(self):
+        """With sudo -E the home folder is the user's: a lock file of root's in it would stop every later setup."""
+        with mock.patch.object(os, "geteuid", lambda: 0):
+            for action in (lambda: setup.run(Choices()), setup.rescan, setup.pause, setup.resume):
+                with self.assertRaisesRegex(SetupError, "without sudo"):
+                    action()
+        self.assertEqual(os.listdir(self.home), [])
 
 
 if __name__ == "__main__":

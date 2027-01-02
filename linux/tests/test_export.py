@@ -1,0 +1,485 @@
+"""ltfa/export.py. export-windows.json has what the Windows edition makes of the same answers of InfluxDB. Every name here is made up."""
+import csv
+import io
+import ipaddress
+import json
+import os
+import re
+import tempfile
+import threading
+import time
+import tracemalloc
+import unittest
+import zipfile
+from contextlib import closing
+from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+from ltfa import export, settings
+from ltfa import http as web
+from ltfa.export import Error
+from tests import fake_system
+
+WINDOWS = json.loads((Path(__file__).resolve().parent / "fixtures/export-windows.json").read_text(encoding="utf-8"))
+T0 = datetime(2026, 12, 8, 20, tzinfo=UTC).timestamp()
+PC = "Jörg's Desk-Top"
+PASSWORD = 'made "up" pass/word'
+ADDRESS, ADDRESS6, MAC, SERIAL = "192.0.2.45", "2001:db8::a1b2:3c4d", "02:00:5e:10:20:3f", "MADEUP0SN1234X"
+FIB = """Main:
+  +-- 0.0.0.0/0 3 0 5
+     |-- 127.0.0.1
+        /32 host LOCAL
+     |-- 192.0.2.0
+        /24 link UNICAST
+     |-- 192.0.2.45
+        /32 host LOCAL
+     |-- 192.0.2.255
+        /32 link BROADCAST
+"""
+
+
+class Source:
+    """Stands in for export.Source. answers: what comes for a query, by a part of it."""
+
+    def __init__(self, answers: dict[str, str | Exception], fields: dict[str, dict[str, str]] | None = None, tags: dict[str, list[str]] | None = None, major: int = 1):
+        self.answers, self.fields, self.tags, self.major, self.asked = answers, fields or {}, tags or {}, major, []
+
+    def ask(self, query: str) -> list[dict]:
+        name = re.search(r'FROM "(\w+)"', query)[1]
+        if query.startswith("SHOW FIELD"):
+            return [{"fieldKey": k, "fieldType": v} for k, v in self.fields.get(name, {}).items()]
+        return [{"tagKey": k} for k in self.tags.get(name, [])]
+
+    def stream(self, query: str):
+        self.asked.append(query)
+        answer = next(v for k, v in self.answers.items() if k in query)
+        if isinstance(answer, Exception):
+            raise answer
+        return closing(io.BytesIO(answer.encode()) if isinstance(answer, str) else answer)
+
+
+class SameAsWindows(unittest.TestCase):
+    maxDiff = None
+
+    def test_files(self):
+        """The same query where the order of its columns allows it, and the same file from the same answer."""
+        def rows(query: str, key: str) -> list[str]:
+            return [r[0] for s in WINDOWS["keys"][query].get("series", []) for r in s["values"]] if key == "tag" else \
+                [tuple(r) for s in WINDOWS["keys"][query].get("series", []) for r in s["values"]]
+        names = ("wtf_sensor", "wtf_collector_health", "wtf_annotation", "wtf_benchmark", "wtf_benchmark_span")
+        source = Source(WINDOWS["csv"], {n: dict(rows(f'SHOW FIELD KEYS FROM "{n}"', "field")) for n in names},
+                        {n: rows(f'SHOW TAG KEYS FROM "{n}"', "tag") for n in names})
+        for case in WINDOWS["exports"]:
+            start, full = datetime.fromtimestamp(T0, UTC), case["mode"] == "Full"
+            plan = export.Plan(start, datetime.fromtimestamp(T0 + 60 * case["minutes"], UTC), case["seconds"])
+            clean = None if full else export.Check(export.Identity(names=[("the PC's name", "MADE-UP-PC")]), False).clean
+            for name, want in case["files"].items():
+                with self.subTest(name, minutes=case["minutes"], mode=case["mode"]), tempfile.TemporaryDirectory() as folder:
+                    file = Path(folder) / "x.csv"
+                    got, _ = export.measurement(source, name, "MADE-UP-PC", plan, file, clean, export.BYTES, threading.Event())
+                    self.assertEqual([got.status, got.resolution, got.rows, got.series, got.firstTime, got.lastTime],
+                                     [want[k] for k in ("status", "resolution", "rows", "series", "firstTime", "lastTime")])
+                    # One difference: a benchmark's id without the part that is made of its name.
+                    self.assertEqual(file.read_text(encoding="utf-8"), want["csv"] if full else re.sub(r"(,\d{8}-\d{6})-[a-z0-9-]+", r"\1", want["csv"]))
+
+    def test_resolution(self):
+        for minutes, seconds in ((15, 0), (16, 10), (60, 10), (61, 60), (360, 60), (361, 300), (1440, 300)):
+            self.assertEqual(export.Plan.of(T0 - 86400 * 30, T0 - 86400 * 30 + minutes * 60).seconds, seconds)
+
+    def test_cells(self):
+        for case in WINDOWS["cells"]:
+            self.assertEqual(export._quoted(export.no_formula(case["text"])), case["csv"])
+
+
+class Window(unittest.TestCase):
+    def test_refused(self):
+        now = time.time()
+        for start, end, why in ((now, now, "after its start"), (now - 60, now + 3600, "future"), (now - 86400 - 60, now, "24.0 hours")):
+            with self.assertRaisesRegex(Error, why):
+                export.Plan.of(start, end)
+
+    def test_times_that_people_type(self):
+        now = datetime(2026, 12, 10, 9, 15)             # the cases of tests/Tray.Tests.ps1
+        for text, want in (("now", "2026-12-10 09:15:00"), ("30 minutes ago", "2026-12-10 08:45:00"), ("10 min ago", "2026-12-10 09:05:00"),
+                           ("90s ago", "2026-12-10 09:13:30"), ("2 hours ago", "2026-12-10 07:15:00"), ("an hour ago", "2026-12-10 08:15:00"),
+                           ("half an hour ago", "2026-12-10 08:45:00"), ("3 days ago", "2026-12-07 09:15:00"), ("a week ago", "2026-12-03 09:15:00"),
+                           ("today", "2026-12-10 00:00:00"), ("yesterday", "2026-12-09 00:00:00"), ("monday", "2026-12-07 00:00:00"),
+                           ("thursday", "2026-12-10 00:00:00"), ("last thursday", "2026-12-03 00:00:00"), ("last monday at 10pm", "2026-12-07 22:00:00"),
+                           ("Last Monday 22:30", "2026-12-07 22:30:00"), ("yesterday at 10pm", "2026-12-09 22:00:00"),
+                           ("10pm yesterday", "2026-12-09 22:00:00"), ("Yesterday 11:45 PM", "2026-12-09 23:45:00"), ("tuesday 14:30", "2026-12-08 14:30:00"),
+                           ("10pm", "2026-12-09 22:00:00"), ("8am", "2026-12-10 08:00:00"), ("9:30", "2026-12-09 09:30:00"),
+                           ("at 7:05:30 p.m.", "2026-12-09 19:05:30"), ("12 am", "2026-12-10 00:00:00"), ("noon", "2026-12-09 12:00:00"),
+                           ("midnight", "2026-12-10 00:00:00"), ("today at noon", "2026-12-10 12:00:00"), ("2026-12-08 21:14", "2026-12-08 21:14:00"),
+                           ("2026-12-08T21:14:05", "2026-12-08 21:14:05"), ("2026-12-08", "2026-12-08 00:00:00")):
+            with self.subTest(text):
+                self.assertEqual(str(datetime.fromtimestamp(export.parse_time(text, now))), want)
+        for text in ("", "blah", "25:00", "13pm", "10", "monday 10:61", "last", "5 parsecs ago", "x" * 61, "2026", "2026-13-01"):
+            with self.subTest(text), self.assertRaises(ValueError):
+                export.parse_time(text, now)
+
+
+class Transform(unittest.TestCase):
+    def rows(self, text: str, columns: dict[str, str], **more) -> tuple[list[str], dict]:
+        out = io.StringIO()
+        found = export.transform(io.StringIO(text, newline=""), out, columns, more.pop("clean", None), more.pop("most", 100), **more)
+        return out.getvalue().splitlines(), found
+
+    def test_tags_beside_the_columns(self):
+        text = 'name,tags,time,mean_value\nwtf_sensor,"a=x\\,y\\=z,name=q",1796760000000,1.5\nname,tags,time,mean_value\n\nwtf_sensor,a=b,1796760001000,2\n'
+        lines, found = self.rows(text, {"time": "time", "a": "tag", "name": "tag", "mean_value": "number"})
+        self.assertEqual(lines, ["time,a,name,mean_value", '2026-12-08T20:00:00.000Z,"x,y=z",q,1.5', "2026-12-08T20:00:01.000Z,b,,2"])
+        self.assertEqual((found["rows"], found["series"], found["last"]), (2, 2, "2026-12-08T20:00:01.000Z"))
+
+    def test_influxdb_3(self):
+        lines, _ = self.rows("iox::measurement,time,value\nm,2026-12-08T20:00:00.123456789,1\n", {"time": "time", "value": "number"})
+        self.assertEqual(lines[1], "2026-12-08T20:00:00.123Z,1")
+
+    def test_limits(self):
+        text = "time,v\n" + "".join(f"{n},{n}\n" for n in range(10))
+        lines, found = self.rows(text, {"time": "time", "v": "number"}, most=4)
+        self.assertEqual((len(lines), found["rows"], found["full"]), (5, 4, True))
+        lines, found = self.rows(text[:-1], {"time": "time", "v": "number"}, cut=lambda: True)
+        self.assertEqual(found["rows"], 9)                  # the last one may be half a row
+
+    def test_what_is_no_answer(self):
+        for text in ("a,b\n1,2\n", "error\nsomething\n", "time,v\n1\n", "time,v\nx,1\n"):
+            with self.subTest(text), self.assertRaises(export._Failed):
+                self.rows(text, {"time": "time", "v": "number"})
+
+    def test_network_adapters_are_numbered(self):
+        text = "time,sensor\n1,nic[home wifi]\n2,nic[lan0]\n3,nic[home wifi]\n4,cpu\n"
+        self.assertEqual([x.split(",")[1] for x in self.rows(text, {"time": "time", "sensor": "adapter"}, clean=str)[0][1:]],
+                         ["nic[adapter 1]", "nic[adapter 2]", "nic[adapter 1]", "cpu"])
+        self.assertEqual(self.rows(text, {"time": "time", "sensor": "adapter"})[0][1], "1970-01-01T00:00:00.001Z,nic[home wifi]")
+
+
+class Install(unittest.TestCase):
+    """A made-up PC, install and database."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.base, self.root = Path(folder.name), Path(folder.name) / "root"
+        write = fake_system.write
+        write(self.root / "proc/net/fib_trie", FIB)
+        write(self.root / "proc/net/if_inet6", f"{ipaddress.ip_address(ADDRESS6).packed.hex()} 02 40 00 80 lan0\n" + "0" * 31 + "1 01 80 10 80 lo\n")
+        write(self.root / "sys/class/net/lan0/address", MAC)
+        write(self.root / "sys/class/net/lo/address", "00:00:00:00:00:00")
+        write(self.root / "sys/class/nvme/nvme0/serial", SERIAL + "   ")
+        write(self.root / "sys/class/dmi/id/product_serial", "To Be Filled By O.E.M.")
+        write(self.root / "etc/machine-id", "0123456789abcdef0123456789abcdef")
+        write(self.root / "run/udev/data/b8-0", "N:sda\nE:ID_SERIAL_SHORT=XY-77 99Q\nE:ID_MODEL=Example\n")
+        for patch in (mock.patch.dict(os.environ, {"HOME": "/home/jörg.m", "XDG_DATA_HOME": str(self.base / "data"),
+                                                   "XDG_CONFIG_HOME": str(self.base / "config"), "LTFA_TEST_ROOT": str(self.root)}),
+                      mock.patch("socket.gethostname", lambda: "workbench.example.net"), mock.patch("getpass.getuser", lambda: "jörg.m"),
+                      mock.patch("ltfa.export.pwd", None), mock.patch("ltfa.export.connect", lambda *_: self.source)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        settings.save_settings(settings.Settings(influx_url="http://database-7.example.net:8086", grafana_url="http://192.0.2.99:3000"))
+        settings.save_secrets(settings.Secrets(influx_write=settings.Login("writer7", PASSWORD), grafana=settings.Login(token="made-up-token-77")))
+        settings.save_pc(settings.Pc("0f0f0f0f-1111-4222-8333-444444444444", PC, mark="ab" * 32, key="cd" * 32))
+        self.source = Source({}, {"wtf_sensor": {"value": "float"}}, {"wtf_sensor": ["host", "sensor", "process"]})
+
+    def give(self, *texts: str) -> None:
+        quoted = ('"' + t.replace('"', '""') + '"' for t in texts)
+        self.source.answers = {"wtf_sensor": "time,value,host,sensor,process\n" + "".join(f"{i},1.5,,cpu,{t}\n" for i, t in enumerate(quoted))}
+
+    def make(self, full: bool = False, **more) -> dict[str, str]:
+        end = time.time()
+        made = export.make(end - 600, end, full, **more)
+        with zipfile.ZipFile(made.path) as archive:
+            return {name: archive.read(name).decode() for name in archive.namelist()}
+
+    def processes(self, files: dict[str, str]) -> list[str]:
+        return [row["process"] for row in csv.DictReader(io.StringIO(files["metrics/wtf_sensor.csv"], newline=""))]
+
+    def nothing_left(self) -> None:
+        self.assertEqual([p.name for p in export.folder().iterdir() if p.name != ".lock"], [])
+
+
+class Shareable(Install):
+    def test_what_is_in_it(self):
+        self.give("Game.exe")
+        said = []
+        files = self.make(report=said.append)
+        self.assertEqual(list(files), ["metrics/wtf_sensor.csv", "README.txt", "manifest.json"])
+        self.assertEqual(files["metrics/wtf_sensor.csv"], "time,sensor,process,value\n1970-01-01T00:00:00.000Z,cpu,Game.exe,1.5\n")
+        self.assertNotIn('"host"', self.source.asked[0].split("FROM")[0])
+        self.assertIn("System events were not recorded", files["README.txt"])
+        self.assertIn("SHAREABLE", files["README.txt"])
+        manifest = json.loads(files["manifest.json"])
+        self.assertEqual((manifest["privacy"], manifest["systemEvents"], manifest["reportFailed"]), ("shareable", "not recorded", None))
+        self.assertEqual([m["status"] for m in manifest["measurements"]], ["ok"] + ["absent"] * (len(export.SCHEMA) - 1))
+        self.assertEqual(said[1:3] + said[-1:], ["reading wtf_sensor", "reading wtf_collector_health", "checking the file for what identifies this PC"])
+        name = next(export.folder().glob("*.zip")).name
+        self.assertRegex(name, r"^ltfa-diagnostics-shareable-\d{8}-\d{4}-custom\.zip$")
+
+    def test_what_belongs_to_this_pc_is_taken_out(self):
+        cases = [PC, "jörg's desk-top", "JÖRG'S DESK-TOP", "save of Jörg's Desk-Top.exe", "j_rg_s_desk_top", "j-rg-s-desk-top", "jorg_s_desk_top",
+                 "jörg_s_desk_top", "Jo\u0308rg's Desk-Top", "J%C3%B6rg%27s%20Desk-Top", "J\\u00f6rg's Desk-Top", "jorgsdesktop.exe",
+                 "workbench.example.net", "Workbench", "myworkbenchtool", "jörg.m", "jorg_m", "/home/jörg.m/Games", "home_jorg_m", "/home/somebody/x",
+                 ADDRESS, "192.000.002.045", "192-0-2-45", "192_0_2_45", "0xc000022d", "3221226029", "45.2.0.192.in-addr.arpa", "::ffff:192.0.2.45",
+                 ADDRESS6, ADDRESS6.upper(), "2001:0db8:0:0:0:0:a1b2:3c4d", "2001:0db8:0000:0000:0000:0000:a1b2:3c4d", "2001_db8__a1b2_3c4d",
+                 "20010db80000000000000000a1b23c4d", "fe80" + "::1%lan0", "2001:db8::99", *(".".join(map(str, n)) for n in ((192, 168, 7, 8), (10, 1, 2, 3), (172, 20, 1, 2))),
+                 MAC, MAC.upper(), MAC.replace(":", "-"), MAC.replace(":", ""), MAC.replace(":", "_"), "0200.5e10.203f", "enx" + MAC.replace(":", ""), "aa:bb:cc:dd:ee:ff",
+                 SERIAL, SERIAL.lower(), f"drive {SERIAL}.exe", "XY-77 99Q", "xy_77_99q", "0123456789abcdef0123456789abcdef",
+                 "database-7.example.net", "192.0.2.99", "writer7", "somebody@example.org",
+                 PASSWORD, "made%20%22up%22%20pass%2Fword", json.dumps(PASSWORD)[1:-1], "made-up-token-77", "cd" * 32, "0f0f0f0f-1111-4222-8333-444444444444"]
+        self.give(*cases)
+        found = self.processes(self.make())
+        for case, got in zip(cases, found, strict=True):
+            with self.subTest(case):
+                self.assertIn("<removed>", got)
+        self.assertEqual(found[0], "<removed>")
+        self.assertEqual(found[3], "save of <removed>.exe")
+        text = "\n".join(found).lower()
+        for part in ("rg's", "desk", "workbench", "jorg", "jörg", "a1b2", "2_45", "203f", "madeup", "99q", "writer", "database", "pass"):
+            self.assertNotIn(part, text)
+
+    def test_what_belongs_to_nobody_stays(self):
+        cases = ["Game.exe", "desk.exe", "192.0.2.4", "192.0.2.451", "1.40.1", "10.0.19041.1", "Example SSD 990 2TB", "20:15:30", "std::x", "gpu[0]", "-5", "µs °C", "游戏.exe"]
+        self.give(*cases)
+        self.assertEqual(self.processes(self.make()), cases)
+
+    def test_short_and_common_names(self):
+        """A PC called like a word that LTFA writes, or with a name that is part of many words, can be exported, and its name is not in the data."""
+        for name in ("metrics", "pc", "memory", "value"):
+            settings.save_pc(settings.Pc("0f0f0f0f-1111-4222-8333-444444444444", name))
+            self.give(name, f"{name} x", "epcot")
+            got = self.processes(self.make())
+            self.assertEqual(got, ["<removed>", "<removed> x", "epcot"])
+
+    def test_the_second_look(self):
+        """What the first one did not take out stops the export, and the reason does not repeat it."""
+        for text, kind in ((PC, "the PC's name"), (ADDRESS, "a network address"), (MAC, "a MAC address"), (SERIAL, "a serial number"), (PASSWORD, "InfluxDB's password"),
+                           ("made-up-token-77", "Grafana's token"), ("/home/else/x", "a home folder"), ("j_rg_s_desk_top", "the PC's name")):
+            with self.subTest(text), mock.patch.object(export.Check, "clean", lambda self, text: text):
+                self.give("Game.exe", text)
+                with self.assertRaisesRegex(Error, rf"found {kind} in metrics/wtf_sensor\.csv, line 3\. Nothing was saved") as caught:
+                    self.make()
+                self.assertNotIn(text, str(caught.exception))
+                self.nothing_left()
+
+    def test_the_second_look_at_names_of_files(self):
+        check = export.Check(export.identify(settings.load_settings(), settings.load_secrets(), settings.load_pc()), False)
+        path = self.base / "x.zip"
+        for entry, name, why in ((f"metrics/{SERIAL}.csv", "a.zip", "does not belong"), ("metrics/workbench.csv", "a.zip", "PC's name in a file's name"),
+                                 ("README.txt", "workbench.zip", "PC's name in the file's name")):
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr(entry, "x")
+            with self.assertRaisesRegex(Error, why):
+                export.check_archive(path, check, name)
+
+    def test_times_are_no_addresses(self):
+        self.give("Game.exe")
+        end = time.time() // 3600 * 3600 - 3600 + 10 * 60 + 10          # ten past, and ten seconds
+        export.make(end - 3600, end, False)
+
+    def test_numbers_that_hold_an_address(self):
+        self.source.answers = {"wtf_sensor": "time,value,host,sensor,process\n1,3221226029,,cpu,x\n"}
+        with self.assertRaisesRegex(Error, "a network address"):
+            self.make()
+        self.nothing_left()
+
+    def test_a_check_that_cannot_run(self):
+        self.give("Game.exe")
+        (self.root / "proc/net/fib_trie").unlink()
+        with self.assertRaisesRegex(Error, r"The privacy check cannot run: .*(No such file|cannot find).*Nothing was saved"):
+            self.make()
+        self.assertEqual(self.source.asked, [])
+        self.nothing_left()
+
+    def test_no_registration(self):
+        self.assertFalse({"wtf_pc", "wtf_pc_key"} & export.SCHEMA.keys())
+
+
+class Full(Install):
+    def test_what_is_in_it(self):
+        self.give(PC, ADDRESS)
+        files = self.make(full=True)
+        self.assertEqual(self.processes(files), [PC, ADDRESS])
+        self.assertIn('"host"', self.source.asked[0].split("FROM")[0])
+        self.assertIn("Privacy: FULL", files["README.txt"])
+        self.assertIn("Do not post it publicly", files["README.txt"])
+
+    def test_sign_ins_are_in_none(self):
+        for text in (PASSWORD, "made-up-token-77", "cd" * 32, "ab" * 32):
+            self.give(text)
+            with self.assertRaisesRegex(Error, "The privacy check found"):
+                self.make(full=True)
+            self.nothing_left()
+
+
+class Made(Install):
+    def test_a_measurement_that_fails_is_named(self):
+        self.source.fields["mem"] = {"used": "integer"}
+        self.give("Game.exe")
+        self.source.answers["mem"] = export._Failed("InfluxDB answered HTTP 500")
+        files = self.make()
+        self.assertIn("Not exported (the query failed): mem (InfluxDB answered HTTP 500)", files["README.txt"])
+        self.assertNotIn("metrics/mem.csv", files)
+
+    def test_memory_and_uptime(self):
+        self.source.fields |= {"mem": {"used": "integer"}, "system": {"uptime": "integer", "uptime_format": "string"}}
+        self.source.answers = {"mem": "time,used\n1,5\n", "system": "time,uptime\n1,7\n", "wtf_sensor": ""}
+        files = self.make()
+        self.assertEqual([files[f"metrics/{n}.csv"].splitlines()[1] for n in ("mem", "system")], ["1970-01-01T00:00:00.001Z,5", "1970-01-01T00:00:00.001Z,7"])
+        self.assertNotIn("uptime_format", self.source.asked[-1])
+
+    def test_nothing_can_be_read(self):
+        self.source.answers = {"wtf_sensor": export._Failed("InfluxDB did not answer")}
+        with self.assertRaisesRegex(Error, "Nothing could be read: InfluxDB did not answer"):
+            self.make()
+        self.nothing_left()
+
+    def test_a_limit_is_named(self):
+        self.give(*["Game.exe"] * 2000)
+        with mock.patch("ltfa.export.BYTES", 20_000):
+            files = self.make()
+        manifest = json.loads(files["manifest.json"])["measurements"][0]
+        self.assertEqual((manifest["status"], manifest["byteLimitReached"]), ("truncated", True))
+        self.assertIn("CUT SHORT by a limit", files["README.txt"])
+        self.assertTrue(files["metrics/wtf_sensor.csv"].endswith("Game.exe,1.5\n"))
+
+    def test_a_full_disk_leaves_nothing(self):
+        self.give(*["Game.exe"] * 5000)
+        for where in ("shutil.copyfileobj", "pathlib.Path.write_text", "hashlib.file_digest"):
+            with self.subTest(where), mock.patch(where, side_effect=OSError(28, "No space left on device")):
+                with self.assertRaisesRegex(Error, r"could not be written \(No space left on device\)\. Nothing was saved"):
+                    self.make()
+                self.nothing_left()
+        with mock.patch("shutil.disk_usage", return_value=mock.Mock(free=1000)), self.assertRaisesRegex(Error, "Less than 1 GB is free"):
+            self.make()
+        self.nothing_left()
+
+    def test_cancelled(self):
+        stop = threading.Event()
+
+        def report(text: str) -> None:
+            if text == "reading wtf_sensor":
+                stop.set()
+        self.give("Game.exe")
+        with self.assertRaisesRegex(Error, "cancelled"):
+            self.make(report=report, stop=stop)
+        self.nothing_left()
+
+    def test_what_was_left_is_removed_and_old_ones_go(self):
+        self.give("Game.exe")
+        left = export.folder() / ".work-left"
+        left.mkdir(parents=True)
+        (left / "raw").write_text("x", encoding="utf-8")
+        with mock.patch("ltfa.export.KEPT", 2):
+            for _ in range(3):
+                self.make()
+                time.sleep(0.02)
+        self.assertFalse(left.exists())
+        self.assertEqual(len(list(export.folder().glob("*.zip"))), 2)
+
+    def test_one_at_a_time(self):
+        if not export.fcntl:
+            self.skipTest("locks of Linux")
+        self.give("Game.exe")
+        with export._alone(), self.assertRaisesRegex(Error, "Another export is running"):
+            self.make()
+
+    def test_little_memory(self):
+        """150,000 rows, as they come, in a few MB."""
+        def text():
+            yield b"time,value,sensor,process\n"
+            for i in range(0, 150_000, 1000):
+                yield b"".join(b"%d,%d.5,cpu %d,Game.exe\n" % (1796760000000 + n, n, n % 100) for n in range(i, i + 1000))
+
+        class Rows:
+            parts, left = text(), b""
+
+            def read(self, size):
+                self.left = self.left or next(self.parts, b"")
+                data, self.left = self.left[:size], self.left[size:]
+                return data
+
+            def close(self):
+                pass
+        self.source.answers = {"wtf_sensor": Rows()}
+        tracemalloc.start()
+        try:
+            made = export.make(time.time() - 600, time.time(), False)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        with zipfile.ZipFile(made.path) as archive:
+            self.assertEqual(archive.read("metrics/wtf_sensor.csv").count(b"\n"), 150_001)
+        self.assertLess(peak, 12 * 1024 ** 2)
+
+
+class Http(unittest.TestCase):
+    """export.connect() and Source.stream() against a server."""
+
+    def setUp(self):
+        self.answer, self.seen = (200, {}, b"time,v\n1,2\n"), []
+        case = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                case.seen.append((self.path, dict(self.headers)))
+                status, headers, body = case.answer
+                if "wtf_pc" in self.path or "SHOW" in self.path:
+                    status, headers, body = (401, {}, b"{}") if case.refuses in str(self.headers) else (200, {}, b'{"results":[{}]}')
+                self.send_response(status)
+                for name, value in {"Content-Length": str(len(body)), **headers}.items():
+                    self.send_header(name, value)
+                self.end_headers()
+                self.wfile.write(body)
+                self.close_connection = True
+        self.refuses = "nothing"
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.url = f"http://127.0.0.1:{server.server_port}"
+
+    def connect(self, major: int = 1) -> export.Source:
+        login = settings.Login("reader", "made-up") if major == 1 else settings.Login(token="made-up")
+        return export.connect(settings.Settings(influx_url=self.url, influx_major=major, org="o"), settings.Secrets(influx_read=login))
+
+    def read(self, source: export.Source) -> bytes:
+        with source.stream("SELECT 1") as answer:
+            return io.BufferedReader(export._Counted(answer, 1000, threading.Event())).read()
+
+    def test_each_version(self):
+        for major, path, sign_in, accept in ((1, "/query?db=pcmetrics&epoch=ms", "Basic ", "application/csv"), (2, "/query?db=pcmetrics&epoch=ms", "Token made-up", "application/csv"),
+                                             (3, "/api/v3/query_influxql?db=pcmetrics&format=csv", "Bearer made-up", "text/csv")):
+            self.assertEqual(self.read(self.connect(major)), b"time,v\n1,2\n")
+            asked, headers = self.seen[-1]
+            self.assertTrue(asked.startswith(path) and asked.endswith("&q=SELECT%201"), asked)
+            self.assertTrue(headers["Authorization"].startswith(sign_in))
+            self.assertEqual(headers["Accept"], accept)
+
+    def test_no_sign_in_can_read(self):
+        self.refuses = "Accept"
+        with self.assertRaisesRegex(Error, r"cannot be read: InfluxDB refused the sign-in \(401\)"):
+            self.connect()
+
+    def test_failures_tell_only_their_kind(self):
+        source = self.connect()
+        for answer, why in (((500, {}, b'{"error":"at 192.0.2.1"}'), "^InfluxDB answered HTTP 500$"), ((302, {"Location": "http://192.0.2.1/"}, b""), "^InfluxDB answered HTTP 302$"),
+                            ((200, {"Content-Length": "5000"}, b"time,v\n1,2\n"), "^InfluxDB's answer was cut off$")):
+            self.answer = answer
+            with self.subTest(why), self.assertRaisesRegex(export._Failed, why):
+                self.read(source)
+
+    def test_json_instead_of_csv(self):
+        export._no_rows(b'{"results":[{"statement_id":0}]}')
+        for data in (b'{"error":"x"}', b'{"results":[{"error":"x"}]}', b'{"results":[{"series":[1]}]}', b"{"):
+            with self.assertRaises(export._Failed):
+                export._no_rows(data)
+
+
+if __name__ == "__main__":
+    unittest.main()

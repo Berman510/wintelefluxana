@@ -398,7 +398,9 @@ class Update(Sandbox):
         # Gives the files of a release and keeps the command line.
         self.stand_in("/usr/bin/curl", """echo "curl $*" >> /run/calls; env > /run/curl-env
 for a; do [ "$before" = --output ] && out=$a; before=$a; done
-cp "/run/site/${a##*/}" "$out" 2>/dev/null || { echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22; }""")
+cp "/run/site/${a##*/}" "$out" 2>/dev/null && { printf 200; exit; }
+[ ! -e /run/offline ] || { printf 000; echo 'curl: (6) Could not resolve host: github.com' >&2; exit 6; }
+printf 404; echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22""")
         self.install("2.2.0")
         self.log.unlink()
 
@@ -455,8 +457,24 @@ cp "/run/site/${a##*/}" "$out" 2>/dev/null || { echo 'curl: (22) The requested U
                 self.assertEqual(self.tree(), INSTALLED)
 
     @sandboxed
+    def test_the_same_version_is_repaired(self):
+        self.release("2.2.0")
+        sensors = OPT / "ltfa/ltfa-sensors.sh"
+        sensors.write_text("broken")
+        sensors.chmod(0o600)
+        rootpart.update_root_part("2.2.0")
+        self.assertEqual((self.tree(), rootpart.installed_version()), (INSTALLED, "2.2.0"))
+        self.assertEqual(sensors.read_bytes(), (ROOT / "ltfa-sensors.sh").read_bytes())
+
+    @sandboxed
     def test_a_failed_download_changes_nothing(self):
-        self.assertIn("404", self.refused("download", rootpart.update_root_part, "2.3.0"))
+        Path("/run/offline").touch()
+        self.assertIn("Could not resolve host", self.refused("download", rootpart.update_root_part, "2.3.0"))
+        self.assertEqual(self.tree(), INSTALLED)
+
+    @sandboxed
+    def test_a_version_that_is_no_release_needs_its_package(self):
+        self.assertIn("--package FILE", self.refused("unpublished", rootpart.update_root_part, "2.3.0"))
         self.assertEqual(self.tree(), INSTALLED)
 
 

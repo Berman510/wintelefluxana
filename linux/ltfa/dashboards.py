@@ -15,7 +15,7 @@ from . import program
 from .grafana import MAIN_FOLDER, MAIN_FOLDER_TITLE, Grafana, dashboard_host, pc_folder_uid
 
 __all__ = ["KINDS", "TITLES", "DashboardError", "Made", "Published", "Before", "generate", "before", "publish",
-           "put_back", "can_draw"]
+           "put_back", "still_there", "can_draw"]
 
 # In the order in which they are offered first.
 FILES = {"Canvas": "canvas.json", "Full": "dashboard.json", "Phone": "phone.json", "Case": "case-display.json", "AllPCs": "overview.json"}
@@ -45,6 +45,14 @@ class Before:
     """What Grafana had before publish(), to go back to."""
     there: dict[str, dict | None]   # by uid: Grafana's answer, None when there was none
     no_folders: dict[str, str]      # the folders that were not there: uid and title
+
+    def note(self) -> dict:
+        """What still_there() needs of it, without the dashboards themselves."""
+        return {"versions": {uid: _version(one) for uid, one in self.there.items()}, "folders": self.no_folders}
+
+
+def _version(answer: dict | None) -> int | None:
+    return answer["dashboard"].get("version") if answer else None
 
 
 def can_draw(grafana_version: str) -> bool:
@@ -108,12 +116,33 @@ def before(grafana: Grafana, files: dict[str, Path], host: str) -> Before:
     for path in files.values():
         uid = str(json.loads(path.read_text(encoding="utf-8-sig")).get("uid") or "")
         for one in (uid, uid[:36] + "-new") if uid else ():         # the second: beside one that was edited in Grafana
-            answer = grafana._api("GET", f"api/dashboards/uid/{quote(one, safe='')}")
+            answer = grafana._api("GET", _at(one))
             if answer.status not in (200, 404):
                 raise grafana._error(f"Reading the dashboard '{one}' failed", answer)
             there[one] = answer.json() if answer.status == 200 else None
     folders = {MAIN_FOLDER: MAIN_FOLDER_TITLE, pc_folder_uid(host): host}
     return Before(there, {uid: title for uid, title in folders.items() if grafana._api("GET", f"api/folders/{uid}").status == 404})
+
+
+def _at(uid: str) -> str:
+    return f"api/dashboards/uid/{quote(uid, safe='')}"
+
+
+def still_there(grafana: Grafana, note: dict) -> list[str]:
+    """What of a publish() that was cut off is in Grafana, in words. It is not put back: people may have changed it since."""
+    try:
+        left = []
+        for uid, version in note["versions"].items():
+            answer = grafana._api("GET", _at(uid))
+            if answer.status != 404 and (answer.status != 200 or _version(answer.json()) != version):
+                left.append(f"the new dashboard {uid} in Grafana")
+        return left + _folders(grafana, note["folders"])
+    except web.ClientError:
+        return ["the new dashboards and folders in Grafana"]
+
+
+def _folders(grafana: Grafana, new: dict[str, str]) -> list[str]:
+    return [f"the folder {title} in Grafana" for uid, title in new.items() if grafana._api("GET", f"api/folders/{uid}").status == 200]
 
 
 def put_back(grafana: Grafana, was: Before) -> list[str]:
@@ -124,10 +153,8 @@ def put_back(grafana: Grafana, was: Before) -> list[str]:
     left = []
     try:
         for uid, old in was.there.items():
-            place = f"api/dashboards/uid/{quote(uid, safe='')}"
-            answer = grafana._api("GET", place)
-            now = answer.json() if answer.status == 200 else None
-            if answer.status == 404 and not old or now and old and now["dashboard"].get("version") == old["dashboard"].get("version"):
+            answer = grafana._api("GET", _at(uid))
+            if answer.status == 404 and not old or answer.status == 200 and old and _version(answer.json()) == _version(old):
                 continue
             if old:
                 dashboard = {k: v for k, v in old["dashboard"].items() if k not in ("id", "version")}
@@ -136,10 +163,9 @@ def put_back(grafana: Grafana, was: Before) -> list[str]:
                 done = grafana._api("POST", "api/dashboards/db", {"dashboard": dashboard, "overwrite": True, "message": "wintelefluxana: put back",
                                                                   **({"folderUid": folder} if folder else {})})
             else:
-                done = grafana._api("DELETE", place)
+                done = grafana._api("DELETE", _at(uid))
             if done.status != 200:
                 left.append(f"the new dashboard {uid} in Grafana")
-        left += [f"the folder {title} in Grafana" for uid, title in was.no_folders.items() if grafana._api("GET", f"api/folders/{uid}").status == 200]
+        return left + _folders(grafana, was.no_folders)
     except web.ClientError:
-        return ["the new dashboards in Grafana"]
-    return left
+        return ["the new dashboards and folders in Grafana"]

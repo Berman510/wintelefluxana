@@ -1,0 +1,866 @@
+"""Tests of ltfa/control.py: what the state is made of, the rules, and the service on a session bus of its own.
+
+The service runs in a process of its own, which this file is too (--service): with stand-ins for setup's functions, and for the modules of
+benchmarks and exports. Those need Linux, dbus-daemon and PyGObject.
+"""
+import contextlib
+import inspect
+import io
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from ltfa import collector, control, paths, program, setup, updates
+from ltfa import settings as store
+from ltfa.control import Control, Refused
+from ltfa.http import ClientError
+from ltfa.settings import EXISTING, LOCAL, Settings
+from tests import fake_system
+
+try:
+    from gi.repository import Gio, GLib
+except ImportError:
+    Gio = GLib = None
+
+WHY = "needs Linux, dbus-daemon and PyGObject (python3-gi)"
+HAS_BUS = os.name == "posix" and Gio is not None and shutil.which("dbus-daemon") is not None
+GRAFANA = "http://192.0.2.7:3000"
+LINK = f"{GRAFANA}/d/wtf-canvas-deck"
+
+
+def got(state: str = "working", **more: object) -> dict:
+    """What setup.status() returns."""
+    influx = {"url": "http://192.0.2.7:8086", "database": "pcmetrics", "newest_value_seconds": 7, "error": ""} | more.pop("influx", {})
+    return {"state": state, "problems": [], "version": "2.2.0", "mode": EXISTING, "pc": "deck", "collector": "active",
+            "system_services": {"version": "2.2.0", "states": {}}, "influxdb": influx,
+            "grafana": {"url": GRAFANA, "shared": False, "error": ""}, "link": LINK, "missing": []} | more
+
+
+class Benchmarks(types.ModuleType):
+    """A stand-in for benchmark.py that keeps its session in a file."""
+    class Error(Exception):
+        pass
+
+    def __init__(self, folder: Path):
+        super().__init__("benchmark")
+        self.file = folder / "benchmark.json"
+
+    def state(self):
+        """Only the process that runs one can have it run: for every other it was cut short."""
+        s = json.loads(self.file.read_text()) if self.file.exists() else {"running": None, "last": None}
+        return s if not s["running"] else s | {"running": s["running"] | {"interrupted": s["running"].get("pid") != os.getpid()}}
+
+    def save(self, running=None, last=None):
+        store.write_file(self.file, json.dumps({"running": running, "last": last}))
+
+    def run(self, request, stop, report):
+        time.sleep(0.1)
+        self.save({"id": "1", "name": request["name"], "started": time.time() + request["delay"], "pid": os.getpid()})
+        report("measuring")
+        if request["name"] == "broken":
+            self.save()
+            raise self.Error("No frames were recorded at http://192.0.2.7:8086.")
+        ended = stop.wait(request["seconds"] or None)
+        return self.end(request["name"], "aborted" if ended and stop.cancelled else "completed")
+
+    def end(self, name, how):
+        self.save(None, {"id": "1", "name": name, "programs": [{"name": "Game", "frames": 900, "seconds": 9, "fps": 100, "used": True},
+                                                               {"name": "Launcher", "frames": 90, "seconds": 3, "fps": 30, "used": False}]})
+        return f"{how}: {name} - 100 fps average"
+
+    def stop(self, cancel):
+        return False
+
+    def finish(self, cancel):
+        return self.end(self.state()["running"]["name"], "aborted" if cancel else "interrupted")
+
+    def choose(self, benchmark, program_):
+        return f"completed: {benchmark} - 30 fps average ({program_})"
+
+
+class Exports(types.ModuleType):
+    class Error(Exception):
+        pass
+
+    def __init__(self, folder: Path):
+        super().__init__("export")
+        self.place = folder / "exports"
+
+    def run(self, start, end, full, report):
+        report("checking it for names")
+        time.sleep(0.2)
+        return self.place / f"{round(end - start)}-{'full' if full else 'shareable'}.zip"
+
+    def folder(self):
+        return self.place
+
+    def parse_time(self, text):
+        if not text.endswith(" ago"):
+            raise ValueError(f"'{text}' is not a time.")
+        return time.time() - 60 * int(text.split()[0])
+
+
+class Home(unittest.TestCase):
+    """A made-up PC with an install, and setup's functions as stand-ins."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name).resolve()
+        self.use(mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_DATA_HOME": "", "XDG_CONFIG_HOME": "", "XDG_STATE_HOME": "",
+                                              "LTFA_TEST_ROOT": ""}))
+        store.save_settings(Settings(version="2.2.0", mode=EXISTING, grafana_url=GRAFANA, link=LINK))
+        paths.data_dir().mkdir(parents=True)
+        self.status, self.calls, self.paused = got(), [], False
+        self.gate = threading.Event()                   # setup's functions end when it is set
+        self.gate.set()
+
+        def action(name):
+            def run(*arguments):
+                self.calls.append(name)
+                self.assertTrue(self.gate.wait(10))
+            return run
+        self.use(mock.patch.multiple(setup, status=self.look, pause=action("pause"), resume=action("resume"), rescan=self.rescan))
+        self.use(mock.patch.multiple(collector, systemctl=lambda *a, **k: "", paused=lambda: self.paused))
+        self.use(mock.patch.object(Control, "_read_sensors", lambda c: (self.rows, self.errors)))
+        self.rows, self.errors = [reading("cpu_package_temperature", 60)] * 120, 0
+        self.ended, self.changes = [], 0
+        self.control = self.make()
+
+    def use(self, patch):
+        self.addCleanup(patch.stop)
+        return patch.start()
+
+    def make(self, *modules):
+        """A Control with these modules: 'benchmark' and 'export'."""
+        there = {"benchmark": Benchmarks(self.home), "export": Exports(self.home)}
+        with mock.patch.object(control, "part", lambda name: there[name] if name in modules else None):
+            return Control(self.changed, lambda *what: self.ended.append(what))
+
+    def changed(self):
+        self.changes += 1
+
+    def look(self):
+        self.calls.append("status")
+        if isinstance(self.status, Exception):
+            raise self.status
+        return self.status
+
+    def rescan(self, report):
+        self.calls.append("rescan")
+        report(setup.Step("dashboards", "Make the dashboards", "running"))
+        self.assertTrue(self.gate.wait(10))
+        return setup.Result(Settings(), "deck", "", notes=("The system services are not installed.",))
+
+    def until(self, what, seconds=5):
+        end = time.monotonic() + seconds
+        while not what():
+            self.assertLess(time.monotonic(), end, "it did not happen")
+            time.sleep(0.005)
+
+    def refused(self, says, action, *arguments):
+        with self.assertRaises(Refused) as raised:
+            action(*arguments)
+        self.assertIn(says, str(raised.exception))
+
+
+def reading(name: str, value: float, **tags: str) -> dict:
+    return {"component": "cpu", "sensor": "cpu", "reading": name, "unit": "x", "value": value, "tags": tags, "name": "", "label": ""}
+
+
+class Lines(unittest.TestCase):
+    """The three lines and the worst of them, for each state of an install."""
+
+    def check(self, collector_, sensors, influxdb, status, readings=120, errors=0, running_for=3600.0, fails=False):
+        found = control.lines(status, readings, errors, running_for, fails)
+        for name, want in (("collector", collector_), ("sensors", sensors), ("influxdb", influxdb)):
+            self.assertEqual((found[name]["state"], found[name]["detail"]), want, name)
+            self.assertIn(found[name]["state"], control.RANK)
+
+    def test_working(self):
+        self.check(("healthy", "running"), ("healthy", "120 readings"), ("healthy", "writing"), got())
+
+    def test_paused(self):
+        line = "until you resume it, also after a restart"
+        self.check(("paused", line), ("paused", "not read while paused"), ("paused", "not written while paused"), got("paused", collector="inactive"))
+        self.check(("paused", line), ("paused", "not read while paused"), ("paused", "stopped with the collector"),
+                   got("paused", mode=LOCAL, collector="inactive"))
+
+    def test_stopped_starting_and_unknown(self):
+        nothing, influx = ("unknown", "no current collector status"), ("unknown", "nothing is written while the collector is not running")
+        for state, line in (("failed", ("unavailable", "service failed")), ("inactive", ("unavailable", "service inactive")),
+                            ("activating", ("unknown", "service starting")), ("", ("unknown", "the service manager does not answer"))):
+            self.check(line, nothing, influx, got("problem", collector=state), readings=0)
+
+    def test_a_collector_that_ends_after_each_start_is_not_starting(self):
+        found = control.lines(got("problem", collector="activating"), fails=True)
+        self.assertEqual(found["collector"]["state"], "unavailable")
+
+    def test_no_new_values(self):
+        for age, text in ((95, "95 s old"), (None, "not in the database")):
+            self.check(("stale", f"running, but its last value is {text}"), ("healthy", "120 readings"),
+                       ("unknown", "answers, but no new values arrive"), got("problem", influx={"newest_value_seconds": age}))
+
+    def test_just_resumed_is_no_problem_yet(self):
+        self.check(("unknown", "running; no values yet"), ("healthy", "120 readings"), ("unknown", "answers; no values yet"),
+                   got("problem", influx={"newest_value_seconds": 4000}), running_for=5)
+
+    def test_influxdb_does_not_answer(self):
+        error = "Cannot reach InfluxDB at http://192.0.2.7:8086 (Connection refused). Check the address and that it is running."
+        status = got("problem", influx={"newest_value_seconds": None, "error": error}, problems=[error])
+        self.check(("healthy", "running"), ("healthy", "120 readings"),
+                   ("degraded", "cannot reach InfluxDB (Connection refused); data is kept in the buffer"), status)
+
+    def test_nobody_here_can_read(self):
+        status = got(influx={"newest_value_seconds": None, "error": "no sign-in here can read the database, so ..."})
+        self.check(("healthy", "running"), ("healthy", "120 readings"), ("unknown", "answers, but no sign-in here can read whether values arrive"), status)
+
+    def test_sensors(self):
+        self.assertEqual(control.lines(got(), 0, 3, 99)["sensors"]["state"], "degraded")
+        self.assertIn("with 1 error (", control.lines(got(), 9, 1, 99)["sensors"]["detail"])
+        self.assertIn("with 2 errors (", control.lines(got(), 9, 2, 99)["sensors"]["detail"])
+
+
+class State(Home):
+    def test_status(self):
+        s = self.control.status()
+        self.assertEqual((s["installed"], s["version"], s["pc"], s["overall"], s["error"]), (True, program.version(), "deck", "healthy", ""))
+        self.assertEqual((s["dashboard"], s["case_display"], s["benchmarks"], s["exports"], s["actions"], s["result"]), (True, False, None, False, {}, None))
+        json.dumps(s)
+
+    def test_the_worst_line_counts(self):
+        self.status = got("problem", collector="failed")
+        self.assertEqual(self.control.status()["overall"], "unavailable")
+        self.status, other = got("problem", influx={"newest_value_seconds": 400}), self.make()
+        self.assertEqual(other.status()["overall"], "stale")
+
+    def test_no_address_and_no_secret_is_told(self):
+        error = "Cannot reach Grafana at http://192.0.2.7:3000 (timed out). Check the address and that it is running."
+        self.status = got("problem", grafana={"url": GRAFANA, "shared": False, "error": error}, problems=[error])
+        store.save_secrets(store.Secrets(store.Login("collector", "a made-up word"), store.Login(token="another made-up word")))
+        for text in (json.dumps(self.control.status()), json.dumps(self.control.live())):
+            for hidden in ("192.0.2.7", "http", "made-up word"):
+                self.assertNotIn(hidden, text)
+        self.assertEqual(self.control.status()["problems"], ["Cannot reach Grafana (timed out). Check the address and that it is running."])
+
+    def test_not_installed(self):
+        paths.settings_file().unlink()
+        self.status = {"state": "not installed", "problems": ["LTFA is not installed. Run ltfa setup."]}
+        s = self.control.status()
+        self.assertEqual((s["installed"], s["overall"], s["error"]), (False, "unavailable", "LTFA is not installed. Run ltfa setup."))
+        for action in (self.control.pause, self.control.resume, self.control.rescan):
+            self.refused("not installed", action)
+        self.assertEqual(self.control.links(), {"dashboard": "", "case_display": "", "exports": ""})
+
+    def test_a_state_that_cannot_be_read_is_not_the_last_known_one(self):
+        self.assertEqual(self.control.status()["overall"], "healthy")
+        self.control._seen = None
+        for error in (store.SettingsError("settings.json is damaged."), ClientError("It is at http://192.0.2.7:1/x."), OSError("no"),
+                      subprocess.TimeoutExpired("systemctl", 1)):
+            self.status, self.control._seen = error, None
+            s = self.control.status()
+            self.assertEqual((s["overall"], s["lines"]), ("unknown", {}))
+            self.assertTrue(s["error"].startswith("Status could not be read: "))
+            self.assertNotIn("192.0.2.7", s["error"])
+
+    def test_callers_share_one_look(self):
+        self.gate.clear()
+        found = []
+
+        def slow():
+            self.calls.append("status")
+            self.assertTrue(self.gate.wait(10))
+            return got()
+        with mock.patch.object(setup, "status", slow):
+            threads = [threading.Thread(target=lambda: found.append(self.control.status())) for _ in range(6)]
+            for t in threads:
+                t.start()
+            self.until(lambda: self.calls)
+            self.gate.set()
+            for t in threads:
+                t.join()
+        self.assertEqual((len(found), self.calls), (6, ["status"]))
+
+    def test_nothing_is_looked_at_while_nobody_asks(self):
+        time.sleep(0.1)
+        self.assertEqual(self.calls, [])
+
+    def test_a_setup_that_was_cut_off(self):
+        setup._note_file().write_text("{}", encoding="utf-8")
+        self.assertEqual(self.control.status()["problems"], ["The last setup was cut off. Run ltfa setup to finish it."])
+
+    @unittest.skipUnless(os.name == "posix", "the lock needs Linux")
+    def test_a_setup_that_runs_is_none_that_was_cut_off(self):
+        setup._note_file().write_text("{}", encoding="utf-8")
+        with setup._locked():
+            self.assertEqual(self.control.status()["problems"], [])
+
+    def test_live(self):
+        self.rows = [reading("cpu_package_temperature", 61.26), reading("cpu_package_power", 88.0), reading("gpu_temperature", 55),
+                     reading("gpu_power", 250), reading("gpu_power", 9), reading("framerate_presented_avg", 142.04, process="A Game"),
+                     reading("framerate_presented_1_low", 99, process="A Game"), reading("framerate_presented_avg", 30, process="Other")]
+        self.assertEqual(self.control.live(), {"game": "A Game", "fps": 142.0, "fps_1_low": 99, "cpu_temperature": 61.3, "cpu_power": 88.0,
+                                               "gpu_temperature": 55, "gpu_power": 250})
+        self.rows = []
+        self.assertEqual(self.control.live(), {"game": ""})
+
+    def case_display(self, uid):
+        file = paths.data_dir() / "dashboards/case-display.json"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps({"uid": uid}), encoding="utf-8")
+
+    def test_links(self):
+        self.case_display("wintelefluxana-case2-deck")
+        found = self.make("export").links()
+        self.assertEqual(found, {"dashboard": LINK, "case_display": f"{GRAFANA}/d/wintelefluxana-case2-deck?kiosk&autofitpanels",
+                                 "exports": str(self.home / "exports")})
+        self.assertTrue((self.home / "exports").is_dir(), "also before the first export")
+        self.assertTrue(self.control.status()["case_display"])
+
+    def test_links_that_are_not_opened(self):
+        for link in ("file:///etc/passwd", "javascript:alert(1)", "http://me:word@192.0.2.7/d/x", "https://", "http://a b/d/x", "http://a\n/d/x",
+                     "-http://a/d/x", ""):
+            store.save_settings(Settings(link=link))
+            self.assertEqual(self.control.links()["dashboard"], "", link)
+            self.status, self.control._seen = got(link=link), None
+            self.assertFalse(self.control.status()["dashboard"], link)
+        store.save_settings(Settings(link=LINK))
+        for uid in ("../../x", "a b", 7, None, "x" * 41, "é"):
+            self.case_display(uid)
+            self.assertEqual(self.control.links()["case_display"], "", uid)
+
+    def test_updates(self):
+        s = self.control.status()
+        self.assertEqual((s["update"], s["update_due"]), ("", True))
+        with mock.patch.object(updates, "check", lambda installed: updates.Answer("failed", installed, problem="No.")):
+            self.assertEqual(self.control.check_for_updates().state, "failed")
+        self.assertFalse(self.control.status()["update_due"], "not again and again when there is no answer")
+        self.control._asked -= control.ASK_AGAIN
+        self.assertTrue(self.control.status()["update_due"])
+        updates._save("999.0.0")
+        s = self.control.status()
+        self.assertEqual((s["update"], s["update_due"]), ("999.0.0", False))
+
+    @unittest.skipUnless(os.name == "posix", "the made-up PC needs Linux")
+    def test_the_sensors_of_a_made_up_pc(self):
+        mock.patch.stopall()
+        root = fake_system.make(self.home / "system")
+        fake_system.services(root)
+        fake_system.write(root / "run/ltfa-frames/games.json", json.dumps({"games": [
+            {"process": "A Game", "fps": {"framerate_presented_avg": 141.96, "framerate_presented_1_low": 99}, "ms": {}}]}))
+        with mock.patch.dict(os.environ, {"LTFA_TEST_ROOT": str(root)}):
+            live = Control().live()
+        self.addCleanup(control.collect.use_root, "")
+        self.assertEqual(live, {"game": "A Game", "fps": 142.0, "fps_1_low": 99.0, "cpu_temperature": 51.0, "cpu_power": 45.1,
+                                "gpu_temperature": 40.0, "gpu_hot_spot": 45.0, "gpu_power": 30.0, "gpu_usage": 12.0})
+
+
+class Actions(Home):
+    def test_pause_resume_and_rescan(self):
+        for action in ("pause", "resume", "rescan"):
+            getattr(self.control, action)()
+            self.until(lambda: self.ended)
+            name, good, text = self.ended.pop()
+            self.assertEqual((name, good), (action, True), text)
+        self.assertEqual(text, "The hardware was read again, and the dashboards are new. The system services are not installed.")
+        self.assertEqual(self.control.status()["result"], {"action": "rescan", "good": True, "text": text})
+        self.assertEqual(self.calls, ["pause", "resume", "rescan", "status"])
+
+    def test_it_returns_at_once_and_says_what_it_does(self):
+        self.gate.clear()
+        self.control.rescan()
+        self.until(lambda: self.control.status()["actions"] == {"rescan": "Make the dashboards"})
+        self.assertTrue(self.control.busy())
+        self.refused("LTFA is still rescanning the hardware. Wait until it has finished.", self.control.pause)
+        self.refused("still rescanning", self.control.rescan)
+        self.gate.set()
+        self.until(lambda: self.ended)
+        self.assertFalse(self.control.busy())
+        self.assertEqual(self.calls.count("pause"), 0)
+
+    def test_the_state_after_an_action_is_a_new_one(self):
+        self.assertEqual(self.control.status()["overall"], "healthy")
+        self.status = got("paused")
+        self.assertEqual(self.control.status()["overall"], "healthy", "seen just now")
+        self.control.pause()
+        self.until(lambda: self.ended)
+        self.assertEqual(self.control.status()["overall"], "paused")
+        self.assertGreaterEqual(self.changes, 2)
+
+    def test_what_fails_is_told_without_addresses(self):
+        for error, text in ((setup.SetupError("Another setup of LTFA is running."), "Another setup of LTFA is running."),
+                            (collector.CollectorError("It did not start."), "It did not start."),
+                            (ClientError("Cannot reach Grafana at http://192.0.2.7:3000 (x)."), "Cannot reach Grafana (x).")):
+            with mock.patch.object(setup, "resume", mock.Mock(side_effect=error)):
+                self.control.resume()
+                self.until(lambda: self.ended)
+            self.assertEqual(self.ended.pop(), ("resume", False, text))
+
+    def test_an_error_nobody_expected_ends_the_action_and_not_the_service(self):
+        with mock.patch.object(setup, "resume", mock.Mock(side_effect=KeyError("a made-up word"))), contextlib.redirect_stderr(io.StringIO()) as journal:
+            self.control.resume()
+            self.until(lambda: self.ended)
+        self.assertEqual(self.ended, [("resume", False, "KeyError. To see more: journalctl --user -u ltfa-control")])
+        self.assertIn("Traceback", journal.getvalue())
+        self.assertFalse(self.control.busy())
+
+    def test_without_benchmarks_and_exports(self):
+        self.refused("no benchmarks", self.control.start_benchmark, "a", "", 0, 0, "")
+        self.refused("no benchmarks", self.control.stop_benchmark, False)
+        self.refused("no benchmarks", self.control.choose_game, "1", "x")
+        self.refused("no exports", self.control.export, time.time() - 9, time.time(), False)
+
+
+class Modules(Home):
+    """With stand-ins for benchmark.py and export.py."""
+
+    def setUp(self):
+        super().setUp()
+        self.control = self.make("benchmark", "export")
+        self.benchmarks = self.control.benchmarks
+
+    def start(self, name="Run", seconds=0):
+        self.control.start_benchmark(name, "", seconds, 0, "")
+        self.until(lambda: self.benchmarks.state()["running"] or self.ended)
+
+    def test_start_and_stop(self):
+        self.start()
+        b = self.control.status()["benchmarks"]
+        self.assertEqual((b["running"]["name"], b["running"]["interrupted"], b["last"]), ("Run", False, None))
+        self.control.stop_benchmark(False)
+        self.until(lambda: self.ended)
+        self.assertEqual(self.ended, [("benchmark", True, "completed: Run - 100 fps average")])
+        self.assertEqual(self.control.status()["benchmarks"]["last"]["id"], "1")
+        self.refused("No benchmark is running.", self.control.stop_benchmark, False)
+
+    def test_what_it_does_is_told(self):
+        self.control.start_benchmark("Run", "", 0, 0, "")
+        seen = []
+        self.until(lambda: seen.append(self.control.status()["actions"].get("benchmark")) or seen[-1] == "measuring")
+        self.assertEqual(seen[0], "starting")
+        self.control.stop_benchmark(False)
+        self.until(lambda: self.ended)
+        self.assertEqual(self.control.status()["actions"], {})
+
+    def test_cancel(self):
+        self.start()
+        self.control.stop_benchmark(True)
+        self.until(lambda: self.ended)
+        self.assertTrue(self.ended[0][2].startswith("aborted"))
+
+    def test_the_rules(self):
+        self.start()
+        self.refused("A benchmark is running (Run): stop it before pausing collection, or it would have no data.", self.control.pause)
+        self.refused("A benchmark is there already (Run)", self.control.start_benchmark, "Two", "", 0, 0, "")
+        self.control.stop_benchmark(False)
+        self.until(lambda: self.ended)
+        self.paused = True
+        self.refused("Collection is paused: resume it first", self.control.start_benchmark, "Two", "", 0, 0, "")
+        self.assertEqual(self.calls, [])
+
+    def test_one_that_was_cut_short_can_be_finished_and_stops_no_pause(self):
+        self.benchmarks.save({"id": "0", "name": "Before", "started": time.time() - 999})
+        self.assertTrue(self.control.status()["benchmarks"]["running"]["interrupted"])
+        self.refused("is there already (Before)", self.control.start_benchmark, "Two", "", 0, 0, "")
+        self.control.pause()
+        self.until(lambda: self.ended)
+        self.control.stop_benchmark(False)
+        self.until(lambda: len(self.ended) == 2)
+        self.assertEqual(self.ended[1], ("benchmark", True, "interrupted: Before - 100 fps average"))
+
+    def test_another_game(self):
+        self.start(seconds=5)
+        self.control.stop_benchmark(False)
+        self.until(lambda: self.ended)
+        self.refused("no longer the last", self.control.choose_game, "0", "Launcher")
+        self.refused("no longer the last", self.control.choose_game, "1", "rm -rf /")
+        self.control.choose_game("1", "Launcher")
+        self.until(lambda: len(self.ended) == 2)
+        self.assertEqual(self.ended[1], ("benchmark", True, "completed: 1 - 30 fps average (Launcher)"))
+
+    def test_one_that_fails(self):
+        self.start("broken")
+        self.until(lambda: self.ended)
+        self.assertEqual(self.ended, [("benchmark", False, "No frames were recorded.")])
+
+    def test_what_can_be_asked_for(self):
+        good = {"name": "Run", "game": "", "seconds": 0, "delay": 10, "notes": ""}
+        self.assertEqual(control.benchmark_request(" Run ", " Game-1 (x).EXE ", 5, 600, "über"), good | {
+            "game": "Game-1 (x)", "seconds": 5, "delay": 600, "notes": "über"})
+        for wrong, says in (({"name": " "}, "Give the benchmark a name"), ({"name": "x" * 101}, "100 characters"), ({"notes": "x" * 501}, "500 characters"),
+                            ({"name": "a\nb"}, "one line"), ({"notes": "a\x1bb"}, "one line"), ({"game": "/bin/sh"}, "not the name"),
+                            ({"game": "$(x)"}, "not the name"), ({"game": "x" * 65}, "not the name"), ({"seconds": 4}, "5 to 7200"),
+                            ({"seconds": 7201}, "5 to 7200"), ({"delay": 601}, "0 to 600")):
+            self.refused(says, lambda wrong=wrong: control.benchmark_request(**(good | wrong)))
+
+    def test_export(self):
+        now = time.time()
+        for start, end, says in ((now, now - 1, "after its start"), (now, now + 999, "in the future"), (now - 25 * 3600, now, "25.0 hours"),
+                                 (now - 500 * 86400, now - 499.5 * 86400, "400 days")):
+            self.refused(says, self.control.export, start, end, False)
+        self.control.export(now - 1800, now, False)
+        self.until(lambda: self.control.status()["actions"] == {"export": "checking it for names"})
+        self.refused("LTFA is still exporting diagnostics", self.control.pause)
+        self.until(lambda: self.ended)
+        self.assertEqual(self.ended, [("export", True, str(self.home / "exports/1800-shareable.zip"))])
+
+    def test_benchmarks_that_cannot_be_read_hide_nothing_else(self):
+        with mock.patch.object(self.benchmarks, "state", mock.Mock(side_effect=OSError("no"))), contextlib.redirect_stderr(io.StringIO()):
+            s = self.control.status()
+        self.assertEqual((s["overall"], s["benchmarks"]["running"]), ("healthy", None))
+
+    def test_the_command_does_not_pause_during_a_benchmark(self):
+        with mock.patch.object(control, "part", lambda name: self.benchmarks):
+            self.benchmarks.save({"id": "1", "name": "Run", "started": 1, "pid": os.getpid()})
+            with self.assertRaises(setup.SetupError) as raised:
+                control.pause()
+            self.assertIn("A benchmark is running (Run)", str(raised.exception))
+            self.benchmarks.save({"id": "1", "name": "Run", "started": 1})
+            control.pause()                             # it was cut short
+        with mock.patch.object(control, "part", lambda name: None):
+            control.pause()
+        self.assertEqual(self.calls, ["pause", "pause"])
+
+    def test_one_that_the_command_runs(self):
+        self.benchmarks.save({"id": "1", "name": "Run", "started": 1, "pid": os.getpid()})
+        self.refused("A benchmark is running (Run)", self.control.pause)
+        with mock.patch.object(self.benchmarks, "stop", mock.Mock(return_value=True)) as stop:
+            self.control.stop_benchmark(True)
+        stop.assert_called_once_with(True)
+        self.assertFalse(self.control.busy())
+
+    def test_what_control_uses_is_there(self):
+        """The real modules, when this version has them, against what control.py says of them."""
+        for name, wanted in (("benchmark", control.Benchmarks), ("export", control.Exports)):
+            module = control.part(name)
+            if module is None:
+                continue
+            self.assertTrue(issubclass(module.Error, Exception), name)
+            for function in (f for f in vars(wanted) if not f.startswith("_")):
+                want = [p for p in inspect.signature(getattr(wanted, function)).parameters if p != "self"]
+                self.assertEqual(list(inspect.signature(getattr(module, function)).parameters)[:len(want)], want, f"{name}.{function}")
+
+
+class Answers(unittest.TestCase):
+    def test_what_goes_wrong_inside_is_not_told_to_the_caller(self):
+        def breaks():
+            raise ValueError("http://me:word@192.0.2.7")
+        service, invocation = control._Service.__new__(control._Service), mock.Mock()
+        service.methods, service.GLib, service.open = {"Status": breaks}, types.SimpleNamespace(idle_add=lambda f: f()), 1
+        with contextlib.redirect_stderr(io.StringIO()) as journal:
+            service._answer("Status", (), invocation)
+        invocation.return_dbus_error.assert_called_once_with(f"{control.INTERFACE}.Failed", "ValueError. To see more: journalctl --user -u ltfa-control")
+        self.assertIn("ValueError", journal.getvalue())
+
+
+class Parts(unittest.TestCase):
+    def test_a_missing_module_and_a_broken_one(self):
+        self.assertIsNone(control.part("nobody_has_this"))
+        with mock.patch.object(control.importlib, "import_module", mock.Mock(side_effect=SyntaxError("x"))), \
+                contextlib.redirect_stderr(io.StringIO()) as journal:
+            self.assertIsNone(control.part("benchmark"))
+        self.assertIn("SyntaxError", journal.getvalue())
+
+
+class Files(Home):
+    def setUp(self):
+        super().setUp()
+        self.manager = []
+        self.use(mock.patch.object(collector, "systemctl", lambda *a, **k: self.manager.append(a) or ""))
+        self.use(mock.patch.object(control, "_reload_bus", lambda: None))
+
+    def test_install_and_remove(self):
+        control.install()
+        unit, service = (f.read_text(encoding="utf-8") for f in control.files())
+        self.assertIn(f'ExecStart=/usr/bin/python3 -IB "{paths.current_link()}/ltfa/control.py"\n', unit)
+        self.assertIn(f"BusName={control.BUS_NAME}\n", unit)
+        self.assertNotIn("WantedBy", unit)
+        self.assertIn(f"Name={control.BUS_NAME}\n", service)
+        self.assertIn(f"SystemdService={control.UNIT}\n", service)
+        self.assertIn(("try-restart", control.UNIT), self.manager)
+        updates._save("2.3.0")
+        self.assertEqual(control.remove(), [])
+        self.assertFalse(any(f.exists() for f in control.files()) or paths.state_dir().exists() or (self.home / ".local/share/dbus-1").exists())
+        self.assertEqual(control.remove(), [], "twice")
+
+    def test_recording_does_not_depend_on_it(self):
+        text = collector.unit(Path("/x/telegraf"))
+        self.assertNotIn("control", text)
+        self.assertNotIn("telegraf", control.unit())
+
+    def test_other_folders_are_passed_on(self):
+        self.assertNotIn("Environment", control.unit())
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.home / "other"), "XDG_DATA_HOME": "relative"}):
+            self.assertIn(f'Environment="XDG_CONFIG_HOME={self.home / "other"}"\n', control.unit())
+            self.assertNotIn("relative", control.unit())
+
+
+# ---------------------------------------------------------------------- the service, in a process of its own
+
+def service(folder: Path) -> int:
+    """LTFA's service with stand-ins: folder/status.json is what setup.status() returns, folder/calls what was called."""
+    def said(name):
+        with open(folder / "calls", "a", encoding="utf-8") as file:
+            file.write(name + "\n")
+
+    def status():
+        said("status")
+        while (folder / "hang").exists():
+            time.sleep(0.05)
+        return json.loads((folder / "status.json").read_text(encoding="utf-8"))
+
+    def switch(state):
+        def run():
+            said(state)
+            time.sleep(0.3)
+            (folder / "status.json").write_text(json.dumps(got(state, collector="inactive" if state == "paused" else "active")), encoding="utf-8")
+        return run
+
+    def rescan(report):
+        said("rescan")
+        for name in ("scan", "dashboards"):
+            report(setup.Step(name, setup.STEPS[name], "running"))
+            time.sleep(0.3)
+        return setup.Result(Settings(), "deck", "")
+    setup.status, setup.pause, setup.resume, setup.rescan = status, switch("paused"), switch("working"), rescan
+    collector.systemctl = lambda *a, **k: ""
+    collector.paused = lambda: json.loads((folder / "status.json").read_text())["state"] == "paused"
+    Control._read_sensors = lambda c: ([reading("gpu_temperature", 55), reading("framerate_presented_avg", 100, process="Game")], 0)
+    control.FRESH = float(os.environ.get("LTFA_FRESH", control.FRESH))
+    modules = {"benchmark": Benchmarks(folder), "export": Exports(folder)} if (folder / "modules").exists() else {}
+    control.part = modules.get
+    answer = folder / "update"
+    updates.check = lambda installed: updates.Answer("available", installed, answer.read_text()) if answer.exists() else updates.Answer(
+        "failed", installed, problem="Cannot reach GitHub.")
+    return control.main(float(os.environ.get("LTFA_IDLE", "600")))
+
+
+class Bus:
+    """A session bus of its own, and a PC with the service's stand-ins. Used by test_tray.py too."""
+
+    def __init__(self, test: unittest.TestCase, modules: bool = False, idle: float = 600):
+        temporary = tempfile.TemporaryDirectory(prefix="ltfa-test-")
+        test.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name)
+        self.env = {"HOME": str(self.folder), "PATH": "/usr/bin:/bin", "XDG_DATA_HOME": str(self.folder / "data"), "XDG_RUNTIME_DIR": str(self.folder),
+                    "XDG_CONFIG_HOME": str(self.folder / "config"), "XDG_STATE_HOME": str(self.folder / "state"), "LTFA_IDLE": str(idle),
+                    **{k: v for k, v in os.environ.items() if k == "LTFA_FRESH"},
+                    "DBUS_SESSION_BUS_ADDRESS": f"unix:path={self.folder}/bus"}
+        with mock.patch.dict(os.environ, self.env):
+            store.save_settings(Settings(version="2.2.0", mode=EXISTING, grafana_url=GRAFANA, link=LINK))
+            place = control._service_file()
+        self.set_status(got())
+        if modules:
+            (self.folder / "modules").touch()
+        place.parent.mkdir(parents=True)                # the bus starts the service, as the real one does
+        place.write_text(f"[D-BUS Service]\nName={control.BUS_NAME}\nExec={sys.executable} -B \"{__file__}\" --service {self.folder}\n")
+        self.journal = open(self.folder / "journal", "wb")
+        self.daemon = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address", f"--address={self.env['DBUS_SESSION_BUS_ADDRESS']}"],
+                                       env=self.env, stdout=subprocess.PIPE, stderr=self.journal)
+        test.addCleanup(self.stop)
+        self.daemon.stdout.readline()
+        self.bus = self.connect()
+
+    def connect(self):
+        flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+        return Gio.DBusConnection.new_for_address_sync(self.env["DBUS_SESSION_BUS_ADDRESS"], flags, None, None)
+
+    def stop(self):
+        if self.pid():
+            self.kill()
+        self.bus.close_sync(None)
+        self.daemon.terminate()
+        self.daemon.wait(10)
+        self.daemon.stdout.close()
+        self.journal.close()
+
+    def set_status(self, status: dict) -> None:
+        new = self.folder / "status.new"
+        new.write_text(json.dumps(status), encoding="utf-8")
+        os.replace(new, self.folder / "status.json")
+
+    def calls(self) -> list[str]:
+        file = self.folder / "calls"
+        return file.read_text().split() if file.exists() else []
+
+    def ask(self, name, path, interface, method, values=None, seconds=10):
+        answer = self.bus.call_sync(name, path, interface, method, values, None, Gio.DBusCallFlags.NONE, seconds * 1000, None)
+        return answer.unpack()
+
+    def call(self, method, signature="()", *values):
+        """Call the service. An answer in JSON comes back as what it says."""
+        answer = self.ask(control.BUS_NAME, control.OBJECT, control.INTERFACE, method, GLib.Variant(signature, values) if values else None)
+        return json.loads(answer[0]) if answer else None
+
+    def owner(self, name: str) -> str:
+        try:
+            return self.ask("org.freedesktop.DBus", "/", "org.freedesktop.DBus", "GetNameOwner", GLib.Variant("(s)", (name,)))[0]
+        except GLib.Error:
+            return ""
+
+    def pid(self, name: str = control.BUS_NAME) -> int:
+        owner = self.owner(name)
+        return self.ask("org.freedesktop.DBus", "/", "org.freedesktop.DBus", "GetConnectionUnixProcessID", GLib.Variant("(s)", (owner,)))[0] if owner else 0
+
+    def kill(self, number: int = 9) -> int:
+        """End the service, which has to run: a process 0 would be this one and its group."""
+        pid = self.pid()
+        if pid <= 1:
+            raise AssertionError("the service does not run")
+        os.kill(pid, number)
+        return pid
+
+    def turn(self, until, seconds: float = 10) -> bool:
+        """Let signals come in until something is so."""
+        context, end = GLib.MainContext.default(), time.monotonic() + seconds
+        while not until():
+            if time.monotonic() > end:
+                return False
+            context.iteration(False)
+            time.sleep(0.005)
+        return True
+
+
+@unittest.skipUnless(HAS_BUS, WHY)
+class Service(unittest.TestCase):
+    def signals(self, bus):
+        got_ = []
+        bus.bus.signal_subscribe(control.BUS_NAME, control.INTERFACE, None, control.OBJECT, None, Gio.DBusSignalFlags.NONE,
+                                 lambda *a: got_.append((a[4], a[5].unpack())))
+        return got_
+
+    def error(self, action, *arguments):
+        with self.assertRaises(GLib.Error) as raised:
+            action(*arguments)
+        return Gio.DBusError.get_remote_error(raised.exception), raised.exception.message.split(": ", 1)[1]
+
+    def test_a_call_starts_it_and_it_answers(self):
+        bus = Bus(self)
+        self.assertEqual(bus.owner(control.BUS_NAME), "")
+        s = bus.call("Status")
+        self.assertEqual((s["overall"], s["pc"], s["benchmarks"]), ("healthy", "deck", None))
+        self.assertEqual(bus.call("Live"), {"game": "Game", "fps": 100, "gpu_temperature": 55})
+        self.assertEqual(bus.call("Links")["dashboard"], LINK)
+        self.assertEqual(bus.call("CheckForUpdates")["problem"], "Cannot reach GitHub.")
+        self.assertNotIn("192.0.2.7", json.dumps([s, bus.call("Status")]))
+
+    def test_an_action_goes_on_alone_and_tells_its_end(self):
+        bus = Bus(self)
+        signals = self.signals(bus)
+        began = time.monotonic()
+        self.assertIsNone(bus.call("Pause"))
+        self.assertLess(time.monotonic() - began, 3)
+        kind, text = self.error(bus.call, "Resume")
+        self.assertEqual((kind, text), (control.INTERFACE + ".Refused", "LTFA is still pausing the collection. Wait until it has finished."))
+        self.assertTrue(bus.turn(lambda: ("Finished", ("pause", True, "")) in signals), signals)
+        self.assertEqual(bus.call("Status")["overall"], "paused")
+        self.assertIn(("Changed", ()), signals)
+        del signals[:]
+        bus.call("Rescan")
+        self.assertTrue(bus.turn(lambda: any(name == "Finished" for name, _ in signals)))
+
+    def test_benchmark_and_export(self):
+        bus = Bus(self, modules=True)
+        signals = self.signals(bus)
+        bus.call("StartBenchmark", "(ssuus)", "Run", "", 0, 0, "")
+        self.assertTrue(bus.turn(lambda: bus.call("Status")["benchmarks"]["running"]))
+        self.assertIn("A benchmark is running (Run)", self.error(bus.call, "Pause")[1])
+        bus.call("StopBenchmark", "(b)", True)
+        self.assertTrue(bus.turn(lambda: ("Finished", ("benchmark", True, "aborted: Run - 100 fps average")) in signals), signals)
+        now = int(time.time())
+        bus.call("Export", "(xxb)", now - 1800, now, False)
+        self.assertTrue(bus.turn(lambda: any(v[:2] == ("export", True) for _, v in signals if v)))
+        self.assertIn("not the name of a program", self.error(bus.call, "StartBenchmark", "(ssuus)", "Run", "/bin/sh -c x", 0, 0, "")[1])
+
+    def test_a_benchmark_survives_the_service(self):
+        bus = Bus(self, modules=True)
+        bus.call("StartBenchmark", "(ssuus)", "Run", "", 0, 0, "")
+        self.assertTrue(bus.turn(lambda: bus.call("Status")["benchmarks"]["running"]))
+        bus.kill(signal.SIGTERM)
+        self.assertTrue(bus.turn(lambda: not bus.pid()))
+        self.assertTrue(bus.call("Status")["benchmarks"]["running"]["interrupted"], "the next one can finish it")
+
+    def test_it_ends_when_nobody_asks(self):
+        bus = Bus(self, idle=1)
+        bus.call("Status")
+        pid = bus.pid()
+        self.assertTrue(bus.turn(lambda: not bus.owner(control.BUS_NAME), 8))
+        self.assertTrue(bus.turn(lambda: not os.path.exists(f"/proc/{pid}") or "State:\tZ" in Path(f"/proc/{pid}/status").read_text(), 8))
+        self.assertEqual(bus.calls(), ["status"])
+        self.assertEqual(bus.call("Status")["overall"], "healthy", "and starts again")
+
+    def test_it_does_not_end_while_it_is_called(self):
+        bus, pids = Bus(self, idle=1), set()
+        for _ in range(12):
+            bus.call("Live")
+            pids.add(bus.pid())
+            time.sleep(0.2)
+        self.assertEqual(len(pids), 1)
+
+    def test_it_does_not_end_during_a_benchmark(self):
+        bus = Bus(self, modules=True, idle=1)
+        bus.call("StartBenchmark", "(ssuus)", "Run", "", 0, 0, "")
+        pid = bus.pid()
+        time.sleep(3)
+        self.assertEqual(bus.pid(), pid)
+
+    def test_no_call_is_lost_when_it_ends(self):
+        bus = Bus(self, idle=1)
+        bus.call("Status")
+        pids = set()
+        for _ in range(4):
+            pids.add(pid := bus.kill(signal.SIGTERM))
+            while bus.pid() in (0, pid):
+                self.assertEqual(bus.call("Live")["game"], "Game")
+        self.assertEqual(len(pids), 4)
+
+    def test_a_look_that_hangs_holds_up_nothing(self):
+        bus = Bus(self)
+        (bus.folder / "hang").touch()
+        answers = []
+        flags = Gio.DBusCallFlags.NONE
+        for _ in range(3):
+            bus.bus.call(control.BUS_NAME, control.OBJECT, control.INTERFACE, "Status", None, None, flags, 20000, None, lambda b, r: answers.append(r))
+        self.assertTrue(bus.turn(lambda: "status" in bus.calls()))
+        self.assertEqual(bus.call("Live")["game"], "Game")
+        self.assertIsNone(bus.call("Pause"))
+        bus.kill(signal.SIGTERM)
+        self.assertTrue(bus.turn(lambda: not bus.pid(), 9), "it has to end all the same")
+        self.assertEqual(answers, [])
+
+    def test_what_makes_no_sense_ends_nothing(self):
+        bus = Bus(self)
+        bus.call("Status")
+        pid = bus.pid()
+        for method, signature, values in (("Nothing", "()", ()), ("Pause", "(s)", ("x",)), ("Export", "(s)", ("/etc/passwd",)),
+                                          ("StartBenchmark", "(s)", ("x",))):
+            self.error(bus.call, method, signature, *values)
+        self.assertEqual(bus.pid(), pid)
+        self.assertEqual(bus.calls(), ["status"])
+
+    def test_one_at_a_time(self):
+        bus = Bus(self)
+        bus.call("Status")
+        second = subprocess.run([sys.executable, "-B", __file__, "--service", str(bus.folder)], env=bus.env, capture_output=True, text=True, timeout=20)
+        self.assertEqual(second.returncode, 1, second.stderr)
+        self.assertIn("runs already", second.stderr)
+        self.assertEqual(bus.call("Live")["game"], "Game")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--service"]:
+        os._exit(service(Path(sys.argv[2])))
+    unittest.main()

@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import socket
 import tempfile
 import threading
@@ -16,6 +17,7 @@ from unittest import mock
 from ltfa import downloads, localstack, paths
 from ltfa import http as web
 from ltfa.localstack import GRAFANA, INFLUXDB, PORT, PORT_PROXY, StackError
+from tests.fake_servers import Disk
 
 POSIX = os.name == "posix"
 
@@ -562,6 +564,29 @@ class Install(Home):
         localstack.undo()
         self.assertEqual(self.database().read_text(), "weeks of work")
 
+    def test_undo_takes_back_a_killed_run_whose_grafana_never_ran(self):
+        """Nobody can have used it, so this loses nothing. It makes no new file, as the disk may be full by then."""
+        self.installed_old()
+        units, versions = self.units(), localstack.versions()
+        self.kill_at(f"restart {GRAFANA}")
+        self.assertNotEqual(self.units(), units)
+        disk = Disk()
+        disk.fill()
+        with disk.watched():
+            localstack.undo()
+        self.assertEqual((self.units(), localstack.versions(), self.database().read_text()), (units, versions, "made by 13.3.2"))
+        self.assertFalse([p for p in self.home.rglob("*") if "ltfa-servers" in p.name or p.name.endswith((".back", ".part"))])
+        self.assertFalse((paths.data_dir() / "localstack-undo").exists())
+
+    def test_forget_keeps_what_is_here_now(self):
+        self.installed_old()
+        self.kill_at("datasource")
+        now = self.units()
+        localstack.forget()
+        localstack.undo()
+        self.assertEqual((self.units(), localstack.newer()), (now, []))
+        self.assertEqual(localstack.versions(), {"influxdb": "1.13.2", "grafana": "13.4.1"})
+
     def test_sharing_when_another_program_has_the_port_at_another_address(self):
         first = localstack.install(False)
         self.world.ports = {"ours": 3000, "other": 3000}          # the other one at the address on the home network
@@ -842,8 +867,11 @@ class Errors(Home):
                 localstack._wait("InfluxDB", INFLUXDB, 60, lambda: False)
 
     def test_errors_of_the_clients_and_the_disk_become_sentences(self):
-        for error in (web.ClientError("Grafana said no"), OSError(28, "No space left on device", "/x")):
-            with self.subTest(error), self.assertRaisesRegex(StackError, "said no|No space left on device"), localstack._plain_errors():
+        for error, said in ((web.ClientError("Grafana said no"), "said no"), (OSError(13, "Permission denied", "/x"), "^Permission denied: /x$"),
+                            (OSError(28, "No space left on device", "/x"), "^The disk is full. Free some space and run this again.$"),
+                            # A folder that was copied.
+                            (shutil.Error([("/x", "/y", "[Errno 28] No space left on device: '/y'")]), "^The disk is full")):
+            with self.subTest(error), self.assertRaisesRegex(StackError, said), localstack._plain_errors():
                 raise error
 
     def test_a_state_that_cannot_be_asked_is_an_error_and_not_an_answer(self):

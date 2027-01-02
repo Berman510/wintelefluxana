@@ -12,8 +12,11 @@ number='(0|[1-9][0-9]{0,5})'
 fail() { echo "$2" >&2 || :; exit "$1"; }
 older() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]; }
 get() {
-    curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 \
-        --connect-timeout 20 --max-time 900 --max-filesize "$1" --output "$work/$3" "$releases/v$2/$3" || exit 14
+    local status
+    status=$(curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 \
+        --connect-timeout 20 --max-time 900 --max-filesize "$1" --output "$work/$3" --write-out '%{http_code}' "$releases/v$2/$3") && return
+    [ "$status" != 404 ] || exit 16
+    exit 14
 }
 # As in ltfa/rootpart.py: the old version, when its only copy is in $work, goes back to its place before anything is deleted. A signal
 # clears up by itself, because one that comes when the EXIT trap has just begun ends that trap.

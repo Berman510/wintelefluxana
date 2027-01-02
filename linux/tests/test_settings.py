@@ -90,6 +90,32 @@ class SettingsFiles(unittest.TestCase):
         self.assertEqual(path.read_text(), "one")
         self.assertEqual([p.name for p in path.parent.iterdir()], ["x"])
 
+    def test_a_kept_file_is_put_back_without_writing(self):
+        path, new = paths.data_dir() / "x", paths.data_dir() / "new"
+        settings.write_file(path, "one", 0o644)
+        was, none = settings.keep(path, "test"), settings.keep(new, "test")
+        mode = path.stat().st_mode
+        settings.write_file(path, "two", 0o600)
+        settings.write_file(new, "two")
+        with mock.patch.object(settings, "write_file", side_effect=AssertionError("a full disk")):
+            for _ in range(2):                              # cut off, and once more
+                settings.put_back(path, was, "test")
+                settings.put_back(new, none, "test")
+                self.assertEqual((path.read_text(), path.stat().st_mode, [p.name for p in path.parent.iterdir()]), ("one", mode, ["x"]))
+
+    def test_a_copy_that_is_gone_or_another_is_not_used(self):
+        path = paths.data_dir() / "x"
+        for other in (None, "three"):
+            settings.write_file(path, "one")
+            was = settings.keep(path, "test")
+            settings.write_file(path, "two")
+            if other:
+                settings.kept(path, "test").write_text(other)
+            else:
+                settings.kept(path, "test").unlink()
+            settings.put_back(path, was, "test")
+            self.assertEqual(path.read_text(), "one")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,7 +8,12 @@ Passwords are files of mode 0600 in <data>/secrets and belong to the data beside
 Before a run changes anything it notes what was there (_remember). A run that fails goes back to that. One that is killed
 leaves the note, and the next run goes on from where it stopped, with the same passwords. Once Grafana has run since, that
 note is no longer the way back: what people did with it would be lost. For the same reason undo() takes back only what this
-process installed. Shortening the history cannot be taken back at all, so it is the last thing that happens (keep_days).
+process installed, or what a killed run left before Grafana ran. Shortening the history cannot be taken back at all, so it is
+the last thing that happens (keep_days).
+
+Going back needs no space, as the disk may be full by then: every file and folder that is to be put back was copied beside its
+place before the first change, and is only renamed. What the note says while a run goes on is files that are made, and deleted
+to go back (_flag).
 """
 import base64
 import contextlib
@@ -31,13 +36,15 @@ from . import downloads, paths
 from . import http as web
 from .grafana import DATASOURCE, Grafana
 from .influx import Influx, quote_ident, quote_string
+from .settings import keep, kept, problem, put_back
 
 try:
     import fcntl
 except ImportError:      # not Linux: only the tests run here
     fcntl = None
 
-__all__ = ["Stack", "StackError", "install", "finish", "undo", "keep_days", "check_drives", "installed", "start", "stop", "remove", "free_port"]
+__all__ = ["Stack", "StackError", "install", "finish", "undo", "forget", "keep_days", "check_drives", "installed", "files", "versions", "newer", "start", "stop",
+           "remove", "free_port"]
 
 INFLUXDB, GRAFANA = "ltfa-influxdb.service", "ltfa-grafana.service"
 PORT, PORT_PROXY = "ltfa-influxdb-port.socket", "ltfa-influxdb-port.service"
@@ -55,8 +62,8 @@ UNUSED_PLUGINS = ("cloudwatch", "elasticsearch", "grafana-azure-monitor-datasour
                   "grafana-pyroscope-datasource", "grafana-testdata-datasource", "graphite", "jaeger", "loki", "mssql",
                   "mysql", "opentsdb", "parca", "prometheus", "stackdriver", "tempo", "zipkin")
 # What is made in the two data folders. remove() deletes these and nothing else.
-DATA_NAMES = {"influxdb": ("meta", "meta.newer", "meta.back", "data", "wal", "secrets", "state.json"),
-              "grafana": ("data", "data.newer", "data.back", "plugins", "logs", "provisioning", "secrets", "state.json")}
+DATA_NAMES = {"influxdb": ("meta", "meta.newer", "meta.back", "meta.back.part", "data", "wal", "secrets", "state.json"),
+              "grafana": ("data", "data.newer", "data.back", "data.back.part", "plugins", "logs", "provisioning", "secrets", "state.json")}
 NO_NETWORK = ("This system cannot give InfluxDB a network of its own, which keeps other programs out of it. The kernel has to "
               "allow user namespaces for that, as SteamOS does.")
 # What an upgrade copies first. InfluxDB: the accounts and the list of what is recorded, which itself is too large to copy and
@@ -104,8 +111,8 @@ def install(lan: bool, *, database: str = "pcmetrics", days: int | None = None,
         raise StackError("The days of history cannot be negative.")
     with _locked(), _plain_errors():
         _undoable = False
-        if _read_note().get("done"):                   # never finished: no longer to be taken back once this run has started
-            shutil.rmtree(_undo_dir())
+        if _flag("done").exists():                     # never finished: no longer to be taken back once this run has started
+            _drop_note()
         _check_folders()
         _check_system()
         pins = downloads.pins()
@@ -119,17 +126,18 @@ def install(lan: bool, *, database: str = "pcmetrics", days: int | None = None,
                 stack = _build(programs, pins, lan, database, days, unfinished, made)
                 if days is not None and not undoable:
                     _keep_days(database, days)         # the last thing that can fail
+                if undoable:
+                    _write(_flag("done"), "")
         except BaseException as error:                 # Ctrl+C as well
             try:
-                kept = _go_back()
+                newer = _go_back()
             except Exception as second:
                 raise StackError(f"{error} Going back to the previous state failed too: {second} Run this again.") from error
-            if kept and isinstance(error, StackError):
-                places = ", ".join(map(str, kept))
+            if newer and isinstance(error, StackError):
+                places = ", ".join(map(str, newer))
                 raise StackError(f"{error}\nWhat the newer version had made of its data is kept in {places}.") from error
             raise
         if undoable:
-            _mark(done=True)
             _undoable = True
         else:
             _forget()
@@ -146,18 +154,41 @@ def finish() -> None:
 
 def undo() -> list[Path]:
     """
-    After install(undoable=True) in this process: back to the services, settings and programs from before. Recorded data stays.
-    Returns where data of a newer version is kept. Does nothing after an install of an earlier process, as people may have used
-    the servers since.
+    After install(undoable=True) in this process, or one that was killed before its Grafana ran: back to the services, settings and
+    programs from before. Recorded data stays. Returns where data of a newer version is kept. Does nothing after an install of an
+    earlier process that got further, as people may have used the servers since.
     """
     global _undoable
+    if not _undoable and not _undo_file().exists():    # before the lock, a new file, for which a full disk has no room
+        return []
     with _locked(), _plain_errors():
-        if not _undoable:
+        if not _undoable and (not _read_note() or _flag("done").exists() or _flag("came-up").exists() or _grafana_up() is not None):
             return []
         _stop(*STOP_ORDER)                             # without an answer of the service manager nothing is changed
-        _mark(done=False)                              # cut off from here on, it is a run to be finished, like any other
+        _flag("done").unlink(missing_ok=True)          # cut off from here on, it is a run to be finished, like any other
         _undoable = False
-        return [place for place in _go_back() if place]
+        return _go_back()
+
+
+def forget() -> None:
+    """What is here now is right: an install of an earlier process is not to be taken back any more. All programs stay."""
+    with _locked(), _plain_errors():
+        _drop_note()
+
+
+def files() -> list[Path]:
+    """The settings files and units that an install writes."""
+    return [paths.influxdb_conf(), paths.grafana_conf(), _datasource_file(), *(paths.user_units_dir() / unit for unit in UNITS)]
+
+
+def versions() -> dict[str, str]:
+    """Of InfluxDB and Grafana, as their data here is used by now: an older one cannot be relied on to read it."""
+    return {name: str(_read_state(name).get("version") or "") for name in DATA_NAMES}
+
+
+def newer() -> list[Path]:
+    """Where data of newer versions is kept that an older one cannot use."""
+    return [place for name in DATA_NAMES for place in sorted(_newer(name).glob("*"))]
 
 
 def keep_days(database: str, days: int) -> Callable[[], None]:
@@ -212,6 +243,7 @@ def remove(data: bool) -> None:
                 _delete(paths.user_units_dir() / target / unit, problems)
         _systemctl("daemon-reload", check=False)
         _systemctl("reset-failed", *UNITS, check=False)
+        _drop_note()
         for path in (paths.influxdb_conf(), paths.grafana_conf(), _undo_dir(), *_programs()):
             _delete(path, problems)
         if data:
@@ -299,7 +331,7 @@ def _build(programs: dict[str, Path], pins: dict[str, downloads.Pin], lan: bool,
         if not _others_listen(port, GRAFANA):
             raise
         raise StackError(f"{error}\nAnother program listens on port {port} too. Run this again.") from None
-    _mark(came_up=True)                 # from here on people may use it, also when this run is killed
+    _write(_flag("came-up"), "")        # from here on people may use it, also when this run is killed
     token = _grafana_token(grafana_url, grafana, password)
     _check_datasource(grafana_url, token)
     _systemctl("enable", *ENABLED)
@@ -313,9 +345,9 @@ def _prepare(name: str, version: str) -> None:
     state = _read_state(name)
     if _has_data(name) and state.get("version") != version:
         _stop(*((GRAFANA,) if name == "grafana" else (PORT, PORT_PROXY, INFLUXDB)))
-        copy = _undo_dir() / name
-        if not copy.exists():           # there is one from a killed run: that is from before the upgrade, this is not
-            _copy(folder / COPIED[name], copy)
+        if not _backup(name).exists():  # there is one from a killed run: that is from before the upgrade, this is not
+            paths.private_dir(_newer(name))
+            _copy(folder / COPIED[name], _backup(name))
     _save_state(name, version=version)
 
 
@@ -790,12 +822,34 @@ def _programs() -> list[Path]:
 
 # ---------------------------------------------------------------------- the way back
 
+NOTED = "servers"       # in the names of the copies of files
+
+
 def _undo_dir() -> Path:
     return paths.data_dir() / "localstack-undo"
 
 
 def _undo_file() -> Path:
     return _undo_dir() / "before.json"
+
+
+def _flag(name: str) -> Path:
+    """There when it is so. done: the install returned, and its caller has not decided yet. came-up: Grafana ran."""
+    return _undo_dir() / name
+
+
+def _backup(name: str) -> Path:
+    """The copy of a program's data from before an upgrade, beside it."""
+    return _data(name) / f"{COPIED[name]}.back"
+
+
+def _newer(name: str) -> Path:
+    """The folder for what a newer version made of its data."""
+    return _data(name) / f"{COPIED[name]}.newer"
+
+
+def _noted() -> list[Path]:
+    return [*files(), *(_data(name) / "state.json" for name in DATA_NAMES)]
 
 
 def _read_note() -> dict:
@@ -805,8 +859,19 @@ def _read_note() -> dict:
         return {}
 
 
-def _mark(**values: object) -> None:
-    _write(_undo_file(), json.dumps({**_read_note(), **values}))
+def _drop_note() -> None:
+    """Delete the note with its copies. The note first: a copy without one is not taken for anything, and a note without its flags is."""
+    with contextlib.suppress(OSError):
+        _undo_file().unlink()
+    shutil.rmtree(_undo_dir(), ignore_errors=True)
+    for name in DATA_NAMES:
+        for copy in (_backup(name), _backup(name).with_name(_backup(name).name + ".part")):
+            shutil.rmtree(copy, ignore_errors=True)
+        with contextlib.suppress(OSError):      # not empty, or not there
+            _newer(name).rmdir()
+    for path in _noted():
+        with contextlib.suppress(OSError):
+            kept(path, NOTED).unlink()
 
 
 def _remember() -> bool:
@@ -817,23 +882,24 @@ def _remember() -> bool:
     people may have used it since, and going back past that would lose their work. Then what is here now is noted instead.
     """
     note = _read_note()
-    killed = bool(note) and not note.get("done")
+    killed = bool(note) and not _flag("done").exists()
     ran = []
     if killed:
         version = _grafana_up()
-        if version is None and not note.get("came_up"):
+        if version is None and not _flag("came-up").exists():
             return True
         if version:                             # killed between noting a new version and starting it: the old one runs
             _save_state("grafana", version=version)
         ran = note["running"]
-    if _undo_dir().exists():
-        shutil.rmtree(_undo_dir())              # a copy left here would pass for one of this run
-    paths.private_dir(_undo_dir())
-    files = [paths.influxdb_conf(), paths.grafana_conf(), _datasource_file(), *(_data(name) / "state.json" for name in DATA_NAMES),
-             *(paths.user_units_dir() / unit for unit in UNITS)]
-    _write(_undo_file(), json.dumps({
-        "files": {str(f): f.read_text(encoding="utf-8") if f.exists() else None for f in files},
-        "running": [unit for unit in ENABLED if unit in ran or _state(unit) == "active"]}))
+    _drop_note()                                # a copy left here would pass for one of this run
+    running = [unit for unit in ENABLED if unit in ran or _state(unit) == "active"]
+    try:
+        was = {str(f): keep(f, NOTED) for f in _noted()}
+        paths.private_dir(_undo_dir())
+        _write(_undo_file(), json.dumps({"files": was, "running": running}))
+    except BaseException:                       # nothing is changed yet
+        _drop_note()
+        raise
     return killed
 
 
@@ -842,55 +908,49 @@ def _go_back() -> list[Path]:
     before = _read_note()
     units = {str(paths.user_units_dir() / unit): unit for unit in UNITS}
     _stop(*STOP_ORDER)
-    _mark(came_up=False)                       # until this is done, the note is the way back
-    new = [units[name] for name, text in before["files"].items() if name in units and text is None]
+    _flag("came-up").unlink(missing_ok=True)   # until this is done, the note is the way back
+    new = [units[name] for name, was in before["files"].items() if name in units and was is None]
     if new:
         _systemctl("disable", *new, check=False)
-    kept = [_put_back("grafana")]              # an older Grafana does not work with the database of a newer one
-    for name, text in before["files"].items():
+    newer = [_restore("grafana")]              # an older Grafana does not work with the database of a newer one
+    for name, was in before["files"].items():
         path = Path(name)
-        if text is not None:
-            _write(path, text)
-        elif path.name != "state.json":        # that stays with the data, which stays too
-            path.unlink(missing_ok=True)
+        if was is not None or path.name != "state.json":        # a new one stays with the data, which stays too
+            put_back(path, was, NOTED)
     _systemctl("daemon-reload")
     _systemctl("reset-failed", *UNITS, check=False)
     if before["running"]:
         _systemctl("start", *before["running"])
-    if INFLUXDB in before["running"] and (_undo_dir() / "influxdb").exists():
+    if INFLUXDB in before["running"] and _backup("influxdb").exists():
         try:
             _wait_influxdb()
         except StackError:                     # only then: the copy does not know what was recorded since
             _systemctl("stop", INFLUXDB)
-            kept.append(_put_back("influxdb"))
+            newer.append(_restore("influxdb"))
             _systemctl("reset-failed", *UNITS, check=False)
             _systemctl("start", INFLUXDB, PORT)
             _wait_influxdb()
-    shutil.rmtree(_undo_dir())
-    return [place for place in kept if place]
+    _drop_note()
+    return [place for place in newer if place]
 
 
-def _put_back(name: str) -> Path | None:
+def _restore(name: str) -> Path | None:
     """The copy made before an upgrade, in place of what the newer version made of it. That is kept beside it: where."""
-    if not (_undo_dir() / name).exists():
+    if not _backup(name).exists():
         return None
-    target = _data(name) / COPIED[name]
-    newer, back = target.with_name(target.name + ".newer"), target.with_name(target.name + ".back")
-    _copy(_undo_dir() / name, back)
-    kept = None
-    if target.exists():                         # one folder for each time, so that none is overwritten
-        paths.private_dir(newer)
-        number = 1
-        while (newer / str(number)).exists():
-            number += 1
-        kept = newer / str(number)
-        os.replace(target, kept)
-    os.replace(back, target)
-    return kept
+    target, number = _data(name) / COPIED[name], 1
+    while (_newer(name) / str(number)).exists():        # one folder for each time, so that none is overwritten
+        number += 1
+    if target.exists():
+        os.replace(target, _newer(name) / str(number))
+    else:                                               # cut off between these two lines
+        number -= 1
+    os.replace(_backup(name), target)
+    return _newer(name) / str(number) if number else None
 
 
 def _forget() -> None:
-    shutil.rmtree(_undo_dir(), ignore_errors=True)
+    _drop_note()
     used = {f"{name}-{pin.version}" for name, pin in downloads.pins().items()}
     for path in _programs():
         if path.name not in used and not path.name.startswith("."):
@@ -1078,4 +1138,4 @@ def _plain_errors() -> Iterator[None]:
     except (downloads.DownloadError, web.ClientError) as error:
         raise StackError(str(error)) from error
     except OSError as error:
-        raise StackError(f"{error.strerror or type(error).__name__}{f': {error.filename}' if error.filename else ''}") from error
+        raise StackError(problem(error)) from error

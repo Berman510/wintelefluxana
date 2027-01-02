@@ -193,7 +193,7 @@ class Runs(Home):
             return dashboards.Made({"Full": into / "dashboard.json"}, [])
         self.use(mock.patch.object(dashboards, "generate", generate))
         self.use(mock.patch.object(dashboards, "publish", lambda *a: dashboards.Published("http://127.0.0.1:3000/d/x", {"Full": "created"})))
-        self.use(mock.patch.multiple(dashboards, before=mock.Mock(), put_back=mock.Mock(return_value=[])))
+        self.use(mock.patch.multiple(dashboards, before=lambda *a: dashboards.Before({}, {}), put_back=mock.Mock(return_value=[])))
         self.use(mock.patch.object(downloads, "fetch", lambda name, into, progress=None: into))
         self.use(mock.patch.object(setup, "Influx", FakeInflux))
         self.use(mock.patch.object(setup, "Grafana")).return_value = mock.Mock(
@@ -370,6 +370,37 @@ class Runs(Home):
                 self.root = there
                 self.run_setup()
                 self.assertEqual((used.call_count, self.root), (1, VERSION))
+
+    def test_a_repair_as_root_takes_nothing_from_the_users_folder(self):
+        """Any program of the user can change what is in there. Root gets the release itself, unless the person names a file."""
+        self.run_setup()
+        self.assertEqual(rootpart.install_root_part.call_count, 1)          # a first install trusts the package that was started
+        rootpart.install_root_part.reset_mock()
+        installed = paths.app_dir(VERSION)
+        (installed / "root/install").write_text("touch /owned")
+        down = mock.patch.object(rootpart, "service_states", lambda: {s: "failed" for s in rootpart.SERVICES})
+        with down, mock.patch.object(program, "HERE", installed), mock.patch.object(program, "root_package", wraps=program.root_package) as packed:
+            self.run_setup()
+            rootpart.update_root_part.assert_called_once_with(VERSION, [])
+            packed.assert_not_called()
+            rootpart.install_root_part.assert_not_called()
+            package = self.home / "package.tar.gz"
+            Path(f"{package}.sha256").write_text("ab12  package.tar.gz\n")
+            self.run_setup(package=package)
+            rootpart.install_root_part.assert_called_once_with(package, "ab12", [])
+            packed.assert_not_called()
+
+    def test_a_version_that_is_no_release_needs_its_package(self):
+        code, message = rootpart.REASONS[16]
+        for there, done in ((VERSION, "repaired"), (OLD_ROOT, "updated")):
+            with self.subTest(there):
+                self.root = there
+                with mock.patch.object(rootpart, "service_states", lambda: {s: "failed" for s in rootpart.SERVICES}), \
+                        mock.patch.object(rootpart, "update_root_part", side_effect=rootpart.RootPartError(code, message)):
+                    notes = self.run_setup().notes
+                self.assertIn(f"The system services were not {done}: {message}", notes)         # and not to run the same again
+                self.assertIn("ltfa setup --package FILE", message)
+                self.assertEqual(self.root, there)
 
     def test_a_package_is_used_with_its_checksum(self):
         package = self.home / "package.tar.gz"

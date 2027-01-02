@@ -3,8 +3,12 @@
 settings.json holds no secret. secrets.json and pc.json have mode 0600. pc.json (the PC ID of docs/data-model.md and the name
 that belongs to it) lies with the data, not with the settings: it stays at an uninstall that keeps the data and after a first
 setup that failed, so that the next setup knows this PC by it.
+
+Here is also how a file is changed so that it can be put back on a disk that is full by then: keep() copies it beside itself before the
+first change, and put_back() only renames that copy.
 """
 import contextlib
+import errno
 import json
 import os
 import tempfile
@@ -14,7 +18,8 @@ from pathlib import Path
 from . import paths
 
 __all__ = ["Login", "Settings", "Secrets", "Pc", "SettingsError", "load_settings", "load_secrets", "load_pc", "read_settings",
-           "read_pc", "save_settings", "save_secrets", "save_pc", "pc_file", "write_file", "LOCAL", "EXISTING"]
+           "read_pc", "save_settings", "save_secrets", "save_pc", "pc_file", "write_file", "keep", "kept", "put_back",
+           "problem", "DISK_FULL", "LOCAL", "EXISTING"]
 
 LOCAL, EXISTING = "local", "existing"
 SCHEMA = 1
@@ -94,6 +99,53 @@ def write_file(path: Path, text: str, mode: int = 0o600) -> bool:
             os.unlink(temporary)
         raise
     return True
+
+
+DISK_FULL = "The disk is full. Free some space and run this again."
+
+
+def problem(error: OSError) -> str:
+    """What went wrong with a file, for people. Also of a folder that was copied, whose error is a list of others."""
+    if error.errno in (errno.ENOSPC, errno.EDQUOT) or f"[Errno {errno.ENOSPC}]" in str(error):
+        return DISK_FULL
+    return f"{error.strerror or str(error) or type(error).__name__}{f': {error.filename}' if error.filename else ''}"
+
+
+def kept(path: Path, by: str) -> Path:
+    """Where keep() has the copy: beside the file, as a rename needs the same file system, and hidden, as systemd reads that folder too."""
+    return path.with_name(f".{path.name}.ltfa-{by}")
+
+
+def keep(path: Path, by: str) -> list | None:
+    """Before a file is changed: copy it. Returns what put_back() needs to know, its text and mode; None when there is no such file."""
+    if not path.is_file():
+        kept(path, by).unlink(missing_ok=True)
+        return None
+    was = [path.read_text(encoding="utf-8"), path.stat().st_mode & 0o777]
+    write_file(kept(path, by), *was)
+    return was
+
+
+def put_back(path: Path, was: list | None, by: str) -> None:
+    """The file as it was at keep(). Needs no space while the copy is there; the text is for when it is not."""
+    copy = kept(path, by)
+    if was is None:
+        path.unlink(missing_ok=True)
+        return
+    text, mode = was
+    if _text(path) != text and _text(copy) == text:
+        os.replace(copy, path)
+    if _text(path) == text:
+        path.chmod(mode)
+    else:
+        write_file(path, text, mode)
+
+
+def _text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
 def _read(path: Path) -> dict | None:

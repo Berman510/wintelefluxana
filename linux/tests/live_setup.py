@@ -9,6 +9,7 @@ it runs under is touched. Everything is stopped and deleted at the end. Two thin
 publishes its values while the collector runs). Downloads 630 MB when --programs does not have them, and 130 MB for versions. Needs what live_localstack.py needs.
 """
 import argparse
+import contextlib
 import json
 import os
 import pty
@@ -31,11 +32,12 @@ PASSWORD = "made up for a test"
 # ---------------------------------------------------------------------- the driver: ltfa with a stand-in for the part that runs as root
 
 def driver(tree: str, arguments: list[str]) -> int:
-    """LTFA_LIVE: a folder with root.json (the stand-in's version), LTFA_FAIL: a step that fails after its work, LTFA_HANG: one that stays."""
+    """LTFA_LIVE: a folder with root.json (the stand-in's version), LTFA_FAIL: a step that fails after its work, LTFA_HANG: one that stays,
+    LTFA_FULL: one after which the disk is full."""
     sys.path.insert(0, tree)
     import hashlib
 
-    from ltfa import cli, rootpart, setup
+    from ltfa import cli, paths, rootpart, setup
     kept = Path(os.environ["LTFA_LIVE"]) / "root.json"
 
     def version() -> str | None:
@@ -58,12 +60,19 @@ def driver(tree: str, arguments: list[str]) -> int:
         print("(stand-in: password asked)", flush=True)
         return marks(keys)
 
+    def fill(step: str) -> None:
+        with open(paths.home() / "a game", "wb", buffering=0) as file:
+            for size in (1 << 20, 4096, 1):
+                with contextlib.suppress(OSError):
+                    while True:
+                        file.write(bytes(size))
+
     rootpart.installed_version, rootpart.install_root_part, rootpart.update_root_part = version, install, update
     rootpart.remove_root_part = lambda: kept.unlink(missing_ok=True)
     rootpart.has_password = lambda: not os.environ.get("LTFA_NO_PASSWORD")
     rootpart.service_states = lambda: {s: "active" for s in rootpart.SERVICES} if version() else {}
     for variable, then in (("LTFA_FAIL", lambda step: (_ for _ in ()).throw(setup.SetupError(f"made up: {step} failed."))),
-                           ("LTFA_HANG", lambda step: (print(f"hanging in {step}", flush=True), time.sleep(300)))):
+                           ("LTFA_FULL", fill), ("LTFA_HANG", lambda step: (print(f"hanging in {step}", flush=True), time.sleep(300)))):
         if step := os.environ.get(variable):
             real = getattr(setup._Run, "_" + step)
 
@@ -95,8 +104,16 @@ PCS: list["MadeUpPc"] = []
 PORT_TAKEN = re.compile("Another program (listens on|took) port")
 
 
+def small_disk(size: str, home: Path, tools: Path) -> list[str]:
+    """A command that runs another with a disk of this size as its home folder, but for the unpacked programs. Namespaces, so no root: the
+    first has the right to mount, and in the second the user is who they were, as setup refuses root."""
+    return ["/usr/bin/unshare", "--user", "--map-root-user", "--mount", "/bin/bash", "-ec", 'mount -t tmpfs -o size=$1,mode=700 tmpfs "$2"; '
+            'mkdir -p "$2/.local/share/ltfa/tools"; mount --bind "$3" "$2/.local/share/ltfa/tools"; user=$4 group=$5; shift 5; '
+            'exec unshare --user --mount --map-user=$user --map-group=$group -- "$@"', "small", size, str(home), str(tools), str(os.getuid()), str(os.getgid())]
+
+
 class MadeUpPc(live.Manager):
-    def __init__(self, work: Path, name: str, programs: Path):
+    def __init__(self, work: Path, name: str, programs: Path, disk: str = ""):
         self.work = work / name
         self.work.mkdir()
         super().__init__(self.work)
@@ -106,8 +123,11 @@ class MadeUpPc(live.Manager):
         fake_system.make(self.system, live=True)
         self.env |= {"LTFA_TEST_ROOT": str(self.system), "LTFA_LIVE": str(self.work), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
         self.data, self.config = self.home / ".local/share/ltfa", self.home / ".config/ltfa"
-        self.tools = self.data / "tools"
+        self.tools = self.work / "tools" if disk else self.data / "tools"
         self.tools.mkdir(parents=True)
+        self.inside: list[str] = []         # a command that runs another where the small disk is
+        if disk:
+            self.around = small_disk(disk, self.home, self.tools)
         for folder in programs.glob("[a-z]*-[0-9]*"):
             subprocess.run(["cp", "-al", folder, self.tools / folder.name], check=True)
         PCS.append(self)
@@ -115,6 +135,12 @@ class MadeUpPc(live.Manager):
     def start(self) -> None:
         live.UNIT = self.unit
         super().start()
+        if self.around:
+            pid = subprocess.run(["systemctl", "--user", "show", "--property=MainPID", "--value", self.unit], env=self.outer, check=True,
+                                 capture_output=True, text=True).stdout.strip()
+            self.inside = ["/usr/bin/nsenter", f"--target={pid}", "--user", "--mount", "--preserve-credentials"]
+            self.home = Path(f"/proc/{pid}/root{self.home}")        # from outside
+            self.data, self.config = self.home / ".local/share/ltfa", self.home / ".config/ltfa"
         threading.Thread(target=self.root_part, daemon=True).start()
 
     def stop(self) -> None:
@@ -141,7 +167,7 @@ class MadeUpPc(live.Manager):
         return self.systemctl("show", "--property=MainPID", "--value", unit)
 
     def begin(self, *arguments: object, tree: Path = LINUX, **env: str) -> subprocess.Popen:
-        return subprocess.Popen([sys.executable, "-B", __file__, "--driver", str(tree), *map(str, arguments)], env=self.env | env, text=True,
+        return subprocess.Popen([*self.inside, sys.executable, "-B", __file__, "--driver", str(tree), *map(str, arguments)], env=self.env | env, text=True,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
     def ltfa(self, *arguments: object, want: int | None = None, tree: Path = LINUX, **env: str) -> tuple[int, str]:
@@ -473,7 +499,8 @@ def cut(work: Path, programs: Path) -> None:
     was = pc.files()
     code, text = pc.ltfa("setup", "--local", "--yes", "--share-grafana", LTFA_FAIL="verify")
     now = pc.files()
-    changed = [n for n in was.keys() | now.keys() if was.get(n) != now.get(n) and "undo" not in n and ".setup-" not in n]   # not the notes of the killed run
+    of_a_note = re.compile(r"undo|\.setup-|\.ltfa-(before|servers)$")       # of the killed run, with the copies of files that belong to it
+    changed = [n for n in was.keys() | now.keys() if was.get(n) != now.get(n) and not of_a_note.search(n)]
     check("killed when it recorded already: a failure after that leaves it working", code == 1 and not changed and all(pc.active(u) for u in UNITS)
           and len(values(pc, os.uname().nodename)) > 20, changed or text.strip().splitlines()[-1][:300])
     code, text = pc.ltfa("status")
@@ -772,6 +799,22 @@ def drive(work: Path, programs: Path) -> None:
     (pc.work / "away").rename(folder)
     pc.ltfa("uninstall", "--remove-data", "--yes", want=0)
     check("until the data goes too", not list(folder.iterdir()), [str(p.relative_to(folder)) for p in folder.rglob("*")][:20])
+    part("A disk that is full, as by a game that downloads meanwhile")
+    small = MadeUpPc(work, "small", programs, disk="700m")
+    small.start()
+    small.ltfa("setup", "--local", "--yes", want=0)
+    was, newer = picture(small, None, None), another_version(work, "99.0.0")
+    for step, tree in (("program", LINUX), ("servers", LINUX), ("collector", LINUX), ("verify", LINUX), ("program", newer), ("servers", newer)):
+        while PORT_TAKEN.search((done := small.ltfa("setup", "--share-grafana", "--yes", tree=tree, LTFA_FULL=step))[1]):
+            (small.home / "a game").unlink()
+        code, text = done
+        name = f"full after {step}{', an upgrade' if tree == newer else ''}"
+        check(f"{name}: setup says so", code == 1 and "The disk is full. Free some space" in text and "failed too" not in text, text.strip().splitlines()[-1][:200])
+        check("(and it is still full, but for what this run had made)", shutil.disk_usage(small.home).free < 20_000_000, shutil.disk_usage(small.home).free)
+        (small.home / "a game").unlink()
+        check(f"{name}: status", live.until(lambda: small.ltfa("status")[0] == 0, 90))
+        same(name, was, picture(small, None, None))
+    small.ltfa("setup", "--share-grafana", "--yes", tree=newer, want=0)
 
 
 PARTS = {"drive": drive, "versions": versions, "local": local, "existing": existing, "failures": failures, "back": back, "moves": moves, "cut": cut}

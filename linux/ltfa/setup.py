@@ -12,13 +12,17 @@ download    settings.json, secrets.json              as they were               
             downloads in tools/                      stay: checked, and the next run needs them (not named)
 program     app/<version>, the link, the command     as they were                               the error says so
 servers     here: the link to --data-folder          removed while nothing was recorded there   named, with the recorded data
-            here: units, settings, ports, whether    localstack.undo(); in a later run, the     the error says so
-            they run and start at a sign-in, and     choices from before with the servers as
-            Grafana's data at an upgrade             they are by then, as people used them
+            here: units, settings, ports, whether    localstack.undo(); in a later run, which   the error says so
+            they run and start at a sign-in, and     does not know how people used them since,
+            Grafana's data at an upgrade             the choices from before
+            here: newer versions of a run that was   stay, once Grafana ran: an older one may   named, with the LTFA that can change them
+            cut off                                  not read its data
             here: the servers' data and passwords    stay: recorded data is never deleted       named after a first install
             a new database                           stays: others may write to it by now       named
-            elsewhere: two accounts or tokens        deleted, with the administrator's sign-in  named
-            elsewhere: Grafana's datasource          deleted                                    named, and its account stays too
+            elsewhere: Grafana's datasource          deleted; that of a run that was cut off    named
+                                                     stays: others may use it by now
+            elsewhere: two accounts or tokens        deleted, with the administrator's sign-in  named; always with a datasource that
+                                                                                                reads with it
 services    the part that runs as root               stays: it would ask for the password again named
 pc          the database's key for hardware marks    stays: one for all PCs, made once          (not named)
 collector   pc.json                                  as it was; a first install keeps a new ID  (the name is named)
@@ -38,6 +42,14 @@ commit      the name of a PC that is continued       its registration from befor
 What was there is noted on disk before the first change (_Before), also what the run made elsewhere. A run that was cut off
 leaves that note. The next run finishes it, and if it fails goes back to before the first. Unless values have arrived since:
 then that install works, and what is there now is what a later run goes back to.
+
+Two rules, which tests/test_goback.py checks after every run:
+- No account is deleted while the settings on this PC, its collector or a datasource in Grafana name it. So this PC goes back first, then
+  the datasources, then the accounts, and only _drop_logins deletes any.
+- Going back needs no space and no note that can be written, as the disk may be full by then: files were copied beside their places before
+  the first change (settings.keep) and are only renamed, and what the note says while a run goes on is a file that is deleted. There is one
+  exception, for which the error says to run setup again when there is space: newer servers of a run that was cut off, which had other
+  choices than before.
 """
 import base64
 import contextlib
@@ -165,8 +177,17 @@ Ask = Callable[[identity.Question], identity.Answer | None]
 
 # ---------------------------------------------------------------------- what was there before
 
+BY = "before"       # in the names of the copies of files
+
+
 def _note_file() -> Path:
     return paths.data_dir() / "setup-undo.json"
+
+
+def _sent_file() -> Path:
+    """Beside the note: when the run started the collector, and whether its values arrived. Without this file the note is the way back, so
+    that deleting it, for which a full disk has room, is all it takes to begin going back."""
+    return paths.data_dir() / "setup-undo.sent"
 
 
 class _Before:
@@ -176,35 +197,55 @@ class _Before:
     def __init__(self, data: dict, older: bool = False):
         self.data, self.older = data, older
 
-    @classmethod
-    def note(cls) -> "_Before":
-        """Of now, or the older one of a run that was cut off before it worked."""
-        old = {}
+    @staticmethod
+    def read() -> dict:
+        """The note that an earlier run left, {} without one."""
         with contextlib.suppress(OSError, ValueError):
             data = json.loads(_note_file().read_text(encoding="utf-8"))
             if isinstance(data, dict) and isinstance(data.get("files"), dict) and isinstance(data.get("units"), dict):
-                old = data
-        if old and not (old["arrived"] or _has_recorded(old["started"])):
+                return data
+        return {}
+
+    @staticmethod
+    def files() -> list[Path]:
+        """Every file on this PC that setup changes, without the program's."""
+        return [paths.settings_file(), paths.secrets_file(), store.pc_file(), paths.command(), *collector.files(), *localstack.files()]
+
+    @classmethod
+    def note(cls) -> "_Before":
+        """Of now, or the older one of a run that was cut off before it worked."""
+        old = cls.read()
+        for made in (*old.get("logins", ()), *old.get("datasources", ()), *old.get("published", ())):
+            made["older"] = True
+        if old and not _works():
+            _sent_file().unlink(missing_ok=True)        # from here on it is this run's collector that counts
             return cls(old, older=True)
         program.forget_older()
-        # Of a run that was cut off once it worked: the accounts of its settings are in use, those of the settings before it no longer.
-        settings = cls({"files": {str(f): [f.read_text(encoding="utf-8")] for f in [paths.settings_file()] if f.is_file()}}).settings()
-        used, then = settings.accounts if settings else (), cls(old).settings() if old else None
-        files = [paths.settings_file(), paths.secrets_file(), store.pc_file(), paths.command(), *collector.files()]
+        # Of a run that was cut off once it worked: what its settings name is in use, what those of before it name no longer is.
+        settings, then = store.load_settings(), cls(old).settings() if old else None
+        used, place = settings.accounts if settings else (), (settings.influx_url, settings.database) if settings else ()
         units = {unit: (collector.systemctl("show", "--property=UnitFileState", "--value", unit, check=False).strip(),
                         collector.systemctl("show", "--property=ActiveState", "--value", unit, check=False).strip() in ("active", "activating"))
                  for unit in (*localstack.ENABLED, collector.UNIT) if (paths.user_units_dir() / unit).exists()}
-        before = cls({
-            "files": {str(f): [f.read_text(encoding="utf-8"), f.stat().st_mode & 0o777] if f.is_file() else None for f in files},
-            "units": units, "version": program.current(), "local": localstack.installed(), "data_link": paths.influxdb_data_dir().is_symlink(),
-            "data": _has_data(),
-            "unfinished": bool(old),        # what is there now is of a run that was cut off: status goes on saying so
-            "arrived": False, "started": 0, "servers": False,
-            # What was made elsewhere, or stays: accounts, datasources, the names registered, where values went, and words.
-            "logins": [login for login in old.get("logins", []) if login["name"] not in used], "datasources": [],
-            "retired": old.get("retired", []) + [{"url": then.influx_url, "name": a} for a in (then.accounts if then else ()) if a not in used],
-            "registered": [], "recorded": [], "stays": []})
-        before.save()
+        try:
+            before = cls({
+                "files": {str(f): store.keep(f, BY) for f in cls.files()},
+                "units": units, "version": program.current(), "local": localstack.installed(), "data_link": paths.influxdb_data_dir().is_symlink(),
+                "data": _has_data(), "root": rootpart.installed_version(), "versions": localstack.versions(),
+                "newer": [str(place) for place in localstack.newer()],
+                "unfinished": bool(old),        # what is there now is of a run that was cut off: status goes on saying so
+                "servers": False,
+                # What was made elsewhere, or stays: accounts, datasources, dashboards, the names registered, where values went, and words.
+                "logins": [one for one in old.get("logins", []) if one["name"] not in used],
+                "datasources": [one for one in old.get("datasources", []) if (one["influx"], one["database"]) != place],
+                "retired": old.get("retired", []) + [{"url": then.influx_url, "database": then.database, "name": a}
+                                                     for a in (then.accounts if then else ()) if a not in used],
+                "published": [], "registered": [], "unregister": [], "recorded": [], "stays": []})
+            before.save()
+        except BaseException:                   # nothing is changed yet
+            _delete_copies()
+            raise
+        _sent_file().unlink(missing_ok=True)
         return before
 
     def save(self, **values: object) -> None:
@@ -215,6 +256,9 @@ class _Before:
     def add(self, name: str, value: object) -> None:
         if value not in self.data[name]:
             self.save(**{name: [*self.data[name], value]})
+
+    def sent(self, started: float, arrived: bool = False) -> None:
+        store.write_file(_sent_file(), json.dumps([started, arrived]))
 
     def _read(self, path: Path, as_what: Callable[[dict], object]) -> object:
         was = self.data["files"].get(str(path))
@@ -230,54 +274,93 @@ class _Before:
         return self._read(store.pc_file(), store.read_pc)
 
     def go_back(self) -> list[str]:
-        """This PC as it was. Each part is tried, and what did not work is raised at the end. Returns what stays, in words."""
-        problems, left, units = [], [], self.data["units"]
-        self.save(arrived=False, started=0)         # cut off from here on, the next run goes on going back
+        """This PC as it was. Each part is tried, and what did not work is raised at the end: then the note stays, for the next run.
+        Returns what stays, in words."""
+        problems, left, units, servers = [], [], self.data["units"], set(localstack.files())
 
         def attempt(what: str, action: Callable[[], object]) -> object:
             try:
                 return action()
-            except (OSError, *ERRORS) as error:
+            except OSError as error:
+                problems.append(f"{what}: {store.problem(error)}")
+            except ERRORS as error:
                 problems.append(f"{what}: {error}")
 
         attempt("collector", collector.stop)
         if collector.UNIT not in units:
             collector.systemctl("disable", collector.UNIT, check=False)
-        left += [f"what the newer version had made of its data, in {place}" for place in attempt("InfluxDB and Grafana", localstack.undo) or []]
+        undone = attempt("InfluxDB and Grafana", localstack.undo) is not None     # else its own note stays the way back
         if not self.data["local"] and localstack.installed():
             attempt("InfluxDB and Grafana", lambda: localstack.remove(False))
         if not self.data["data_link"]:
             attempt("data folder", _unlink_data)
+        if undone:
+            left += attempt("InfluxDB and Grafana", self._same_servers) or []
         attempt("program", lambda: program.undo(self.data["version"]))
-        for name, was in self.data["files"].items():
-            path = Path(name)
-            if path == store.pc_file() and not was and self.data["registered"]:
-                continue                            # the database knows this PC by that ID now, and the next setup has to as well
-            attempt(name, lambda: store.write_file(path, was[0], was[1]) if was else path.unlink(missing_ok=True))
+        for path, was in ((Path(name), was) for name, was in self.data["files"].items()):
+            if path in servers or path == store.pc_file() and not was and self.data["registered"]:
+                continue                            # the database knows this PC by that new ID now, and the next setup has to as well
+            attempt(str(path), lambda: store.put_back(path, was, BY))
         with contextlib.suppress(OSError):
             collector.secrets_dir().rmdir()
         collector.systemctl("daemon-reload", check=False)
-        attempt("InfluxDB and Grafana", self._same_servers)
         for unit, (enabled, active) in units.items():
             attempt(unit, lambda: _set_unit(unit, enabled, active))
         if problems:
-            raise SetupError("; ".join(problems))
-        if self.data["unfinished"]:
-            self.save(arrived=True, datasources=[], registered=[], recorded=[], stays=[])
-        else:
-            self.forget()
-        return left
+            raise SetupError("; ".join(dict.fromkeys(problems)))
+        return left + [f"what the newer version had made of its data, in {place}" for place in localstack.newer() if str(place) not in self.data["newer"]]
 
-    def _same_servers(self) -> None:
-        """A run that was cut off changed the servers on this PC, and nobody knows what people did with them since. So their data
-        and versions stay as they are now, and only the choices from before count again."""
-        was = self.settings()
-        if self.older and self.data["servers"] and self.data["local"] and was and was.mode == LOCAL:
-            localstack.install(was.lan, database=was.database)
+    def _same_servers(self) -> list[str]:
+        """A run that was cut off changed the servers on this PC, and nobody knows what people did with them since. So their data stays as
+        it is now, and only the choices from before count again. Newer versions stay too."""
+        if not (self.older and self.data["servers"] and self.data["local"]):
+            return []
+        was, files = self.data["versions"], {f: self.data["files"].get(str(f)) for f in localstack.files()}
+        if localstack.versions() == was:
+            localstack.stop()
+            for path, text in files.items():
+                store.put_back(path, text, BY)
+            localstack.forget()
+            return []
+        before = self.settings()
+        programs = (localstack.INFLUXDB, localstack.GRAFANA)        # these units name the version
+        same = all(path.is_file() and path.read_text(encoding="utf-8") == text[0] for path, text in files.items() if text and path.name not in programs)
+        if before and not same:
+            localstack.install(before.lan, database=before.database)
+        else:
+            localstack.forget()
+        newer = [f"{name} {number}" for name, number in zip(("InfluxDB", "Grafana"), localstack.versions().values()) if number not in was.values()]
+        return [f"{' and '.join(newer)} on this PC, newer than before, which only LTFA {program.version()} or newer can change"]
+
+    def close(self) -> None:
+        """Everything is as it was. The note stays when that was cut off work already, and then says only what of it is not in use."""
+        if not self.data["unfinished"]:
+            self.forget()
+            return
+        with contextlib.suppress(OSError):          # a full disk: then the next run takes its way back from here, which is the same
+            self.save(published=[], registered=[], unregister=[], recorded=[], stays=[])
+            self.sent(0, arrived=True)
 
     @staticmethod
     def forget() -> None:
         _note_file().unlink(missing_ok=True)
+        _sent_file().unlink(missing_ok=True)
+        _delete_copies()
+
+
+def _delete_copies() -> None:
+    for path in _Before.files():
+        with contextlib.suppress(OSError):
+            store.kept(path, BY).unlink()
+
+
+def _works() -> bool:
+    """Whether the install of a run that was cut off works."""
+    try:
+        started, arrived = json.loads(_sent_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return arrived or _has_recorded(started)
 
 
 def _has_recorded(started: float) -> bool:
@@ -296,6 +379,12 @@ def _has_recorded(started: float) -> bool:
     except store.SettingsError:
         return False
     return last is not None and last >= started
+
+
+def _disk_full() -> bool:
+    with contextlib.suppress(OSError):
+        return any(shutil.disk_usage(_existing(place)).free < 1_000_000 for place in (paths.data_dir(), paths.influxdb_data_dir()))
+    return False
 
 
 def _set_unit(unit: str, enabled: str, active: bool) -> None:
@@ -320,12 +409,14 @@ def run(choices: Choices, report: Report = lambda step: None, *, ask: Ask | None
     Grafana on this PC. ask answers the question which PC this is; without it nobody is asked, and setup stops where it would
     have to guess. Raises SetupError, after going back to what was there; identity.Cancelled when ask gave no answer.
     """
+    _not_as_root()
     with _locked():
         return _Run(choices, report, ask).go(STEPS)
 
 
 def rescan(report: Report = lambda step: None) -> Result:
     """Read the sensors again after a change of hardware, and make the dashboards new. The collector has to be running."""
+    _not_as_root()
     with _locked():
         settings = _installed_settings()
         if collector.paused():
@@ -348,15 +439,13 @@ class _Run:
         self.database, self.marks = identity.Database(), []
         self.major, self.system_name = self.settings.influx_major, socket.gethostname()
         self.files: dict[str, Path] = {}
-        self.root_before = rootpart.installed_version()
-        self.restart, self.services = False, self.root_before is not None
+        self.restart, self.services = False, rootpart.installed_version() is not None
         self.newest: float | None = None
         self.grafana_version = ""
         self.program = paths.app_dir(program.version()) if self.rescan else program.HERE
         self.stage = Path()
         self.new_name = False                                   # nobody had this PC's name: registered before the collector starts
         self.published: dashboards.Before | None = None         # what publish and commit changed, to take it back
-        self.unregister: list[dict] = []
         self.old_days: Callable[[], None] | None = None
 
     def report(self, state: str, detail: str = "", done: int = 0, size: int = 0) -> None:
@@ -389,10 +478,15 @@ class _Run:
     def _failed(self, error: BaseException) -> None:
         """Go back to what was there, and raise what people can read."""
         known = isinstance(error, (SetupError, rootpart.RootPartError, *ERRORS))
-        text = str(error) if known else f"{type(error).__name__}: {error}" if isinstance(error, OSError) else ""
+        text = str(error) if known else store.problem(error) if isinstance(error, OSError) else ""
+        if text and _disk_full():           # the cause, which a server or another program tells in its own words, if at all
+            text = store.DISK_FULL
         self.report("failed", text or type(error).__name__)
-        if not self.rescan and rootpart.installed_version() != self.root_before:        # also when Ctrl+C came as it ended
-            self.left.append("the new system services" + ("" if self.before and self.before.settings() else ", which do nothing without the collector"))
+        self._take_back_history()
+        if self.before:
+            _sent_file().unlink(missing_ok=True)        # cut off from here on, the next run goes on going back
+            if rootpart.installed_version() != self.before.data["root"]:            # also when Ctrl+C came as it ended
+                self.left.append("the new system services" + ("" if self.before.settings() else ", which do nothing without the collector"))
         self._take_back()                       # first what is on the servers: those on this PC still run
         if self.before:
             self.left += self._stays()
@@ -401,8 +495,11 @@ class _Run:
             except SetupError as second:
                 raise SetupError(f"{text or type(error).__name__} Going back to what was there failed too: {second} Run this again.",
                                  self.step, self.left) from error
+            self._take_back_accounts()          # now that nothing on this PC names them
         if self.before or self.published:
             self.report("undone", "What was there before is back." + (f" Still there: {', '.join(self.left)}." if self.left else ""))
+        if self.before:
+            self.before.close()                 # once it is said: without the note nobody knows any more what is still there
         if text:
             raise SetupError(text, self.step, self.left) from error
         raise error
@@ -418,67 +515,107 @@ class _Run:
                 left.append(f"what was recorded meanwhile as {name} in the database {database}")
         return [*note["stays"], *(f"the name {name} in the database {database}" for name, url, database in note["registered"]), *left]
 
-    def _take_back(self) -> None:
-        """What was changed on the servers, newest first. What does not work is named in left: a server that is gone stops nothing."""
+    def _take_back_history(self) -> None:
+        """First of all, as InfluxDB deletes what is older within the hour."""
         if self.old_days:
             try:
                 self.old_days()
             except localstack.StackError as error:
                 self.left.append(f"the new length of history, {self.settings.days} days ({error})")
+
+    def _take_back(self) -> None:
+        """What was changed on the servers, newest first. What does not work is named in left: a server that is gone stops nothing."""
         if self.published:
             self.left += dashboards.put_back(self._grafana(), self.published)
         if self.before:
+            for made in self.before.data["published"]:
+                if made.get("older"):
+                    here = web.address(made["grafana"]) == web.address(self.settings.grafana_url)
+                    found = [f"the new dashboards and folders in Grafana at {web.address(made['grafana'])}"]
+                    if here:
+                        found = dashboards.still_there(self._grafana(), made)
+                    self.left += [one for one in found if one not in self.left]
             self._take_back_registration()
-            self._take_back_accounts()
 
     def _take_back_registration(self) -> None:
         """The newest registration counts: so the one from before is written again."""
         was, pc, note = self.before.settings(), self.before.pc(), self.before.data
-        lines = [identity._line("wtf_pc", str(row["host"]), {f: str(row.get(f) or "") for f in ("id", "platform", "os_name", "hardware", "model", "version")},
-                                time.time_ns()) + "\n" for row in self.unregister]
-        here = [name for name, url, database in note["registered"] if (url, database) == (self.settings.influx_url, self.settings.database)]
+        here = (self.settings.influx_url, self.settings.database)
+        lines = [identity._line("wtf_pc", one["host"], one["row"], time.time_ns()) + "\n"
+                 for one in note["unregister"] if (one["url"], one["database"]) == here]
+        new = [name for name, *place in note["registered"] if tuple(place) == here]
         known = any((r.get("host"), r.get("id")) == (pc.name, pc.id) for r in self.database.registrations) if pc else False
-        if here and pc and pc.name not in here and (known or was and (was.influx_url, was.database) == (self.settings.influx_url, self.settings.database)):
+        if new and pc and pc.name not in new and (known or was and (was.influx_url, was.database) == here):
             lines.append(self._registration(pc, was.version if was else self.settings.version, host=pc.name, time_ns=time.time_ns()))
+        lost = [one["database"] for one in note["unregister"] if (one["url"], one["database"]) != here]
         if lines:
             try:
                 self._influx(self.secrets.influx_write).write(self.settings.database, "".join(lines))
             except web.ClientError:
-                self.left.append(f"this PC's registration in the database {self.settings.database}")
+                lost.append(self.settings.database)
+        self.left += [f"this PC's registration in the database {database}" for database in dict.fromkeys(lost)]
 
     def _take_back_accounts(self) -> None:
-        """First the datasource: one that stays keeps the account it reads with, or every later setup would fail on it."""
-        note, keep = self.before.data, ""
+        """First the datasources: one that stays keeps the account it reads with, or every later setup would fail on it."""
+        note, stay = self.before.data, []
         for made in reversed(note["datasources"]):
-            if name := self._take_back_datasource(made):
+            if name := self._datasource(made, delete=not made.get("older")):
                 self.left.append(f"the datasource {name} in Grafana")
-                keep = "_read"
-        rest = [login for login in note["logins"] if keep and login["name"].endswith(keep) or not self._drop_login(login)]
+                stay.append({**made, "name": name})
+        note["datasources"] = stay
+        rest = self._drop_logins(note["logins"])
         self.left += [f"the InfluxDB account {login['name']}" for login in rest]
-        self.before.save(logins=rest, datasources=[])
+        with contextlib.suppress(OSError):          # a full disk: the next run finds that they are gone
+            self.before.save(logins=rest)
 
-    def _take_back_datasource(self, made: dict) -> str:
-        """Delete the datasource that this run, or the one that was cut off, made. The name of one that is still there, else ''."""
+    def _datasource(self, made: dict, delete: bool = False) -> str:
+        """The name of a datasource that this run, or one that was cut off, made, when it is still there or that cannot be seen, else ''."""
         if web.address(self.settings.grafana_url) != web.address(made["grafana"]):
             return made["name"]
         try:
             client = self._grafana()
-            for one in self._datasources(client) or []:
+            there = self._datasources(client)
+            for one in there or []:
                 name, uid = str(one.get("name")), str(one.get("uid"))
-                if uid not in made["there"] and re.fullmatch(re.escape(made["name"]) + r"( \d+)?", name) \
-                        and grafana._points_there(one, made["influx"], made["database"]):
-                    done = _grafana_call(client, self.secrets.grafana, "api/datasources/uid/" + quote(uid, safe=""), "DELETE")
-                    if done.status != 200:
+                # Cut off before its ID was noted: by what it reads, and its name.
+                new = "uid" not in made and uid not in made["there"] and grafana._points_there(one, made["influx"], made["database"])
+                if uid == made.get("uid") or new and re.fullmatch(re.escape(made["name"]) + r"( \d+)?", name):
+                    if not delete or _grafana_call(client, self.secrets.grafana, "api/datasources/uid/" + quote(uid, safe=""), "DELETE").status != 200:
                         return name
         except web.ClientError:
-            return made["name"]
-        return ""
+            there = None
+        return made["name"] if there is None else ""
 
     def _datasources(self, client: Grafana) -> list[dict] | None:
         """All of them; None when this account may not see them, and so cannot add one either."""
         answer = _grafana_call(client, self.secrets.grafana, "api/datasources")
         found = answer.json() if answer.status == 200 else None
         return found if isinstance(found, list) else None
+
+    def _drop_logins(self, logins: Sequence[dict]) -> list[dict]:
+        """Delete accounts that setup made, and return those that stay. Nothing else deletes one, and this none that is still in use: by the
+        settings and the collector that are on this PC now, or by a datasource in Grafana. It may stay for want of an administrator too."""
+        settings, secrets, mine = store.load_settings(), store.load_secrets(), {}
+        for name in ("influx_user", "influx_token"):
+            with contextlib.suppress(OSError):
+                mine[name] = (collector.secrets_dir() / name).read_text(encoding="utf-8")
+        used = {*(settings.accounts if settings else ()), secrets.influx_write.user, secrets.influx_read.user, mine.get("influx_user")}
+        unknown = mine.get("influx_token", secrets.influx_write.token) != secrets.influx_write.token     # a token does not tell its name
+        return [login for login in logins if login["name"] in used or unknown and login["name"].endswith("_write")
+                or self._read_by_grafana(login) or not self._drop_login(login)]
+
+    def _read_by_grafana(self, login: dict) -> bool:
+        """Whether a datasource signs in with this account, or may. Grafana tells the name of an account, but nothing of a token: that one
+        belongs to the datasource that setup made for the same database."""
+        if not login["name"].endswith("_read"):
+            return False
+        if any((made["influx"], made["database"]) == (login["url"], login["database"]) for made in self.before.data["datasources"]):
+            return True
+        there = None
+        if self.settings.grafana_url:
+            with contextlib.suppress(web.ClientError):
+                there = self._datasources(self._grafana())
+        return bool(self.settings.grafana_url and login.get("older")) if there is None else any(one.get("user") == login["name"] for one in there)
 
     def _drop_login(self, login: dict) -> bool:
         """Delete an account or token that setup made. Only an administrator may, whose sign-in is not stored."""
@@ -506,15 +643,14 @@ class _Run:
         c = self.choices
         if sys.platform != "linux" or platform.machine() != "x86_64":
             raise SetupError("LTFA is for 64-bit Linux on a PC (x86_64).")
-        if os.geteuid() == 0:
-            raise SetupError("Run this as yourself, without sudo. It asks for your password when it needs it.")
         for folder in (paths.home(), paths.data_dir(), paths.config_dir()):
             if _BAD_IN_A_PATH.search(str(folder)):
                 raise SetupError(f"The folder {str(folder)!r} has a character in its name that the services cannot use.")
         collector.check_manager()
         was = store.load_settings()
-        if was and _number(was.version) > _number(program.version()):
-            raise SetupError(f"LTFA {was.version} is installed, which is newer than this one ({program.version()}). Nothing was changed.")
+        there = program.current() or (was.version if was else "")       # the settings can be those of an upgrade that was cut off early
+        if _number(there) > _number(program.version()):
+            raise SetupError(f"LTFA {there} is installed, which is newer than this one ({program.version()}). Nothing was changed.")
         self._merge(was)
         if _system_id() != "steamos":
             self.note("LTFA is tested on SteamOS only. On this system some parts may not work.")
@@ -747,12 +883,14 @@ class _Run:
             client, read = self._grafana(), self.secrets.influx_read
             there, noted = self._datasources(client), self.before.data["datasources"]
             place = {"grafana": client.root, "influx": s.influx_url, "database": s.database}
-            if there is not None and not any(place.items() <= made.items() for made in noted):      # one of a run that was cut off is noted
-                self.before.add("datasources", {**place, "there": [d.get("uid") for d in there], "name": s.datasource})
+            others = [made for made in noted if not place.items() <= made.items()]
+            new = {**place, "there": [d.get("uid") for d in there or []], "name": s.datasource}
+            if there is not None and others == noted:           # else one of a run that was cut off is noted
+                self.before.add("datasources", new)
             uid = client.ensure_datasource(s.influx_url, s.database, self.major, user=read.user, password=read.password,
                                            token=read.token or "none" if self.major > 1 else "", name=s.datasource)
-            if there is not None and uid in [d.get("uid") for d in there]:
-                self.before.save(datasources=noted)         # it was there
+            if there is not None:
+                self.before.save(datasources=noted if uid in new["there"] else [*others, {**new, "uid": uid, "name": client.datasource_name}])
             self.settings = s = replace(s, datasource=client.datasource_name, datasource_uid=uid, grafana_url=client.root)
             try:
                 self._through_grafana()(_probe(self.major))
@@ -771,7 +909,7 @@ class _Run:
     def _make_login(self, admin: Influx, right: str) -> None:
         """An account with a name of its own, so that no other PC's is touched. Saved at once: the next run uses it when this one is cut off."""
         name = f"ltfa_{random.token_hex(4)}_{right}"
-        self.before.add("logins", {"url": self.settings.influx_url, "name": name})
+        self.before.add("logins", {"url": self.settings.influx_url, "database": self.settings.database, "name": name})
         made = admin.create_user(name, random.token_urlsafe(24), self.settings.database, right)
         self.secrets = replace(self.secrets, **{f"influx_{right}": Login(made.user, made.password, made.token)})
         self.settings = replace(self.settings, accounts=(*(a for a in self.settings.accounts if not a.endswith("_" + right)), name))
@@ -806,8 +944,10 @@ class _Run:
         self.report("running", "The system asks for your password now")
         keys = [key.key for key in self.database.keys]      # for this PC's hardware marks, one under each, which root alone can make
         try:
-            if there and _number(there) < _number(version) and not self.choices.package:
-                self.marks = rootpart.update_root_part(version, keys)   # root gets the release itself: nothing of the user's is trusted again
+            # Only a first install trusts the package that was started. After that, also for a repair, root gets the release itself: any
+            # program of the user can change the user's folder. A file that the person names is the exception.
+            if there and not self.choices.package:
+                self.marks = rootpart.update_root_part(version, keys)
             else:
                 self.marks = rootpart.install_root_part(*self._package(), keys)
         except rootpart.RootPartError as error:
@@ -816,8 +956,9 @@ class _Run:
                 if error.reason in ("changed", "busy"):
                     raise
                 self.services = rootpart.installed_version() is not None
-                self.note(f"The system services were not installed: {str(error).splitlines()[0]} Run ltfa setup again to add them.")
-                raise _Skip(f"not installed: {str(error).splitlines()[0]}") from None
+                done, why = "installed" if not there else "repaired" if there == version else "updated", str(error).splitlines()[0]
+                self.note(f"The system services were not {done}: {why}" + ("" if error.reason == "unpublished" else " Run ltfa setup again for that."))
+                raise _Skip(f"not {done}: {why}") from None
         self.services = True
         return f"version {rootpart.installed_version()} is running"
 
@@ -905,7 +1046,7 @@ class _Run:
         repeated = self._registration() if self.new_name else collector.registration_file().read_text(encoding="utf-8") if same else ""
         changed = collector.configure(s, self.pc.name, self.secrets.influx_write, repeated, telegraf, self.program)
         # What an older collector sends as it stops is not newer than this. When this run is cut off, newer values tell that it works.
-        self.before.save(started=time.time() + 20)
+        self.before.sent(time.time() + 20)
         collector.start(restart=changed or self.restart)
         # What an older collector sent as it stopped is there now. Newer than that comes from this one; no clock is compared.
         with contextlib.suppress(web.ClientError):
@@ -951,6 +1092,8 @@ class _Run:
             raise _Skip("no Grafana was given")
         client, host = self._grafana(), self.pc.name if self.pc else self.system_name
         self.published = dashboards.before(client, self.files, host)
+        if self.before:
+            self.before.add("published", {"grafana": client.root, **self.published.note()})
         sent = dashboards.publish(client, self.files, host, program.version(), lambda done, size: self.report("running", "", done, size))
         self.settings = replace(self.settings, link=sent.link)
         if "copied" in sent.actions.values():
@@ -965,7 +1108,9 @@ class _Run:
             if self.pc:
                 if not self.rescan:
                     newest = max((r for r in self.database.registrations if r.get("host") == self.pc.name), key=lambda r: str(r.get("time")), default=None)
-                    self.unregister = [newest] if newest else []
+                    if newest:
+                        row = {f: str(newest.get(f) or "") for f in ("id", "platform", "os_name", "hardware", "model", "version")}
+                        self.before.save(unregister=[{"url": s.influx_url, "database": s.database, "host": self.pc.name, "row": row}])
                     self._influx(self.secrets.influx_write).write(s.database, self._registration(host=self.pc.name, time_ns=time.time_ns()))
                 store.write_file(collector.registration_file(), self._registration())       # from now on the collector repeats this
             if s.mode == LOCAL and s.days is not None and not self.rescan:
@@ -984,7 +1129,7 @@ class _Run:
     def _arrived(self) -> None:
         """This install works. Cut off from here on, a later run no longer goes back to before it."""
         if self.before:
-            self.before.save(arrived=True)
+            self.before.sent(0, arrived=True)
 
     def _wait_for_values(self) -> str:
         if not self.reader:
@@ -1030,11 +1175,29 @@ class _Run:
         return Result(self.settings, self.pc.name if self.pc else self.system_name, self.settings.link, tuple(self.missing), tuple(self.notes))
 
     def _retire_accounts(self) -> None:
-        """Accounts on an existing InfluxDB that this PC does not use any more, or never did: of the database or server before this
-        one, which Grafana may still read, and of a run that was cut off."""
-        was, now = self.before.settings(), self.settings.accounts
-        unused = [login for login in self.before.data["logins"] if login["name"] not in now and not self._drop_login(login)]
-        unused += [*self.before.data["retired"], *({"url": was.influx_url, "name": a} for a in (was.accounts if was else ()) if a not in now)]
+        """What this PC does not use any more, or never did, on existing servers: accounts of the database or server before this one, which
+        Grafana may still read, and what a run that was cut off made."""
+        was, now, note = self.before.settings(), self.settings, self.before.data
+        here, found = (now.influx_url, now.database), []
+        for made in note["datasources"]:
+            if name := self._datasource(made):
+                found.append(made)
+                if (made["influx"], made["database"]) != here or now.mode == LOCAL:
+                    self.note(f"The datasource {name} in Grafana at {web.address(made['grafana'])} stays: a setup that was cut off made it, and others "
+                              "may use it by now.")
+        note["datasources"] = found
+        unused = self._drop_logins([login for login in note["logins"] if login["name"] not in now.accounts])
+        unused += [{"url": was.influx_url, "database": was.database, "name": a} for a in (was.accounts if was else ()) if a not in now.accounts]
+        unused += [login for login in note["retired"] if login not in unused and login["name"] not in now.accounts]
+        # The one that the datasource in use reads with is this PC's, also when setup itself now reads with another.
+        there = self._datasources(self._grafana()) if now.mode == EXISTING and now.grafana_url else None
+        reads = next((one.get("user") for one in there or [] if one.get("uid") == now.datasource_uid), "")
+        ours = [login for login in unused if (login["url"], login["database"]) == here and (
+            login["name"] == reads or self.major > 1 and now.grafana_url and login["name"].endswith("_read"))]
+        if ours:
+            self.settings = replace(now, accounts=(*now.accounts, *(login["name"] for login in ours)))
+            store.save_settings(self.settings)
+        unused = [login for login in unused if login not in ours]
         for url in dict.fromkeys(login["url"] for login in unused):
             self.note(_stay_on_server([login["name"] for login in unused if login["url"] == url], url, "This PC does not use them any more. "
                                       "An administrator can delete them when no datasource in Grafana does either."))
@@ -1273,17 +1436,26 @@ def _remove_old_tools() -> None:
                 shutil.rmtree(path, ignore_errors=True)
 
 
+def _not_as_root(more: str = "") -> None:
+    """Before anything is made: where sudo keeps the home folder, a file of root's in it would stop every later setup."""
+    if getattr(os, "geteuid", lambda: 1)() == 0:
+        raise SetupError("Run this as yourself, without sudo. It asks for your password when it needs it." + more)
+
+
 @contextlib.contextmanager
 def _locked() -> Iterator[None]:
     """One setup at a time. The system releases the lock of a killed run."""
-    paths.data_dir().mkdir(parents=True, exist_ok=True)
-    with open(paths.data_dir() / ".setup.lock", "a", encoding="utf-8") as file:
-        if fcntl:
-            try:
-                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
-                raise SetupError("Another setup of LTFA is running. Wait until it is done.") from None
-        yield
+    try:
+        paths.data_dir().mkdir(parents=True, exist_ok=True)
+        with open(paths.data_dir() / ".setup.lock", "a", encoding="utf-8") as file:
+            if fcntl:
+                try:
+                    fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    raise SetupError("Another setup of LTFA is running. Wait until it is done.") from None
+            yield
+    except OSError as error:                        # before or between the steps, which tell their own
+        raise SetupError(store.problem(error)) from error
 
 
 @contextlib.contextmanager
@@ -1315,6 +1487,7 @@ def _installed_settings() -> Settings:
 
 def pause() -> None:
     """Stop the collection, and the servers on this PC, until resume(), also after a restart. The system services then idle."""
+    _not_as_root()
     settings = _installed_settings()
     with _locked():
         collector.pause()
@@ -1324,6 +1497,7 @@ def pause() -> None:
 
 
 def resume() -> None:
+    _not_as_root()
     settings = _installed_settings()
     with _locked():
         if settings.mode == LOCAL and localstack.installed():
@@ -1370,7 +1544,8 @@ def status() -> dict:
                 grafana_error = str(error)
                 problems.append(grafana_error)
     missing = [] if paused else collector.missing(version is not None)
-    return {"state": "paused" if paused else "problem" if problems else "working", "problems": problems, "version": settings.version,
+    return {"state": "paused" if paused else "problem" if problems else "working", "problems": problems,
+            "version": program.current() or settings.version,
             "mode": settings.mode, "pc": pc.name if pc else "", "collector": state, "system_services": services,
             "influxdb": {"url": settings.influx_url, "database": settings.database, "newest_value_seconds": age, "error": influx_error},
             "grafana": {"url": settings.grafana_url, "shared": settings.lan, "error": grafana_error}, "link": settings.link,
@@ -1382,8 +1557,7 @@ def uninstall(remove_data: bool = False, report: Report = lambda step: None) -> 
     Remove LTFA, also when parts of it are gone. Recorded data stays unless remove_data, and then only what is on this PC goes:
     nothing is deleted on other servers. Returns notes; raises SetupError, at the end, with what could not be removed.
     """
-    if os.geteuid() == 0:
-        raise SetupError("Run this as yourself, without sudo. It asks for your password when it needs it. Nothing was deleted.")
+    _not_as_root(" Nothing was deleted.")
     with _locked():
         problems: list[str] = []
         try:
@@ -1396,6 +1570,7 @@ def uninstall(remove_data: bool = False, report: Report = lambda step: None) -> 
             settings = store.load_settings()
         except store.SettingsError:
             settings = None                                 # it is deleted anyway
+        elsewhere = _stays_elsewhere(settings, _Before.read())
 
         def step(name: str, title: str, action: Callable[[], object], skip: str = "") -> None:
             if skip:
@@ -1424,18 +1599,29 @@ def uninstall(remove_data: bool = False, report: Report = lambda step: None) -> 
              "" if local or (remove_data and has_data) else "not installed")
         step("files", "Settings and programs", lambda: _remove_files(remove_data, keep_program=bool(problems)))
         if problems:
-            raise SetupError("Could not remove everything: " + "; ".join(problems) + ". Run ltfa uninstall again for the rest.")
-        notes = []
-        if settings and settings.mode == EXISTING:
-            notes.append(f"What was recorded stays in the database {settings.database} at {web.address(settings.influx_url)}"
-                         + (f", and the dashboards in Grafana at {web.address(settings.grafana_url)}." if settings.grafana_url else "."))
-            if settings.accounts:
-                notes.append(_stay_on_server(settings.accounts, settings.influx_url, "Their passwords are deleted here, and another setup makes new ones. "
-                                             "An administrator can delete them; Grafana reads what was recorded with the one for reading."))
+            raise SetupError(" ".join(["Could not remove everything: " + "; ".join(problems) + ". Run ltfa uninstall again for the rest.", *elsewhere]))
+        notes = elsewhere
         if not remove_data and has_data:
             notes.append(f"What was recorded stays in {places}. To delete it too: ltfa uninstall --remove-data, after another setup, "
                          "or delete it there.")
         return notes
+
+
+def _stays_elsewhere(settings: Settings | None, note: dict) -> list[str]:
+    """What an uninstall leaves on existing servers, in words: what the settings name, and what only the note of a run knows that was cut off."""
+    before = _Before(note).settings() if note else None
+    texts, accounts = [], {}
+    for s in (settings, before):
+        if s and s.mode == EXISTING:
+            texts.append(f"What was recorded stays in the database {s.database} at {web.address(s.influx_url)}"
+                         + (f", and the dashboards in Grafana at {web.address(s.grafana_url)}." if s.grafana_url else "."))
+            accounts.setdefault(s.influx_url, []).extend(s.accounts)
+    for login in (*note.get("logins", ()), *note.get("retired", ())):
+        accounts.setdefault(login["url"], []).append(login["name"])
+    texts += [_stay_on_server(list(dict.fromkeys(names)), url, "Their passwords are deleted here, and another setup makes new ones. An administrator can delete "
+                              "them; Grafana reads what was recorded with the one for reading.") for url, names in accounts.items() if names]
+    texts += [f"The datasource {made['name']} in Grafana at {web.address(made['grafana'])} stays too." for made in note.get("datasources", ())]
+    return list(dict.fromkeys(texts))
 
 
 def _remove_empty(folder: Path) -> None:
@@ -1448,7 +1634,8 @@ def _remove_empty(folder: Path) -> None:
 
 def _remove_files(remove_data: bool, keep_program: bool) -> list[str]:
     problems = []
-    gone = [paths.settings_file(), paths.secrets_file(), _note_file(), _dashboards_dir(), *_prototype_files(),
+    gone = [paths.settings_file(), paths.secrets_file(), _note_file(), _sent_file(), *(store.kept(f, BY) for f in _Before.files()),
+            _dashboards_dir(), *_prototype_files(),
             *paths.data_dir().glob(".setup-*"), *(p for n in ("telegraf", "powershell") for p in paths.tools_dir().glob(f"{n}-*")),
             *paths.tools_dir().glob(".*")]
     if remove_data:

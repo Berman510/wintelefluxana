@@ -23,12 +23,13 @@ HERE = Path(__file__).resolve().parent.parent
 PYTHON = "/usr/bin/python3"
 
 
-def generator(program: Path = HERE) -> Path:
-    """The folder with VERSION and scripts/."""
+def generator(program: Path | None = None) -> Path:
+    """The folder with VERSION and scripts/; of this program when none is given."""
+    program = program or HERE
     return next((p for p in (program / "src", program.parent / "src") if (p / "scripts").is_dir()), program / "src")
 
 
-def version(program: Path = HERE) -> str:
+def version(program: Path | None = None) -> str:
     """The version of these files, for instance 2.2.0."""
     return (generator(program) / "VERSION").read_text(encoding="utf-8").strip()
 
@@ -45,7 +46,15 @@ def _digest(tree: Path) -> str:
 
 
 def _before(number: str) -> Path:
+    """What install() replaced: the files of a version, or the link, whose name is current."""
     return paths.app_root() / f".before-{number}"
+
+
+def _delete(path: Path) -> None:
+    if path.is_symlink():
+        path.unlink()
+    else:
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def install() -> tuple[Path, bool]:
@@ -88,8 +97,10 @@ def _skip_windows(folder: str, names: list[str]) -> list[str]:
 
 def _link(number: str) -> None:
     link = paths.current_link()
-    if link.is_symlink() and os.readlink(link) == number:
+    if current() == number:
         return
+    if current() and not _before("current").is_symlink():       # of a run that was cut off: what is kept there is older
+        _before("current").symlink_to(current())
     new = link.with_name(".current")
     new.unlink(missing_ok=True)
     new.symlink_to(number)
@@ -105,33 +116,40 @@ def current() -> str:
 
 
 def undo(was: str) -> None:
-    """After install(): back to what was there. was: the version that was the current one, '' for none."""
+    """After install(): back to what was there, which needs no space. was: the version that was the current one, '' for none."""
     number = version()
     if _before(number).exists():
         shutil.rmtree(paths.app_dir(number), ignore_errors=True)
         os.replace(_before(number), paths.app_dir(number))
     elif number != was and HERE != paths.app_dir(number).resolve():
         shutil.rmtree(paths.app_dir(number), ignore_errors=True)
-    if was:
-        _link(was)
-    else:
+    if not was:
         paths.current_link().unlink(missing_ok=True)
+    elif current() != was:
+        if _before("current").is_symlink() and os.readlink(_before("current")) == was:
+            os.replace(_before("current"), paths.current_link())
+        else:
+            _link(was)
+    forget_older()
+    for path in paths.app_root().glob("*"):         # those that a run which was cut off installed
+        if path.name not in (was, paths.current_link().name) and path.resolve() != HERE:
+            _delete(path)
     with contextlib.suppress(OSError):
         paths.app_root().rmdir()
 
 
 def forget_older() -> None:
     """Delete what a run that was cut off while it cleared up had kept: it is not from before the run that begins now."""
-    for pattern in (".before-*", ".new-*"):
+    for pattern in (".before-*", ".new-*", ".current"):
         for path in paths.app_root().glob(pattern):
-            shutil.rmtree(path, ignore_errors=True)
+            _delete(path)
 
 
 def finish() -> None:
     """Delete every version but the current one."""
     for path in paths.app_root().iterdir():
         if path.name not in (current(), paths.current_link().name):
-            shutil.rmtree(path, ignore_errors=True)
+            _delete(path)
 
 
 def root_package(into: Path) -> tuple[Path, str]:

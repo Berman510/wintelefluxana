@@ -66,12 +66,13 @@ class Manager:
             folder.mkdir(mode=0o700)
         self.env = {"HOME": str(self.home), "XDG_RUNTIME_DIR": str(self.run), "XDG_CONFIG_HOME": str(self.home / ".config"),
                     "XDG_DATA_HOME": str(self.home / ".local/share"), "XDG_STATE_HOME": str(self.home / ".local/state")}
+        self.around: list[str] = []         # a command that runs the manager, and with it all its services, as by live_setup.small_disk
 
     def start(self) -> None:
         subprocess.run(["systemd-run", "--user", "--quiet", f"--unit={UNIT}", "-p", "Delegate=yes", "-p", "KillMode=mixed",
                         "-p", "Type=notify", "-p", "NotifyAccess=all",
                         *(f"--setenv={k}={v}" for k, v in self.env.items()), "--setenv=DBUS_SESSION_BUS_ADDRESS=",
-                        "/usr/lib/systemd/systemd", "--user"], env=self.outer, check=True)
+                        *self.around, "/usr/lib/systemd/systemd", "--user"], env=self.outer, check=True)
 
     def stop(self) -> None:
         subprocess.run(["systemctl", "--user", "stop", UNIT], env=self.outer, capture_output=True)

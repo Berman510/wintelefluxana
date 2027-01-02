@@ -61,7 +61,7 @@ On the PC: program `~/.local/share/ltfa/app/<version>` with the link `current`, 
   `ltfa rescan` and `ltfa uninstall [--remove-data]`. A failed step undoes what this run did and says what to do. Running it again keeps the
   settings. Without the root part it goes on and lists what is missing. Another PC's name in the database is asked about.
   Tests: both ways end to end with stand-ins, failure in every step, upgrade, name taken, paths with spaces.
-- [ ] **7. Package and CI.** `tools/build_linux.py --out DIR` makes `wintelefluxana-linux-x64.tar.gz`, its `.sha256` and SBOM, the same bytes every
+- [x] **7. Package and CI.** `tools/build_linux.py --out DIR` makes `wintelefluxana-linux-x64.tar.gz`, its `.sha256` and SBOM, the same bytes every
   time, from an allowlist. CI job "Linux edition" on ubuntu: tests, ShellCheck, generator tests, build, install and uninstall in a container.
   Tests: two builds are equal, a file outside the list fails the build, no Linux file in the Windows package.
 - [ ] **8. Setup window.** The same steps in GTK 3, opened by `LTFA Setup.desktop` and by `ltfa settings`.
@@ -71,7 +71,7 @@ Tasks 1, 2, 3 and 4 do not depend on each other. 5 needs 2 and 3; 6 needs 1 to 5
 
 ## Open before the first install on a real PC
 
-- [ ] **Repairing the root part takes nothing from the user's folder.** When one is installed, a repair of the same version goes through
+- [x] **Repairing the root part takes nothing from the user's folder.** When one is installed, a repair of the same version goes through
   `/opt/ltfa/update` too, which downloads and checks the release itself; only `--package` (a file the person names) is the exception. A first
   install has to trust the package the person started, as any installer does: a program that could change that package could change the
   command behind the password prompt as well. Test: a changed file in the program folder never reaches `/opt/ltfa` in a repair.
