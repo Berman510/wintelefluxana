@@ -469,6 +469,11 @@ card, the version, and a **hardware mark**.
 - **What it is not:** it proves nothing. It is no sign-in and no protection: who may write to the database can write any
   registration. The worst that does is a wrong suggestion in setup, which a person confirms or not; without a console, `-PcName` and
   `-ContinuePc` say which PC it is instead.
+- **What stays on the PC:** the ID, the mark and the key, in the install's own files, for administrators only. The chosen name, and the
+  ID of an install that failed, are in `HKLM\SOFTWARE\wintelefluxana\Pc`: everybody can read them, only administrators can change them.
+  An uninstall removes all of it.
+- **What setup shows:** texts from the database are cleaned first (no control characters, one line, 120 characters), so that nobody
+  who may write there can draw a question of their own in the console of a setup.
 - **Who can use it:** the key is next to the marks. Who can read the database, which includes everyone who may query it through
   Grafana, and already knows a PC's UUID can check whether that PC is in it. Somebody who can read it could
   also try out guesses: hopeless for a random UUID, easier when a maker builds the UUID from the serial number, or when the PC has

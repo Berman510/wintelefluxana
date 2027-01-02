@@ -145,9 +145,12 @@ is compared as it is (an accented letter written as one character and as two are
 | `id` | text | the **PC ID**: a random UUID (version 4) in lowercase, made at install and kept in the install's settings |
 | `platform` | text | `windows` or `linux` |
 | `os_name` | text | the system's own name of the PC, which can differ from `host` |
-| `hardware` | text | the [hardware mark](#the-hardware-mark): 64 hexadecimal digits in lowercase; left out on a PC without a usable hardware ID |
-| `model` | text | CPU and GPU, for people: `<CPU>; <GPU>`; left out when neither is known |
+| `hardware` | text | the [hardware mark](#the-hardware-mark): 64 hexadecimal digits in lowercase; empty on a PC without a usable hardware ID, and when the key could not be read |
+| `model` | text | CPU and GPU, for people: `<CPU>; <GPU>`; empty when neither is known |
 | `version` | text | the version of this program |
+
+**Every field is always written**, also when it is empty. Telegraf drops a point that only has a field more than the one before it, so
+a model that is found later would otherwise wait for a day. Readers treat an empty text and a missing field the same: not known.
 
 Every install, upgrade and hardware rescan writes it. The collector service writes it again within 10 minutes of starting, and then
 once a day, so that it does not expire with the data (Windows: Telegraf reads the lines from `pc-registration.lp` every 10 minutes
@@ -155,6 +158,11 @@ and drops what it sent in the last 24 hours). The latest point for a `host` and 
 are one PC that was renamed: only the newest of them can be continued without naming it.
 
 Data from before this existed has no registration. It is left as it is, and nothing is moved between names.
+
+**An install that fails** after it wrote the registration, and is undone, keeps the ID and the name it used where only an
+administrator can change them (Windows: `HKLM\SOFTWARE\wintelefluxana\Pc`, values `PendingId` and `PendingName`). The next try takes the ID
+for its own, unless the install that is there has one, or goes by another name than the kept one. The ID is removed once an install
+works, and by an uninstall.
 
 ### The hardware mark
 
@@ -196,6 +204,23 @@ lowercase), nobody can tell whether the hardware is the same: it is neither the 
   a part of `0123456789` or `1234567890`, or is one of `NONE`, `DEFAULTSTRING`, `TOBEFILLED`, `TOBEFILLEDBYOEM`, `SERIALNUMBER`
   (also after `SYSTEM`, `BASEBOARD`, `BOARD` or `CHASSIS`), `NOTAPPLICABLE`, `NOTSPECIFIED`, `NOTAVAILABLE`, `NOTDEFINED`,
   `NOTSET`, `UNKNOWN`, `INVALID`, `EMPTY`, `BLANK`, `NULL`, `UNDEFINED`, `OEM`.
+
+### Looking PCs up
+
+- **Registrations and keys:** all points of `wtf_pc` and `wtf_pc_key`, by `host`.
+- **Names with data:** the values of the tag `host` of `wtf_sensor`, `hwinfo`, `wtf_collector_health` and `internal_agent`.
+- **When a PC sent last:** the time of the last `readings` of `wtf_collector_health`, and of the last `metrics_gathered` of
+  `internal_agent`; the later of the two. The time of a registration does not say that a PC is running.
+- **How far back:** everything, except with InfluxDB 3, which refuses a query that would open too many files. There a setup asks for
+  registrations and keys of the last 365 days, and for names and last values of 30 days. Only when the error says that it is the limit of
+  files, it asks for less: 90, 30, 7, 3 and 1 days, or 14, 7, 3 and 1. Setup says how many days it was: a PC that sent nothing
+  in them does not exist for it.
+- **A login that cannot read** is one whose query of the data itself is refused. InfluxDB 2 answers `SHOW MEASUREMENTS` of a write-only
+  token with an empty list, and the next query with "database not found".
+- **Before it continues a PC that is running**, without somebody to ask and with the same hardware, a setup waits: after an uninstall,
+  a PC's own last values look the same. It looks again every few seconds (Windows: 10). As soon as there is a newer value, something
+  still sends, and it stops. When the last value is more than 2 minutes old, or nothing new came for 2 minutes, it goes on. A look that fails
+  says nothing. A collector that sends less often than every 2 minutes is not noticed.
 
 ### Names
 

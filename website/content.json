@@ -215,6 +215,17 @@
       }
     },
     {
+      "id": "continue-pc",
+      "purpose": "Go on with the history of another PC in the database (run in the setup folder; -PcName gives this PC's data a name of its own instead).",
+      "elevated": true,
+      "text": ".\\install.ps1 -Upgrade -ContinuePc OLD-PC",
+      "script": "src/install.ps1",
+      "source": {
+        "file": "docs/installation.md",
+        "quote": ".\\install.ps1 -Upgrade -ContinuePc OLD-PC       # go on with the history of OLD-PC"
+      }
+    },
+    {
       "id": "uninstall-defaults",
       "purpose": "Uninstall with the defaults (history, HWiNFO and the PawnIO driver kept).",
       "elevated": true,
@@ -579,6 +590,17 @@
       "source": {
         "file": "README.md",
         "quote": "**LibreHardwareMonitor**, included, for a PC without HWiNFO: no time limit, but fewer sensors. CPU, motherboard, fan and memory module sensors also need the optional PawnIO driver, which setup offers."
+      }
+    },
+    {
+      "id": "pc-history",
+      "title": "Your history survives a new Windows",
+      "status": "available",
+      "docs": "docs/installation.md#pc-names-reinstalls-and-a-new-pc",
+      "summary": "With your own InfluxDB server, setup recognises a PC after Windows was installed again and offers to continue its history. When another PC in the database has the same name, it suggests a name of its own, so that the two do not mix. \"Continue another PC's history...\" in the settings window does the same later.",
+      "source": {
+        "file": "docs/features.md",
+        "quote": "setup recognises a PC after Windows was installed again and offers to continue its history, and suggests a name of its own when another PC in the database has the same name."
       }
     }
   ],

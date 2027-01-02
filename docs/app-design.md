@@ -123,9 +123,10 @@ and hand the answer back as `PcName` or `ContinuePc`. `pcs` answers with:
 
 | Member | |
 |---|---|
-| `checked` | false: no login could read the database. The window asks for one (`ReadUsername` and `ReadPassword`, or `ReadToken`) |
+| `checked` | false: no login could read the database, and the window asks for one (`ReadUsername` and `ReadPassword`, or `ReadToken`). With a `question` all the same, the login can read and the look-up failed (`reason`: `look-up-failed`): the window asks that question |
+| `lookedBack` | InfluxDB 3: how many days of `registrations` and of `values` it let setup search; null: everything |
 | `present` | the name this PC's data has until now, or would get |
-| `action`, `reason`, `name` | what an install would do: `keep`, `register`, `continue`, `ask` or `stop`, why, and with which name |
+| `action`, `reason`, `name` | what an install would do: `keep`, `register`, `continue`, `ask` or `stop`, [why](data-model.md#the-answer), and with which name |
 | `message` | with a `PcName` or `ContinuePc` that cannot be used: why |
 | `question` | with `action` `ask`: `title`, `text`, `selected` (the name of an option, or null for a name of its own), `proposed` (that name), `options` (`name`, `label`, `description`) and `new` (`label`, `description`) |
 | `choose` | the same for somebody who wants to continue another PC; null when the database knows no other |

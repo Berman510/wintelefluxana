@@ -1078,6 +1078,9 @@ understand the newer one's settings. To go back, [uninstall](#uninstall) first (
 kept by default), then install the older release. A failed upgrade needs none of this: the previous
 version is restored automatically.
 
+Versions up to 2.1.2 know no [chosen name](#pc-names-reinstalls-and-a-new-pc): they store the data under the PC's name in Windows again,
+which can be the one that another PC has. If it is, give the PC another name in Windows first.
+
 ## PC names, reinstalls and a new PC
 
 Everything a PC records is stored under one name, and the dashboards select by it. At first that is the PC's name in
@@ -1091,6 +1094,7 @@ and recognise this one after Windows was installed again ([what is stored](data-
 | this PC's hardware, recorded by another system (Linux on the same PC) | continue it, or keep the two apart? | keep apart |
 | another PC with this name | a name of its own, or is it that PC with a new mainboard? | a new name, such as `GAMING-PC-7f3a` |
 | data under this name that no install registered (from an older version) | is it this PC? | yes, when its CPU and graphics card match |
+| this name, registered by an install that could not read the database, or there is no usable hardware ID | is it this PC? | yes, when its CPU and graphics card match |
 | other PCs, and this PC has no usable hardware ID | is it one of them? | a new PC |
 | nothing of this | nothing | |
 
@@ -1099,7 +1103,9 @@ and recognise this one after Windows was installed again ([what is stored](data-
   dots and underscores.
 - **Still sending:** when readings under that name arrived in the last 2 minutes, setup warns, and does not suggest
   continuing it. Stop the other install first, or the readings of both are mixed.
-- **Upgrades** from a version without this keep the name, and ask nothing unless another PC registered it first.
+- **Upgrades** from a version without this keep the name, and ask nothing unless another PC registered it first. Later ones never ask:
+  when another PC is registered with the name of this one too, setup warns.
+- **An install that failed** can simply be run again: it goes on with what the failed one registered.
 
 **Change it later** in the [settings window](#the-settings-window): **Database** tab, **Continue another PC's history...**. Or
 in an elevated PowerShell in the setup folder:
@@ -1116,11 +1122,20 @@ open the new one where you use it.
 
 **Without a console** (`-NonInteractive`) setup does not guess. It goes on by itself only with its own ID, with the same hardware
 and the same system, or when the name is free. Otherwise it stops with exit code 2, changes nothing and names the option to give:
-`-ContinuePc` or `-PcName`.
+`-ContinuePc` or `-PcName`. This comes before HWiNFO or the PawnIO driver are installed. When the last readings of a PC with the same
+hardware are younger than 2 minutes, setup waits up to 2 minutes to see whether something still sends them; an install that sends
+less often than every 2 minutes (`-Interval`) is not noticed.
 
 **An account that can only write** cannot look anything up. Setup then asks for one that can read (`-ReadUsername` and
 `-ReadPassword`, or `-ReadToken`), or looks through Grafana when it has a Grafana account. Without either it says
 that it could not check, and goes on under the PC's name.
+
+**When the look-up fails** although the account can read, setup tries once more. Then a new install asks for a name, or stops when
+nobody is there to ask; the message says what went wrong. An upgrade goes on with a warning.
+
+**InfluxDB 3** limits how many files a query may open. Setup looks back up to a year for registered PCs and up to 30 days for the
+data of others, and less when InfluxDB refuses that; it says how many days it was. A PC that was off for longer is not in the list, and setup cannot
+warn about its name: start it once before you give another PC the same name.
 
 **InfluxDB on this PC** (`-Local`) is lost when Windows is installed again, unless you [backed it up](#backup-restore-and-retention).
 Then there is nothing to continue.
