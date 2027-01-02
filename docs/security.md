@@ -2,21 +2,89 @@
 
 [Back to the README](../README.md) · Reporting a vulnerability: [SECURITY.md](../.github/SECURITY.md)
 
+What runs on your PC with which rights, where passwords are kept, how downloads are checked, and what data is recorded.
+
+- [What runs with which privileges](#what-runs-with-which-privileges)
+- [Credentials](#credentials)
+- [Network](#network)
+- [Downloads and supply chain](#downloads-and-supply-chain), with [how to check a release](#checking-where-a-release-came-from) and [the one-line installer](#the-one-line-installer-irm-getps1--iex)
+- [Updates from the tray](#updates-from-the-tray)
+- [Files and folders](#files-and-folders)
+- [Privacy](#privacy)
+
 ## What runs with which privileges
+
+Terms used here: **LocalSystem** (SYSTEM) is Windows' own account with full rights on the PC. **Elevated** means
+running with administrator rights, after Windows' permission prompt (**UAC**). An **ACL** is a file's or folder's list
+of who may do what.
 
 | Component | Runs as | Why |
 |---|---|---|
 | `install.ps1`, `uninstall.ps1` | Administrator (elevated) | Register services, write to Program Files and ProgramData, set ACLs. `-GenerateOnly`, `-Validate` and `-WhatIf` run without elevation. |
 | Telegraf service (`wintelefluxana-telegraf`) | LocalSystem | Reads HWiNFO's global shared memory, Windows performance counters, the System event log and nvidia-smi without per-user setup. Runs only the pinned Telegraf and plugin binaries, or the checked collector and its PresentMon, from admin-only folders. |
-| Tray icon (`-Tray`, optional) | the signed-in user, not elevated (refuses to run elevated); with `-TrayAllUsers`, each user who signs in, in their own session | Reads only public files (Telegraf's allow-listed counters, `tray.json`, the pause state) and, in the compiled tray with HWiNFO as the source, HWiNFO's shared memory, to warn when a game is recorded under another program's name; never a credential. Opens http(s) links; checks GitHub for a newer release, and installs one only when asked, through [an elevated program](#updates-from-the-tray) that it tells nothing but the version; starts the installed `install.ps1` (the compiled tray: the installed setup window), `Set-Collection.ps1` (pause/resume, action only: no paths or other input) and `Invoke-TrayBenchmark.ps1` (the action and one validated request: name, notes, game process name, length, delay; or, to measure another recorded program afterwards, a session id and a program name that must be in that session's capture; the benchmark scripts come from the admin-only setup folder; sessions and their outcome are kept in the account's admin-only store under `%ProgramData%\wintelefluxana\users`, whoever approves the prompt, never written into a profile), through the normal UAC prompt after checking that only administrators can change them. No privileged helper runs in the background. See [tray](tray.md). |
-| hwinfo-telegraf-plugin | child of Telegraf (LocalSystem) | Reads HWiNFO shared memory; no network access of its own. |
-| PresentMon (`-FrameCapture`, optional) | Administrator, only during a benchmark (started by `Start-Benchmark.ps1`, elevated from the tray through UAC) | Records frame events (ETW), which needs administrator rights. Each session copies the installed copy (or Intel's signed `-PresentMonPath` copy) into its own admin-only folder, `%ProgramData%\wintelefluxana\captures\<session id>`, checks it there (Intel's signature, admin-only permissions, no links, supported version) and runs it from there; the capture CSV is written and read there too. `Stop-Benchmark.ps1` finds the program, the CSV and the capture's record (process id, start time, clock, game, how the session ended) from the session id alone (validated: never a path) and trusts only that record, never the session file. Before using that folder it checks it, its contents and every folder above it (administrators only, no links) and fails closed. PresentMon runs in a job that ends it when its watcher, which enforces the size and free-space limits, ends. It is ended by process id, start time and path together, never by an id alone. Session files that elevated scripts act on are in the account's admin-only store; their id, times, state and results are checked first, and nothing from them decides what runs elevated or which file is read elevated. |
-| PresentMon for game readings (2.0 with LibreHardwareMonitor; `-PresentMon:$false` turns it off) | child of the collector (LocalSystem), with every privilege removed except `SeDebugPrivilege` and `SeChangeNotifyPrivilege` | Frame events need LocalSystem or an administrator, and without `SeDebugPrivilege` other accounts' programs have no name. The collector starts only the installed copy, after checking it each time (Intel's signature, administrators-only file and folders, no links), with a fixed command line. A job ends it with the collector, limits its memory and lets it start no other program. What it writes is read as untrusted text with fixed limits ([game readings](data-model.md#game-readings)). |
+| Tray icon (`-Tray`, optional) | the signed-in user, not elevated (refuses to run elevated); with `-TrayAllUsers`, each user who signs in, in their own session | Shows health and starts actions. It never reads a credential; what needs administrator rights goes through the UAC prompt ([details](#what-the-tray-may-do)). |
+| hwinfo-telegraf-plugin (1.x only) | child of Telegraf (LocalSystem) | Reads HWiNFO shared memory; no network access of its own. |
+| PresentMon (`-FrameCapture`, optional) | Administrator, only during a benchmark (started by `Start-Benchmark.ps1`, elevated from the tray through UAC) | Records frame events (ETW), which needs administrator rights ([details](#presentmon-during-a-benchmark)). |
+| PresentMon for game readings (2.0 with LibreHardwareMonitor; `-PresentMon:$false` turns it off) | child of the collector (LocalSystem), with every privilege removed except `SeDebugPrivilege` and `SeChangeNotifyPrivilege` | Gets game FPS and frame times ([details](#presentmon-for-game-readings)). |
 | Local InfluxDB / Grafana (`-Local`) | SYSTEM scheduled tasks, below-normal priority | Start at boot without a logged-on user. InfluxDB listens on 127.0.0.1 only, with authentication on (since 1.1.0; `-Upgrade` turns it on for older installs): Grafana's datasource uses a READ-only account, so a Grafana user or anonymous viewer cannot create, drop or delete anything; Grafana on 127.0.0.1 unless `-GrafanaLan` (then Private networks only). `-GrafanaAnonymous` lets whoever can reach Grafana view dashboards read-only (Viewer role) without signing in; the generated admin password is in an admin-only file. |
 
 LocalSystem was kept rather than a virtual service account because the HWiNFO shared memory and
 some performance counters are not reliably readable from a restricted account; this is a candidate
 for future hardening (see the [roadmap](roadmap.md)).
+
+### What the tray may do
+
+The tray runs as the signed-in user and is never elevated. No privileged helper runs in the background.
+[What it shows and does](tray.md).
+
+**It reads** only public files (Telegraf's allow-listed counters, `tray.json`, the pause state) and, in the compiled
+tray with HWiNFO as the source, HWiNFO's shared memory, to warn when a game is recorded under another program's name.
+It never reads a credential.
+
+**On its own it** opens http(s) links, checks GitHub for a newer release, and installs one only when asked, through
+[an elevated program](#updates-from-the-tray) that it tells nothing but the version.
+
+**Through the normal UAC prompt**, after checking that only administrators can change them, it starts:
+
+- the installed `install.ps1` (the compiled tray: the installed setup window), and `rescan-hardware.ps1`
+  (**Rescan hardware...**);
+- `Set-Collection.ps1` (pause and resume). It gets the action only, no paths or other input;
+- `Invoke-TrayExport.ps1` (diagnostics export). It gets one validated request: start and end, the kind of export, the
+  privacy mode and a request id;
+- `Invoke-TrayBenchmark.ps1`. It gets the action and one validated request: name, notes, game process name, length,
+  delay; or, to measure another recorded program afterwards, a session id and a program name that must be in that
+  session's capture. The benchmark scripts come from the admin-only setup folder. Sessions and their outcome are kept
+  in the account's admin-only store under `%ProgramData%\wintelefluxana\users`, whoever approves the prompt, never
+  written into a profile.
+
+### PresentMon during a benchmark
+
+With `-FrameCapture`, each benchmark session:
+
+1. copies the installed copy (or Intel's signed `-PresentMonPath` copy) into its own admin-only folder,
+   `%ProgramData%\wintelefluxana\captures\<session id>`;
+2. checks it there (Intel's signature, admin-only permissions, no links, supported version) and runs it from there. The
+   capture CSV is written and read there too.
+
+Rules for what is trusted:
+
+- `Stop-Benchmark.ps1` finds the program, the CSV and the capture's record (process id, start time, clock, game, how
+  the session ended) from the session id alone (validated: never a path). It trusts only that record, never the session
+  file.
+- Before using that folder it checks it, its contents and every folder above it (administrators only, no links) and
+  fails closed.
+- PresentMon runs in a job that ends it when its watcher, which enforces the size and free-space limits, ends. It is
+  ended by process id, start time and path together, never by an id alone.
+- Session files that elevated scripts act on are in the account's admin-only store. Their id, times, state and results
+  are checked first, and nothing from them decides what runs elevated or which file is read elevated.
+
+### PresentMon for game readings
+
+Frame events need LocalSystem or an administrator, and without `SeDebugPrivilege` other accounts' programs have no
+name. The collector starts only the installed copy, after checking it each time (Intel's signature, administrators-only
+file and folders, no links), with a fixed command line. A job ends it with the collector, limits its memory and lets it
+start no other program. What it writes is read as untrusted text with fixed limits
+([game readings](data-model.md#game-readings)).
 
 ## Credentials
 
@@ -29,13 +97,14 @@ for future hardening (see the [roadmap](roadmap.md)).
 - The installed InfluxDB password or token is used again only for what it was given for: the same address (scheme, host, port and path), InfluxDB version, and user or organization. A trailing slash, the default port and the case of the host name make no difference; `http` instead of `https`, and `localhost` instead of `127.0.0.1`, do. For anything else the installer asks for a new one, or stops with exit code 2 before anything is sent (`-ReuseInfluxCredential` allows it). The incident, benchmark, annotation and diagnostics scripts follow the same rule: pass `-Username`/`-Password` or `-Token` with another `-InfluxUrl`.
 - Redirects: the installer and the scripts follow none from InfluxDB. That includes the diagnostics export's data download. Grafana's address is looked up without signing in, and only redirects to the same scheme, host and port, or from `http` to `https` on the same host, are followed; one that leads anywhere else stops with a message that names both addresses.
 - The local Grafana admin password is written to `grafana.ini` (admin-only ACL) for the first start, then removed from it. With `-GrafanaAnonymous` and no password given, a generated one is kept in `grafana\admin-password.txt` (admin-only).
-- A Grafana token given with `-GrafanaToken` (your own Grafana) is kept with the Grafana address it was given for, in `grafana-token.json` (admin-only), so upgrades and the tray's **Rescan hardware...** (`rescan-hardware.ps1`) can send this PC's dashboard. It is used only for that address, never read by the tray (which runs the installer or the rescan elevated), deleted by `-ForgetGrafanaToken` and by uninstalling. Give a service-account token with the Editor role: it can be revoked in Grafana and does nothing else. A user name and password (`-GrafanaCredential`) are never kept.
+- A Grafana token given with `-GrafanaToken` (your own Grafana) is kept with the Grafana address it was given for, in `grafana-token.json` (admin-only), so upgrades and the tray's **Rescan hardware...** (`rescan-hardware.ps1`) can send this PC's dashboard. It is used only for that address, never read by the tray (which runs the installer or the rescan elevated), deleted by `-ForgetGrafanaToken` and by uninstalling. Give a service-account token with the Editor role (Admin only for the kiosk link or to change Grafana's home dashboard; see [accounts](installation.md#accounts-wintelefluxana-uses-on-your-servers)): it can be revoked in Grafana on its own. A user name and password (`-GrafanaCredential`) are never kept.
 - **Grafana's datasource account limits what every Grafana user can do with InfluxDB**, not only what the panels show: any user who can query (an anonymous viewer too) can send their own InfluxQL through it. The `-Local` datasource therefore uses a READ-only InfluxDB account (generated, in `influxdb\credentials.json`, admin-only). For your own Grafana, connect the datasource with a read-only account as well (`setup-influxdb.ps1` offers one), never with Telegraf's write account or an admin.
 
 ## Network
 
 - Plain `http://` to a non-local InfluxDB works but prints a warning: credentials and metrics cross the network unencrypted. Prefer `https://`.
 - Private certificate authorities: `-CaCertificate ca.pem` (copied next to the config, used as `tls_ca`). Certificate validation is **never** disabled by these scripts.
+- The tray also asks GitHub whether there is a newer release ([updates](tray.md#updates)).
 
 ## Downloads and supply chain
 
@@ -50,7 +119,7 @@ URL, SHA-256 and license. Downloads fail closed:
 | wintelefluxana.exe | Built by this project, not downloaded; see [the 2.0 app package](#the-20-app-package) |
 | PresentMon console app (`-FrameCapture`, optional; and for game readings with LibreHardwareMonitor) | SHA-256 **and** a valid Intel Corporation Authenticode signature. A copy already on the PC is accepted only with that signature and a supported version, and is copied into an admin-only folder before benchmarks run it elevated; the manifest records the version, SHA-256 and source of the installed copy |
 | InfluxDB, Grafana (`-Local`) | SHA-256 of the download, which stays locked until it is unpacked, in a folder only administrators can change; then the SHA-256 of every installed file at each upgrade ([details](#the-local-influxdb-and-grafana)) |
-| HWiNFO (optional, only after you agree or with `-InstallHWiNFO`) | Not a download of this project and not in `dependencies.json` or the SBOM: WinGet installs the official package `REALiX.HWiNFO` (`--exact --source winget --interactive`) and checks its installer against the hash in the package manifest. Before the installer starts an `HWiNFO64.exe`, it requires a valid Authenticode signature by REALiX. |
+| HWiNFO (optional, only after you agree or with `-InstallHWiNFO`) | Not a download of this project and not in `dependencies.json` or the SBOM (the list of components): WinGet installs the official package `REALiX.HWiNFO` (`--exact --source winget --interactive`) and checks its installer against the hash in the package manifest. Before the installer starts an `HWiNFO64.exe`, it requires a valid Authenticode signature by REALiX. |
 | PawnIO driver (2.0 on LibreHardwareMonitor; optional, only after you agree or with `-InstallPawnIO`) | Like HWiNFO: WinGet installs the package `namazso.PawnIO` (`--exact --source winget --interactive`) and checks its installer against the hash in the package manifest. Afterwards the installer checks that PawnIO's library carries a valid signature by `namazso.eu`, and warns if not. An existing PawnIO is never upgraded or replaced. |
 
 HWiNFO is proprietary software by REALiX ([licensing](../README.md#hwinfo-licensing)). This
@@ -73,8 +142,9 @@ is a folder: `Wtf.Collector.exe`, the files it needs and `collector-manifest.jso
 every file with its size and SHA-256. The Telegraf service runs it as LocalSystem, and the elevated
 installer and `rescan-hardware.ps1` run it once to scan the sensors: only from an administrators-only
 folder, after these checks (the files are checked again right before it starts), with a time limit
-and without the caller's `DOTNET_*` and profiler environment variables. The installer checks two
-separate things:
+and without the caller's `DOTNET_*` and profiler environment variables.
+
+The installer checks two separate things:
 
 - **Integrity** (the files are the ones the manifest lists): every entry is a relative path that
   stays inside the package (no drive, `:`, `..`, empty segment, device or short 8.3 name, no path
@@ -84,13 +154,16 @@ separate things:
 - **Provenance** (who made it): a manifest inside the package proves nothing about who built it, so
   the evidence must come from outside it. A package is trusted when the SHA-256 of its
   `collector-manifest.json` is pinned in `dependencies.json` (`collector.pinned`, a reviewed change
-  like any pin), or when `Wtf.Collector.exe` carries a valid Authenticode signature by the publisher
-  configured there (`collector.signature.publisher`, matched exactly, case included, against the
-  certificate's CN or O, and `collector.signature.publisherEku`, the ID of the project's own signing
-  identity: names are not unique, so someone else with the same name is refused) and every other `.exe` and `.dll` in it carries a valid signature by that
-  publisher or one of `collector.signature.otherPublishers`; `Wtf.Collector.dll`, the project's own
-  code, only by the publisher itself, never by one of the others. A signed executable alone is not
-  enough: it loads the package's other program files, which anyone writing a manifest could swap.
+  like any pin), or when it is signed as follows:
+  - `Wtf.Collector.exe` carries a valid Authenticode signature by the publisher configured there
+    (`collector.signature.publisher`, matched exactly, case included, against the certificate's CN or O, and
+    `collector.signature.publisherEku`, the ID of the project's own signing identity: names are not unique, so someone
+    else with the same name is refused);
+  - every other `.exe` and `.dll` in it carries a valid signature by that publisher or one of
+    `collector.signature.otherPublishers`; `Wtf.Collector.dll`, the project's own code, only by the publisher itself,
+    never by one of the others. A signed executable alone is not enough: it loads the package's other program files,
+    which anyone writing a manifest could swap.
+
   **Signed mode requires a single-file build.** Authenticode covers program files only, and the
   .NET host also reads `*.runtimeconfig.json` and `*.deps.json` to decide what is loaded (the
   runtimeconfig's `configProperties` can name startup hooks: code outside the package, run as
@@ -98,7 +171,9 @@ separate things:
   outside the package, so a package that lists any of them is never accepted as signed: the
   signing workflow publishes a single-file executable (`PublishSingleFile`: the signed program,
   license texts and `collector-manifest.json`). A normal multi-file publish needs a pin
-  or `-AllowUntrustedCollector`. Otherwise the package installs only with
+  or `-AllowUntrustedCollector`.
+
+  A package that is neither pinned nor signed installs only with
   `-AllowUntrustedCollector`, for development builds: the installer warns, and the manifest records
   the opt-in and the collector's trust (`untrusted`). A pinned entry in `dependencies.json` whose
   `manifestSha256` is not 64 hexadecimal digits pins nothing: the installer warns, naming the
@@ -350,7 +425,7 @@ account does not count, as above). Otherwise it stops with exit code 6. From a p
   (put back when it fails);
 - nothing is written to or deleted from the package's folder;
 - generated files go to `C:\ProgramData\wintelefluxana\output`, which only administrators can
-  change. Users can read `dashboard.json`, `overview.json`, `case-display.json` and, after an upgrade
+  change. Users can read `dashboard.json`, `canvas.json`, `overview.json`, `case-display.json` and, after an upgrade
   from 1.x, `dashboard-1.x.json` there, because importing one by hand is an upload from a browser that is not elevated. `telegraf.conf` (InfluxDB
   address and user name) and `hardware-profile.json` are for administrators only;
 - a ZIP or `get.ps1` install on that PC is refused before anything is downloaded or changed.
@@ -370,7 +445,14 @@ wildcards, and the path must lie inside the recorded root).
 
 ## Privacy
 
-Telemetry stays in your InfluxDB. It includes the computer name (`host` tag), hardware model
-names, drive serial numbers (in HWiNFO sensor names), the GPU serial and UUID (nvidia-smi) and
-Windows event messages, which can contain user and file names. Use `-Redact` on the profile scripts
-and incident reports before sharing them.
+Telemetry stays in your InfluxDB. It includes:
+
+- the computer name (`host` tag);
+- hardware model names;
+- drive serial numbers (in HWiNFO sensor names);
+- the GPU serial and UUID (nvidia-smi);
+- the names of games and programs that draw frames, when game readings are on;
+- Windows event messages, which can contain user and file names.
+
+Before you share something, use `-Redact` on the profile scripts and incident reports, or make a **Shareable**
+[diagnostics export](tray.md#exporting-diagnostics).

@@ -137,6 +137,18 @@ Describe 'Each check catches what it is for' {
         Edit-Content { param($c) $c.docs += [pscustomobject]@{ path = 'src/install.ps1'; title = 'x' } }
         Get-Problem | Should -Match 'docs: src/install\.ps1 is not an exportable tracked doc'
     }
+    It 'reports a guide that is not in the website''s Documentation section, and one that is listed twice' {
+        Edit-Content { param($c) $c.docs = @($c.docs | Where-Object path -ne 'docs/alerting.md') }
+        Get-Problem | Should -Match 'docs: docs/alerting\.md is not on the website'
+        Edit-Content { param($c) ($c.docs | Where-Object path -eq 'docs/tray.md').PSObject.Properties.Remove('site') }
+        Get-Problem | Should -Match 'docs: docs/tray\.md is not on the website'
+        Edit-Content { param($c) $c.docs += $c.docs[2] }
+        Get-Problem | Should -Match 'docs: docs/installation\.md is listed 2 times'
+    }
+    It 'reports a page of the website that is meant for developers' {
+        Edit-Content { param($c) $c.docs += [pscustomobject]@{ path = 'docs/development.md'; title = 'x'; site = [pscustomobject]@{ group = 'Use'; description = 'x' } } }
+        Get-Problem | Should -Match 'docs/development\.md is both'
+    }
     It 'reports a website link to anything but the docs or this repository' {
         Edit-Content { param($c) $c.roadmap.next[0].text = 'See [the site](/get-started.html#upgrade).' }
         Get-Problem | Should -Match 'roadmap\.next\[0\]: link target /get-started\.html#upgrade is not a doc or this repository'

@@ -302,7 +302,7 @@
       "value": "http://localhost:3000",
       "source": {
         "file": "docs/installation.md",
-        "quote": "| **Grafana 13.4.1** | **http://localhost:3000** (opens the PC dashboard)"
+        "quote": "| **Grafana 13.4.1** | **http://localhost:3000** (opens the Canvas overview)"
       }
     },
     {
@@ -1849,109 +1849,55 @@
     }
   ],
   "docs": [
-    {
-      "path": "README.md",
-      "title": "README"
-    },
-    {
-      "path": "LICENSE",
-      "title": "License"
-    },
-    {
-      "path": "docs/installation.md",
-      "title": "Installation"
-    },
-    {
-      "path": "docs/release-notes-2.1.2.md",
-      "title": "Release notes: 2.1.2"
-    },
-    {
-      "path": "docs/release-notes-2.1.1.md",
-      "title": "Release notes: 2.1.1"
-    },
-    {
-      "path": "docs/release-notes-2.1.0.md",
-      "title": "Release notes: 2.1.0"
-    },
-    {
-      "path": "docs/release-notes-2.0.1.md",
-      "title": "Release notes: 2.0.1"
-    },
-    {
-      "path": "docs/release-notes-2.0.0.md",
-      "title": "Release notes: 2.0.0"
-    },
-    {
-      "path": "docs/features.md",
-      "title": "Full feature list"
-    },
-    {
-      "path": "docs/dashboard.md",
-      "title": "Dashboard guide"
-    },
-    {
-      "path": "docs/canvas-dashboard.md",
-      "title": "Canvas overview"
-    },
-    {
-      "path": "docs/tray.md",
-      "title": "Tray icon"
-    },
-    {
-      "path": "docs/benchmarks.md",
-      "title": "Benchmarks"
-    },
-    {
-      "path": "docs/incidents.md",
-      "title": "Incident reports"
-    },
-    {
-      "path": "docs/annotations.md",
-      "title": "Change tracking"
-    },
-    {
-      "path": "docs/alerting.md",
-      "title": "Alerting"
-    },
-    {
-      "path": "docs/customization.md",
-      "title": "Customization"
-    },
-    {
-      "path": "docs/operations.md",
-      "title": "Operations"
-    },
-    {
-      "path": "docs/security.md",
-      "title": "Security"
-    },
-    {
-      "path": "docs/performance.md",
-      "title": "Performance"
-    },
-    {
-      "path": "docs/troubleshooting.md",
-      "title": "Troubleshooting"
-    },
-    {
-      "path": "docs/roadmap.md",
-      "title": "Roadmap"
-    },
-    {
-      "path": "docs/sensor-mapping.md",
-      "title": "Sensor mapping (1.x to 2.0)"
-    },
-    {
-      "path": "docs/acceptance-checklist.md",
-      "title": "Acceptance checklist"
-    },
-    {
-      "path": "docs/overhead-protocol.md",
-      "title": "Gaming overhead protocol"
-    },
-    {
-      "path": "docs/website-content.md",
-      "title": "Website content contract"
-    }
+    { "path": "README.md", "title": "README" },
+    { "path": "LICENSE", "title": "License" },
+    { "path": "docs/installation.md", "title": "Installation",
+      "site": { "group": "Set up", "description": "Install, upgrade, change or remove WTFA, with every installer option." } },
+    { "path": "docs/sensor-choices.md", "title": "Choosing sensors",
+      "site": { "group": "Set up", "description": "Choose which sensors are collected and which ones the dashboard shows." } },
+    { "path": "docs/operations.md", "title": "Operations",
+      "site": { "group": "Set up", "description": "What happens when the database is away, how to check that it works, and what was tested." } },
+    { "path": "docs/troubleshooting.md", "title": "Troubleshooting",
+      "site": { "group": "Set up", "description": "Find a symptom or message, and what to do about it." } },
+    { "path": "docs/features.md", "title": "Full feature list",
+      "site": { "group": "Use", "description": "Everything WTFA does, and what is optional." } },
+    { "path": "docs/canvas-dashboard.md", "title": "Canvas overview",
+      "site": { "group": "Use", "description": "Your PC as a picture with live readings on its parts." } },
+    { "path": "docs/dashboard.md", "title": "Dashboard guide",
+      "site": { "group": "Use", "description": "What the panels mean, and how to use the dashboard." } },
+    { "path": "docs/tray.md", "title": "Tray icon",
+      "site": { "group": "Use", "description": "Status at a glance, pausing, benchmarks, settings and updates." } },
+    { "path": "docs/customization.md", "title": "Customization",
+      "site": { "group": "Use", "description": "Change panels, labels and limits, or find a sensor for a panel of your own." } },
+    { "path": "docs/benchmarks.md", "title": "Benchmarks",
+      "site": { "group": "Analyze", "description": "Measure a run of a game and compare it with another one." } },
+    { "path": "docs/incidents.md", "title": "Incident reports",
+      "site": { "group": "Analyze", "description": "Put together what happened around a crash or a stutter." } },
+    { "path": "docs/annotations.md", "title": "Change tracking",
+      "site": { "group": "Analyze", "description": "Mark driver updates, hardware changes and notes on the timeline." } },
+    { "path": "docs/alerting.md", "title": "Alerting",
+      "site": { "group": "Analyze", "description": "Get a message when a part runs hot or readings stop." } },
+    { "path": "docs/data-model.md", "title": "Data and queries",
+      "site": { "group": "Reference", "description": "What is stored in InfluxDB, with example queries." } },
+    { "path": "docs/security.md", "title": "Security",
+      "site": { "group": "Reference", "description": "Which rights each part has, where credentials are kept and how downloads are checked." } },
+    { "path": "docs/performance.md", "title": "Performance",
+      "site": { "group": "Reference", "description": "What collecting costs in CPU, memory and storage." } },
+    { "path": "docs/sensor-mapping.md", "title": "Sensor mapping (1.x to 2.0)",
+      "site": { "group": "Reference", "description": "Where each 1.x reading is found in 2.0." } },
+    { "path": "docs/release-notes-2.1.2.md", "title": "Release notes: 2.1.2",
+      "site": { "group": "Releases", "description": "What is new in version 2.1.2." } },
+    { "path": "docs/release-notes-2.1.1.md", "title": "Release notes: 2.1.1",
+      "site": { "group": "Releases", "description": "What is new in version 2.1.1." } },
+    { "path": "docs/release-notes-2.1.0.md", "title": "Release notes: 2.1.0",
+      "site": { "group": "Releases", "description": "What is new in version 2.1.0." } },
+    { "path": "docs/release-notes-2.0.1.md", "title": "Release notes: 2.0.1",
+      "site": { "group": "Releases", "description": "What is new in version 2.0.1." } },
+    { "path": "docs/release-notes-2.0.0.md", "title": "Release notes: 2.0.0",
+      "site": { "group": "Releases", "description": "What is new in version 2.0.0." } },
+    { "path": "docs/roadmap.md", "title": "Roadmap" },
+    { "path": "docs/acceptance-checklist.md", "title": "Acceptance checklist" },
+    { "path": "docs/overhead-protocol.md", "title": "Gaming overhead protocol" },
+    { "path": "docs/website-content.md", "title": "Website content contract" }
   ]
 }
