@@ -124,6 +124,24 @@ class Service(Home):
         self.assertEqual([p for p in self.home.rglob("*") if p.is_file()], [])
         self.assertEqual(collector.remove(), [])
 
+    def test_nothing_is_deleted_when_nobody_knows_whether_it_runs(self):
+        self.configure()
+        self.states["ActiveState"] = ""
+        self.assertRegex(collector.remove()[0], "does not answer, so ltfa-telegraf.service may still be running")
+        self.assertTrue(paths.telegraf_conf().exists())
+        self.calls.clear()
+        collector.stop()
+        self.assertIn(("stop", collector.UNIT), self.calls)
+
+    def test_the_collector_has_to_be_of_this_home(self):
+        self.states["FragmentPath"] = ""
+        collector.check_manager()
+        self.states["FragmentPath"] = f"{paths.user_units_dir() / collector.UNIT}\n"
+        collector.check_manager()
+        self.states["FragmentPath"] = f"/home/else/.config/systemd/user/{collector.UNIT}\n"
+        with self.assertRaisesRegex(CollectorError, "/home/else/.config/systemd/user/ltfa-telegraf.service.*the same HOME"):
+            collector.check_manager()
+
     def test_nothing_is_deleted_while_it_still_runs(self):
         self.configure()
         self.assertEqual(collector.remove(), ["ltfa-telegraf.service is still running"])

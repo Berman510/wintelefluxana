@@ -18,8 +18,8 @@ from pathlib import Path
 from . import collect, paths
 from .settings import Login, Settings, write_file
 
-__all__ = ["UNIT", "CollectorError", "Missing", "Prototype", "telegraf_conf", "unit", "configure", "files", "systemctl", "start", "stop",
-           "state", "pause", "resume", "paused", "hardware", "missing", "wait_for_services", "scan", "remove", "prototype", "test_root"]
+__all__ = ["UNIT", "CollectorError", "Missing", "Prototype", "telegraf_conf", "unit", "configure", "files", "systemctl", "check_manager", "start",
+           "stop", "state", "pause", "resume", "paused", "hardware", "missing", "wait_for_services", "scan", "remove", "prototype", "test_root"]
 
 UNIT = "ltfa-telegraf.service"
 PYTHON = "/usr/bin/python3"
@@ -198,6 +198,14 @@ def systemctl(*arguments: str, check: bool = True) -> str:
     return done.stdout
 
 
+def check_manager() -> None:
+    """The service manager answers, and the collector that it knows is the one of this home folder."""
+    unit_file = systemctl("show", "--property=FragmentPath", "--value", UNIT).strip()
+    if unit_file and Path(unit_file).parent.resolve() != paths.user_units_dir().resolve():
+        raise CollectorError(f"LTFA of this account is installed with other settings folders: its collector is {unit_file}, and this "
+                             f"run looks in {paths.user_units_dir()}. Run it as you did then, with the same HOME and XDG_CONFIG_HOME.")
+
+
 def state() -> str:
     """active, inactive, failed, activating, ...; '' when the service manager does not answer."""
     return systemctl("show", "--property=ActiveState", "--value", UNIT, check=False).strip()
@@ -216,7 +224,7 @@ def start(restart: bool = False) -> None:
 
 
 def stop() -> None:
-    if state() not in ("inactive", ""):
+    if state() != "inactive":               # '': not known, and systemctl then says why
         systemctl("stop", UNIT)
 
 
@@ -240,8 +248,8 @@ def remove() -> list[str]:
     systemctl("stop", UNIT, check=False)
     systemctl("disable", UNIT, check=False)
     problems = []
-    if state() in ("active", "deactivating"):
-        return [f"{UNIT} is still running"]
+    if (now := state()) not in ("inactive", "failed"):
+        return [f"{UNIT} is still running" if now else f"the service manager does not answer, so {UNIT} may still be running"]
     for path in (*files(), paths.telegraf_env(), paths.user_units_dir() / "default.target.wants" / UNIT):
         try:
             path.unlink(missing_ok=True)

@@ -29,7 +29,7 @@ class SettingsFiles(unittest.TestCase):
 
     def test_what_was_saved_comes_back(self):
         kept = Settings(version="2.2.0", mode=settings.EXISTING, influx_url="http://db:8086", influx_major=2, org="höme", days=0,
-                        dashboards=("Canvas", "AllPCs"), lan=True, link="http://g/d/x")
+                        dashboards=("Canvas", "AllPCs"), lan=True, link="http://g/d/x", accounts=("ltfa_1_write", "ltfa_1_read"))
         secret = Secrets(Login("telegraf", "pa'ss\"wörd\\"), Login(token="made-up"), Login(token="also made-up"))
         pc = Pc("1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e", "deck-oled", "a" * 64, "b" * 64, 1234567890123456789)
         settings.save_settings(kept)

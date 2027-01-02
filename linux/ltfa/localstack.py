@@ -7,7 +7,8 @@ user can open. ltfa-influxdb-port passes 127.0.0.1:<port> on to that file, and i
 Passwords are files of mode 0600 in <data>/secrets and belong to the data beside them: both stay, or both go.
 Before a run changes anything it notes what was there (_remember). A run that fails goes back to that. One that is killed
 leaves the note, and the next run goes on from where it stopped, with the same passwords. Once Grafana has run since, that
-note is no longer the way back: what people did with it would be lost.
+note is no longer the way back: what people did with it would be lost. For the same reason undo() takes back only what this
+process installed. Shortening the history cannot be taken back at all, so it is the last thing that happens (keep_days).
 """
 import base64
 import contextlib
@@ -36,7 +37,7 @@ try:
 except ImportError:      # not Linux: only the tests run here
     fcntl = None
 
-__all__ = ["Stack", "StackError", "install", "finish", "undo", "installed", "start", "stop", "remove", "free_port"]
+__all__ = ["Stack", "StackError", "install", "finish", "undo", "keep_days", "check_drives", "installed", "start", "stop", "remove", "free_port"]
 
 INFLUXDB, GRAFANA = "ltfa-influxdb.service", "ltfa-grafana.service"
 PORT, PORT_PROXY = "ltfa-influxdb-port.socket", "ltfa-influxdb-port.service"
@@ -61,6 +62,7 @@ NO_NETWORK = ("This system cannot give InfluxDB a network of its own, which keep
 # What an upgrade copies first. InfluxDB: the accounts and the list of what is recorded, which itself is too large to copy and
 # the same for every 1.x.
 COPIED = {"influxdb": "meta", "grafana": "data"}
+_undoable = False       # this process did install(undoable=True), and neither finish() nor undo() since
 
 
 class StackError(Exception):
@@ -84,20 +86,24 @@ class Stack:
 # ---------------------------------------------------------------------- public
 
 def install(lan: bool, *, database: str = "pcmetrics", days: int | None = None,
-            progress: Callable[[str, int, int], None] | None = None, undoable: bool = False) -> Stack:
+            progress: Callable[[str, int, int], None] | None = None, undoable: bool = False,
+            made: Callable[[str], None] = lambda database: None) -> Stack:
     """
     Install, repair or upgrade both and start them; lan shares Grafana, never InfluxDB, with the home network.
 
     days of history to keep (0: forever): without it a new database keeps 30, and one that is there stays as it is.
-    progress gets the program's name, the bytes downloaded and all bytes. When this fails, the services and settings from
-    before are back, and the data and its passwords stay for the next run. With undoable the caller calls finish() or undo()
-    later; until then an upgrade can be taken back.
+    progress gets the program's name, the bytes downloaded and all bytes; made the name of a database as soon as it is made,
+    as that stays in any case. When this fails, the services and settings from before are back, and the data and its passwords
+    stay for the next run. With undoable the caller calls finish() or undo() later; until then an upgrade can be taken back.
+    days then counts for a new database only: for one that is there the caller calls keep_days() when everything else has worked.
     """
+    global _undoable
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}", database):
         raise StackError("The name of the database may hold letters, digits, '_', '-' and '.' only.")
     if days is not None and days < 0:
         raise StackError("The days of history cannot be negative.")
     with _locked(), _plain_errors():
+        _undoable = False
         if _read_note().get("done"):                   # never finished: no longer to be taken back once this run has started
             shutil.rmtree(_undo_dir())
         _check_folders()
@@ -110,7 +116,9 @@ def install(lan: bool, *, database: str = "pcmetrics", days: int | None = None,
         unfinished = _remember()
         try:
             with _plain_errors():
-                stack = _build(programs, pins, lan, database, days, unfinished)
+                stack = _build(programs, pins, lan, database, days, unfinished, made)
+                if days is not None and not undoable:
+                    _keep_days(database, days)         # the last thing that can fail
         except BaseException as error:                 # Ctrl+C as well
             try:
                 kept = _go_back()
@@ -122,6 +130,7 @@ def install(lan: bool, *, database: str = "pcmetrics", days: int | None = None,
             raise
         if undoable:
             _mark(done=True)
+            _undoable = True
         else:
             _forget()
         return stack
@@ -129,15 +138,35 @@ def install(lan: bool, *, database: str = "pcmetrics", days: int | None = None,
 
 def finish() -> None:
     """After install(undoable=True): keep the result, and delete the previous programs and the copies for going back."""
+    global _undoable
     with _locked(), _plain_errors():
+        _undoable = False
         _forget()
 
 
-def undo() -> None:
-    """After install(undoable=True): back to the services, settings and programs from before. Recorded data stays."""
+def undo() -> list[Path]:
+    """
+    After install(undoable=True) in this process: back to the services, settings and programs from before. Recorded data stays.
+    Returns where data of a newer version is kept. Does nothing after an install of an earlier process, as people may have used
+    the servers since.
+    """
+    global _undoable
     with _locked(), _plain_errors():
-        if _read_note().get("done"):                   # only what such a run left, not the note of one that was killed
-            _go_back()
+        if not _undoable:
+            return []
+        _stop(*STOP_ORDER)                             # without an answer of the service manager nothing is changed
+        _mark(done=False)                              # cut off from here on, it is a run to be finished, like any other
+        _undoable = False
+        return [place for place in _go_back() if place]
+
+
+def keep_days(database: str, days: int) -> Callable[[], None]:
+    """
+    Change how many days of history a local database keeps (0: all), and return what puts the old length back. InfluxDB deletes
+    what is older for good within the hour: so this comes after everything else that can fail.
+    """
+    with _locked(), _plain_errors():
+        return _keep_days(database, days)
 
 
 def installed() -> bool:
@@ -163,6 +192,8 @@ def remove(data: bool) -> None:
 
     Goes on when a part is gone already, and says at the end what could not be removed.
     """
+    if data:
+        check_drives()
     with _locked():
         try:
             _systemctl("show", "--property=Version")    # without an answer nobody can tell what runs
@@ -197,6 +228,14 @@ def remove(data: bool) -> None:
             raise StackError("Could not remove everything: " + "; ".join(problems))
 
 
+def check_drives() -> None:
+    """Whether recorded data could be deleted: a folder on a drive that is not connected would stay, with its passwords."""
+    for name in DATA_NAMES:
+        if _data(name).is_symlink() and not _data(name).exists():
+            raise StackError(f"What was recorded is in {os.readlink(_data(name))}, which is not there now. Connect the drive and run this "
+                             f"again, or delete {_data(name)} to leave it on the drive. Nothing was deleted.")
+
+
 def free_port(first: int, preferred: int = 0) -> int:
     """preferred when nothing listens there, else the first such port from first on."""
     taken = set(_listeners().values())
@@ -209,7 +248,7 @@ def free_port(first: int, preferred: int = 0) -> int:
 # ---------------------------------------------------------------------- the steps of install
 
 def _build(programs: dict[str, Path], pins: dict[str, downloads.Pin], lan: bool, database: str, days: int | None,
-           unfinished: bool) -> Stack:
+           unfinished: bool, made: Callable[[str], None]) -> Stack:
     paths.private_dir(paths.config_dir())
     influx, login = _data("influxdb"), {}
     _prepare("influxdb", pins["influxdb"].version)
@@ -235,7 +274,7 @@ def _build(programs: dict[str, Path], pins: dict[str, downloads.Pin], lan: bool,
         except StackError:
             raise StackError(f"Another program took port {port} just now. Run this again to use the next free one.") from None
     influx_url = f"http://127.0.0.1:{port}"
-    _database(Influx(influx_url, ADMIN, login[ADMIN]), database, days, login)
+    _database(Influx(influx_url, ADMIN, login[ADMIN]), database, days, login, made)
     Influx(influx_url, WRITER, login[WRITER]).query(database, "SHOW MEASUREMENTS LIMIT 1")
 
     grafana = _data("grafana")
@@ -306,19 +345,49 @@ def _first_admin(password: str) -> None:
                      "from a backup, or remove the local servers with their data and install them again.")
 
 
-def _database(admin: Influx, database: str, days: int | None, login: dict[str, str]) -> None:
-    keep = DAYS if days is None else days
+def _database(admin: Influx, database: str, days: int | None, login: dict[str, str], made: Callable[[str], None]) -> None:
+    """The database and the accounts' rights on it. One that is there keeps its history as it is."""
     if database not in admin.databases():
         _save_state("influxdb", making=database)
-        admin.create_database(database, keep)
-    if days is not None or _read_state("influxdb").get("making") == database:      # asked for, or a killed run left it unset
-        duration = f"{keep}d SHARD DURATION 1d" if keep else "INF SHARD DURATION 7d"
-        admin.query("", f'ALTER RETENTION POLICY "autogen" ON {quote_ident(database)} DURATION {duration} DEFAULT')
+        admin.create_database(database, DAYS if days is None else days)
+        made(database)
+    if _read_state("influxdb").get("making") == database:      # made now, or by a killed run that left its history unset
+        _set_history(admin, database, *_history(DAYS if days is None else days))
     admin.create_user(WRITER, login[WRITER], database, "all", reset=True)
     if admin.create_user(READER, login[READER], database, "read", reset=True).right != "read":
         admin.query("", f"REVOKE ALL ON {quote_ident(database)} FROM {quote_ident(READER)}")
         admin.query("", f"GRANT READ ON {quote_ident(database)} TO {quote_ident(READER)}")
     _save_state("influxdb", making="")
+
+
+def _history(days: int) -> tuple[str, str]:
+    """How long data is kept, and how much of it is in one file group, which is deleted as a whole."""
+    return (f"{days}d", "1d") if days else ("INF", "7d")
+
+
+def _set_history(admin: Influx, database: str, duration: str, group: str) -> None:
+    admin.query("", f'ALTER RETENTION POLICY "autogen" ON {quote_ident(database)} DURATION {duration} SHARD DURATION {group} DEFAULT')
+
+
+def _keep_days(database: str, days: int) -> Callable[[], None]:
+    url = f"http://127.0.0.1:{_read_state('influxdb').get('port')}"
+    admin = Influx(url, ADMIN, _read_secret(_data("influxdb") / "secrets" / ADMIN))
+    was = next((row for row in admin.query("", f"SHOW RETENTION POLICIES ON {quote_ident(database)}") if row.get("name") == "autogen"), None)
+    if not was:
+        raise StackError(f"The database {database} has no retention policy 'autogen', so its days of history cannot be changed.")
+    if was["duration"] == f"{days * 24}h0m0s" or (not days and was["duration"] == "0s"):
+        return lambda: None
+
+    def back() -> None:
+        with _plain_errors():
+            _set_history(admin, database, "INF" if was["duration"] == "0s" else was["duration"], was["shardGroupDuration"])
+    try:
+        _set_history(admin, database, *_history(days))
+    except BaseException:
+        with contextlib.suppress(StackError):          # the answer may be lost, and not the request
+            back()
+        raise
+    return back
 
 
 def _grafana_token(url: str, folder: Path, password: str) -> str:

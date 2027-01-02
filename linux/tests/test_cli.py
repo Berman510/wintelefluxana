@@ -2,6 +2,9 @@
 import contextlib
 import io
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -125,6 +128,43 @@ class Cli(unittest.TestCase):
             self.run.side_effect = error
             code, _, err = self.ltfa("setup")
             self.assertEqual(code, want)
+
+    @unittest.skipUnless(os.name == "posix", "closed pipes and signals as Linux has them")
+    def test_a_closed_terminal_stops_neither_setup_nor_the_way_back(self):
+        """A process of its own, as the output of this one goes to the tests: nobody reads its output, and two signals come."""
+        script = """
+import os, signal, sys
+from ltfa import cli, setup
+from ltfa.settings import Settings
+def run(choices, report, ask=None):
+    for step in setup.STEPS:
+        report(setup.Step(step, "x", "running", "half"))
+        report(setup.Step(step, "x", "done"))
+    if sys.argv[1] == "signals":
+        try:
+            os.kill(os.getpid(), signal.SIGHUP)
+        except KeyboardInterrupt:
+            os.kill(os.getpid(), signal.SIGHUP)
+            os.kill(os.getpid(), signal.SIGINT)
+            report(setup.Step("check", "x", "undone", "back"))
+            os.write(3, b"went back")
+            raise
+    os.write(3, b"ran to its end")
+    return setup.Result(Settings(), "deck", "")
+setup.run, setup.installed = run, lambda: True
+sys.exit(cli.main(["setup"]))
+"""
+        for what, want, said in (("output", 0, b"ran to its end"), ("signals", 130, b"went back")):
+            with self.subTest(what):
+                seen, tell = os.pipe()
+                nobody, out = os.pipe()
+                os.close(nobody)
+                done = subprocess.run(["sh", "-c", f'exec "$0" -B -c "$1" {what} 3>&{tell}', sys.executable, script], stdin=subprocess.DEVNULL, stdout=out,
+                                      stderr=out, pass_fds=[tell], cwd=Path(cli.__file__).parents[1], timeout=30)
+                os.close(tell)
+                os.close(out)
+                with os.fdopen(seen, "rb") as file:
+                    self.assertEqual((file.read(), done.returncode), (said, want))
 
     def test_status(self):
         got = {"state": "working", "problems": [], "version": "1", "mode": LOCAL, "pc": "deck", "collector": "active", "system_services": {"version": None, "states": {}},

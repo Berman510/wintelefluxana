@@ -367,7 +367,17 @@ def again(stack: localstack.Stack) -> None:
     durations = [r["duration"] for r in admin(stack).query("", f'SHOW RETENTION POLICIES ON "{stack.database}"')]
     check("other days of history when asked", durations == ["168h0m0s"], durations)
     localstack.install(False)
-    check("kept after that", [r["duration"] for r in admin(stack).query("", f'SHOW RETENTION POLICIES ON "{stack.database}"')] == durations)
+
+    def history() -> list[str]:
+        return [r["duration"] for r in admin(stack).query("", f'SHOW RETENTION POLICIES ON "{stack.database}"')]
+    check("kept after that", history() == durations)
+    localstack.install(False, days=1, undoable=True)
+    check("an install that can be taken back leaves it to its caller", history() == durations)
+    back = localstack.keep_days(stack.database, 1)
+    shorter = history()
+    back()
+    check("who can shorten it, and take that back", (shorter, history()) == (["24h0m0s"], durations), shorter)
+    localstack.finish()
 
 
 def crash(stack: localstack.Stack) -> None:
@@ -528,6 +538,9 @@ def upgrade(work: Path, programs: Path) -> None:
     downloads.PINS_FILE = real
     new = localstack.install(False, undoable=True)
     check("upgraded, with the same logins, data and dashboards", same_logins(new, old) and works(new, after))
+    other = subprocess.run([sys.executable, "-B", "-c", f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parent.parent)!r}); "
+                            "from ltfa import localstack; print(localstack.undo())"], capture_output=True, text=True)
+    check("another process takes nothing of it back", other.stdout.strip() == "[]" and works(new, after), other.stderr[-300:])
     localstack.undo()
     check("taken back", until(lambda: answers(old), 90) and works(old, before))
 

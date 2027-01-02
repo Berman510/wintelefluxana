@@ -264,8 +264,12 @@ class FakeInflux:
 
     def query(self, db: str, statement: str) -> list[dict]:
         self.world.happened(statement)
+        if statement.startswith("SHOW RETENTION"):
+            days = self.world.databases[re.search(r'ON "(.*?)"', statement)[1]]
+            return [{"name": "autogen", "duration": f"{days * 24}h0m0s" if days else "0s", "shardGroupDuration": "24h0m0s" if days else "168h0m0s"}]
         if "ALTER RETENTION" in statement:
-            self.world.databases[re.search(r'ON "(.*?)"', statement)[1]] = int((re.search(r"DURATION (\d+)d SH", statement) or [0, 0])[1])
+            self.world.databases[re.search(r'ON "(.*?)"', statement)[1]] = \
+                int((re.search(r"DURATION (\d+)d SH", statement) or [0, 0])[1]) or int((re.search(r"DURATION (\d+)h0m0s", statement) or [0, 0])[1]) // 24
         return []
 
 
@@ -535,6 +539,22 @@ class Install(Home):
         localstack.undo()
         self.assertEqual((self.units(), self.database().read_text()), (now, "weeks of work"))
 
+    def test_undo_takes_back_nothing_of_another_process(self):
+        """A setup that was killed after its install had returned, weeks of work, and one that fails before it gets to the install."""
+        self.installed_old()
+        localstack.install(False, undoable=True)
+        now = self.units()
+        self.database().write_text("weeks of work")
+        with mock.patch.object(localstack, "_undoable", False, create=True):        # as in a new process
+            self.assertFalse(localstack.undo())
+        self.assertEqual((self.units(), self.database().read_text(), localstack._read_state("grafana")["version"]), (now, "weeks of work", "13.4.1"))
+
+    def test_undo_says_where_the_newer_data_is_kept(self):
+        self.installed_old()
+        localstack.install(False, undoable=True)
+        self.assertEqual(localstack.undo(), [paths.grafana_data_dir() / "data.newer/1"])
+        self.assertEqual(self.database().read_text(), "made by 13.3.2")
+
     def test_undo_takes_back_nothing_of_a_killed_run(self):
         self.installed_old()
         self.kill_at("datasource")
@@ -669,6 +689,53 @@ class Install(Home):
         self.assertEqual(self.world.databases["pcmetrics"], 365)
         localstack.install(False, days=0)
         self.assertEqual(self.world.databases["pcmetrics"], 0)
+
+    def test_a_shorter_history_is_the_last_thing_that_happens(self):
+        """InfluxDB deletes what is older within the hour: a run that fails must not have asked for it."""
+        localstack.install(False, days=365)
+        self.world.step, begun = 0, len(self.world.calls)
+        localstack.install(False, days=7)
+        steps = self.world.step
+        self.assertIn("ALTER RETENTION", self.world.calls[-1])
+        localstack.install(False, days=365)
+        for step in range(1, steps + 1):
+            with self.subTest(step=step, what=self.world.calls[begun:][step - 1]):
+                self.world.step, self.world.fail_at = 0, step
+                with self.assertRaises(StackError):
+                    localstack.install(False, days=7)
+                self.world.fail_at = 0
+                self.assertEqual(self.world.databases, {"pcmetrics": 365})
+
+    def test_an_install_that_can_be_undone_leaves_the_history_to_its_caller(self):
+        localstack.install(False, days=365)
+        for days in (7, 0):
+            localstack.install(False, days=days, undoable=True, made=self.fail)
+            self.assertEqual(self.world.databases, {"pcmetrics": 365})
+            back = localstack.keep_days("pcmetrics", days)
+            self.assertEqual(self.world.databases, {"pcmetrics": days})
+            back()
+            self.assertEqual(self.world.databases, {"pcmetrics": 365})
+        self.world.calls.clear()
+        localstack.keep_days("pcmetrics", 365)()
+        self.assertFalse([c for c in self.world.calls if "ALTER" in c])
+        made = []
+        localstack.install(False, database="new", days=7, undoable=True, made=made.append)
+        self.assertEqual(made, ["new"])
+        self.assertEqual(self.world.databases, {"pcmetrics": 365, "new": 7})
+
+    def test_data_on_a_drive_that_is_not_there_is_not_taken_for_deleted(self):
+        card = self.home / "sd card"
+        card.mkdir()
+        paths.data_dir().mkdir(parents=True)
+        paths.influxdb_data_dir().symlink_to(card)
+        localstack.install(False)
+        before = self.units(), self.tools()
+        card.rename(self.home / "away")
+        with self.assertRaisesRegex(StackError, "sd card, which is not there now.*Nothing was deleted"):
+            localstack.remove(True)
+        self.assertEqual((self.units(), self.tools(), self.world.active), (*before, {INFLUXDB, PORT, GRAFANA}))
+        localstack.remove(False)
+        self.assertEqual((self.units(), paths.influxdb_data_dir().is_symlink()), ({}, True))
 
     def test_grafanas_account_never_keeps_more_than_reading(self):
         self.world.grants["grafana"] = "all"

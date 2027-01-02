@@ -1,8 +1,8 @@
 """What an install keeps: its settings, its secrets, and which PC it is.
 
 settings.json holds no secret. secrets.json and pc.json have mode 0600. pc.json (the PC ID of docs/data-model.md and the name
-that belongs to it) lies with the data, not with the settings: it stays at an uninstall that keeps the data and after a setup
-that failed, so that the next setup knows this PC by it.
+that belongs to it) lies with the data, not with the settings: it stays at an uninstall that keeps the data and after a first
+setup that failed, so that the next setup knows this PC by it.
 """
 import contextlib
 import json
@@ -13,8 +13,8 @@ from pathlib import Path
 
 from . import paths
 
-__all__ = ["Login", "Settings", "Secrets", "Pc", "SettingsError", "load_settings", "load_secrets", "load_pc", "save_settings",
-           "save_secrets", "save_pc", "pc_file", "write_file", "LOCAL", "EXISTING"]
+__all__ = ["Login", "Settings", "Secrets", "Pc", "SettingsError", "load_settings", "load_secrets", "load_pc", "read_settings",
+           "read_pc", "save_settings", "save_secrets", "save_pc", "pc_file", "write_file", "LOCAL", "EXISTING"]
 
 LOCAL, EXISTING = "local", "existing"
 SCHEMA = 1
@@ -51,6 +51,7 @@ class Settings:
     datasource_uid: str = ""
     system_services: bool = True                        # False: someone chose to go without the part that runs as root
     link: str = ""                                      # the dashboard to open first
+    accounts: tuple[str, ...] = ()                      # those that setup made for this PC in an InfluxDB that was there
 
 
 @dataclass(frozen=True)
@@ -122,17 +123,20 @@ def _save(path: Path, data: dict) -> None:
 
 def load_settings() -> Settings | None:
     """The settings of the install, None when there is none. Raises SettingsError for a file that cannot be used."""
+    data = _read(paths.settings_file())
+    return None if data is None else read_settings(data)
+
+
+def read_settings(data: dict) -> Settings:
     path = paths.settings_file()
-    data = _read(path)
-    if data is None:
-        return None
     values = _known(Settings, data)
-    if not isinstance(values.get("dashboards", []), list):
-        raise SettingsError(f"{path} is damaged. Delete it and run setup again.")
-    if "dashboards" in values:
-        values["dashboards"] = tuple(str(name) for name in values["dashboards"])
+    for name in ("dashboards", "accounts"):
+        if not isinstance(values.get(name, []), list):
+            raise SettingsError(f"{path} is damaged. Delete it and run setup again.")
+        if name in values:
+            values[name] = tuple(str(one) for one in values[name])
     made = Settings(**values)
-    wrong = [f.name for f in fields(Settings) if f.name not in ("days", "dashboards")
+    wrong = [f.name for f in fields(Settings) if f.name not in ("days", "dashboards", "accounts")
              and type(getattr(made, f.name)) is not type(f.default)]
     if wrong or made.mode not in (LOCAL, EXISTING) or type(made.days) not in (int, type(None)):
         raise SettingsError(f"{path} is damaged ({', '.join(wrong) or 'mode or days'}). Delete it and run setup again.")
@@ -162,9 +166,15 @@ def save_secrets(secrets: Secrets) -> None:
 def load_pc() -> Pc | None:
     """Which PC this is, None when it was never registered from here. A damaged file counts as none: setup then asks."""
     try:
-        data = _read(pc_file())
+        return read_pc(_read(pc_file()))
+    except SettingsError:
+        return None
+
+
+def read_pc(data: dict | None) -> Pc | None:
+    try:
         pc = Pc(**_known(Pc, data)) if data else None
-    except (SettingsError, TypeError):
+    except TypeError:
         return None
     good = pc and all(isinstance(v, str) for v in (pc.id, pc.name, pc.mark, pc.key)) and type(pc.created) is int and pc.id and pc.name
     return pc if good else None

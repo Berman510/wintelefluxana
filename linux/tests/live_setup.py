@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Live check of ltfa setup, status, rescan, pause, resume and uninstall, with the real servers, Telegraf, PowerShell and units.
 
-    python3 linux/tests/live_setup.py --programs DIR PART...      (parts: drive, versions, local, existing, failures, cut; each can run beside the others)
+    python3 linux/tests/live_setup.py --programs DIR PART...      (parts: drive, versions, local, existing, failures, back, moves, cut; each can run beside the others)
 
 Each made-up PC is a new folder in /tmp: home folder, settings, and a user service manager of its own, so nothing of the account
 it runs under is touched. Everything is stopped and deleted at the end. Two things are stand-ins: the PC's sensors (a made-up
@@ -11,6 +11,7 @@ publishes its values while the collector runs). Downloads 630 MB when --programs
 import argparse
 import json
 import os
+import pty
 import re
 import shutil
 import signal
@@ -32,24 +33,30 @@ PASSWORD = "made up for a test"
 def driver(tree: str, arguments: list[str]) -> int:
     """LTFA_LIVE: a folder with root.json (the stand-in's version), LTFA_FAIL: a step that fails after its work, LTFA_HANG: one that stays."""
     sys.path.insert(0, tree)
+    import hashlib
+
     from ltfa import cli, rootpart, setup
     kept = Path(os.environ["LTFA_LIVE"]) / "root.json"
 
     def version() -> str | None:
         return json.loads(kept.read_text()) if kept.exists() else None
 
-    def install(package: Path, sha256: str) -> None:
-        import hashlib
+    def marks(keys: list[str]) -> list[str]:
+        return [hashlib.sha256(f"made up {key}".encode()).hexdigest() for key in keys]
+
+    def install(package: Path, sha256: str, keys: list[str] = ()) -> list[str]:
         if hashlib.sha256(package.read_bytes()).hexdigest() != sha256:
             raise rootpart.RootPartError("changed", "The package does not match its checksum.")
         with tarfile.open(package) as tar:
             assert all(m.name.split("/")[0] == "root" and (m.isfile() or m.isdir()) for m in tar.getmembers())
             kept.write_text(json.dumps(tar.extractfile("root/VERSION").read().decode().strip()))
         print("(stand-in: password asked)", flush=True)
+        return marks(keys)
 
-    def update(number: str) -> None:
+    def update(number: str, keys: list[str] = ()) -> list[str]:
         kept.write_text(json.dumps(number))
         print("(stand-in: password asked)", flush=True)
+        return marks(keys)
 
     rootpart.installed_version, rootpart.install_root_part, rootpart.update_root_part = version, install, update
     rootpart.remove_root_part = lambda: kept.unlink(missing_ok=True)
@@ -75,7 +82,7 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--driver"]:
 
 sys.path.insert(0, str(LINUX))
 sys.dont_write_bytecode = True
-from ltfa import downloads  # noqa: E402
+from ltfa import downloads, setup  # noqa: E402
 from ltfa.grafana import Grafana  # noqa: E402
 from ltfa.influx import Influx, InfluxError  # noqa: E402
 from tests import fake_system  # noqa: E402
@@ -213,6 +220,8 @@ def local(work: Path, programs: Path) -> None:
     s, secrets, me = pc.json("settings"), pc.json("secrets"), pc.json("pc")
     check("the PC has its system's name", me["name"] == host)
     check("its key for hardware marks is in the database", bool(me["key"]))
+    check("and its mark under that key, which root made, with the registration", len(me["mark"]) == 64 and [r["hardware"] for r in Influx(
+        s["influx_url"], secrets["influx_read"]["user"], secrets["influx_read"]["password"]).query(s["database"], "SELECT last(hardware) AS hardware FROM wtf_pc")] == [me["mark"]])
     got = values(pc, host)
     check("sensors arrive, also those of the system services", {"cpu_package_power", "board_fan_speed", "gpu_power"} <= {r["reading"] for r in got}, len(got))
     write, read = (Influx(s["influx_url"], secrets[k]["user"], secrets[k]["password"]) for k in ("influx_write", "influx_read"))
@@ -268,6 +277,7 @@ def local(work: Path, programs: Path) -> None:
     check("everything is as it was", now == was, [n for n in was.keys() | now.keys() if was.get(n) != now.get(n)][:9] or "")
     check("and runs", all(pc.active(u) for u in ("ltfa-telegraf.service", "ltfa-influxdb.service", "ltfa-grafana.service")))
     pc.ltfa("setup", "--yes", tree=newer, want=0)
+    check("with a mark again after an update of the root part", len(pc.json("pc")["mark"]) == 64)
     check("the new version is the only one", [p.name for p in (pc.data / "app").iterdir() if not p.is_symlink()] == ["9.9.9"])
     check("Telegraf runs the new program", "9.9.9" in (pc.config / "telegraf.conf").read_text())
     _, text = pc.ltfa("setup", "--yes", want=1)
@@ -387,9 +397,6 @@ def existing(work: Path, programs: Path) -> None:
     check("uninstall works without it", not list(one.home.rglob("ltfa-*.service")), text.strip().splitlines()[-2:])
 
 
-STEPS = ("check", "download", "program", "servers", "services", "pc", "collector", "scan", "dashboards", "publish", "verify")
-
-
 def failures(work: Path, programs: Path) -> None:
     server, pc, alone = (MadeUpPc(work, n, programs) for n in ("server", "pc", "alone"))
     for one in (server, pc, alone):
@@ -403,7 +410,7 @@ def failures(work: Path, programs: Path) -> None:
     root = Influx(s["influx_url"], "ltfa_admin", admin.read_text().strip())
     users = len(root.query("", "SHOW USERS"))
     part("Each step failing, in a first install with existing servers")
-    for step in STEPS:
+    for step in setup.STEPS:
         code, text = pc.ltfa("setup", *there, LTFA_FAIL=step)
         left = {n for n in pc.files() if not n.endswith("pc.json")}
         check(f"{step}: undone", code == 1 and not left and not pc.active("ltfa-telegraf.service") and f"made up: {step} failed." in text
@@ -450,7 +457,7 @@ def cut(work: Path, programs: Path) -> None:
             print("  (the port was taken by another part: again)", flush=True)
 
     part("Killed in the middle, and run again")
-    for step in ("program", "servers", "collector"):
+    for step in ("program", "servers", "pc"):
         p = hanging(pc, step)
         p.kill()
         p.wait()
@@ -462,6 +469,15 @@ def cut(work: Path, programs: Path) -> None:
     p = hanging(pc, "scan")
     p.kill()
     p.wait()
+    time.sleep(45)              # the collector goes on by itself
+    was = pc.files()
+    code, text = pc.ltfa("setup", "--local", "--yes", "--share-grafana", LTFA_FAIL="verify")
+    now = pc.files()
+    changed = [n for n in was.keys() | now.keys() if was.get(n) != now.get(n) and "undo" not in n and ".setup-" not in n]   # not the notes of the killed run
+    check("killed when it recorded already: a failure after that leaves it working", code == 1 and not changed and all(pc.active(u) for u in UNITS)
+          and len(values(pc, os.uname().nodename)) > 20, changed or text.strip().splitlines()[-1][:300])
+    code, text = pc.ltfa("status")
+    check("and status still says so", code == 1 and "cut off" in text)
     pc.ltfa("setup", "--yes", want=0)
     check("and the next run finishes", not (pc.data / "setup-undo.json").exists() and not list(pc.data.glob(".setup-*")))
     pc.ltfa("status", want=0)
@@ -475,6 +491,163 @@ def cut(work: Path, programs: Path) -> None:
         text = p.communicate(timeout=60)[0]
         left = {n for n in other.files() if not n.endswith("pc.json")}
         check(f"{number.name}: undone", p.returncode == 130 and not left and not other.active("ltfa-grafana.service"), left or text.strip().splitlines()[-1])
+    ours, theirs = pty.openpty()
+    p = subprocess.Popen(["setsid", "--ctty", sys.executable, "-B", __file__, "--driver", LINUX, "setup", "--local", "--yes"],
+                         env=other.env | {"LTFA_HANG": "collector"}, stdin=theirs, stdout=theirs, stderr=theirs)
+    os.close(theirs)
+    text = ""
+    while "hanging in collector" not in text and p.poll() is None:
+        try:
+            text += os.read(ours, 4096).decode(errors="replace")
+        except OSError:
+            break
+    os.close(ours)              # the window is closed: a signal comes, and nothing can be written any more
+    code = p.wait(90)
+    left = {n for n in other.files() if not n.endswith("pc.json")}
+    check("a terminal window that was closed: undone", "hanging" in text and code == 130 and not left and not any(other.active(u) for u in UNITS), left or code)
+
+
+UNITS = ("ltfa-telegraf.service", "ltfa-influxdb.service", "ltfa-grafana.service")
+
+
+def picture(pc: MadeUpPc, root: Influx | None, board: Grafana | None) -> dict[str, object]:
+    """Everything that setup can change on a PC and on its servers, but for the recorded values and when a registration was written."""
+    found = {"files": pc.files(), "units": {u: (pc.active(u), pc.systemctl("is-enabled", u)) for u in (*UNITS, "ltfa-influxdb-port.socket")},
+             "data folder": os.path.lexists(pc.data / "influxdb") and str((pc.data / "influxdb").resolve())}
+    if root:
+        databases = sorted(r["name"] for r in root.query("", "SHOW DATABASES"))
+        found |= {"accounts": sorted(r["user"] for r in root.query("", "SHOW USERS")), "databases": databases,
+                  "history": {d: [(r["name"], r["duration"]) for r in root.query("", f'SHOW RETENTION POLICIES ON "{d}"')] for d in databases},
+                  "PCs": {d: {(r["host"], r["id"]) for r in root.query(d, 'SELECT last("id") AS "id" FROM "wtf_pc" GROUP BY "host"')} for d in databases if d != "_internal"}}
+    if board:
+        # It was started again a moment ago: until it is ready it answers with an error.
+        check("(Grafana answers)", live.until(lambda: isinstance(board._api("GET", "api/search?type=dash-db").json(), list), 60))
+        uids = sorted(d["uid"] for d in board._api("GET", "api/search?type=dash-db").json())
+        found |= {"datasources": {d["name"]: (d["uid"], d["url"], d["user"], d["jsonData"]) for d in board._api("GET", "api/datasources").json()},
+                  "folders": sorted(d["title"] for d in board._api("GET", "api/folders").json()),
+                  "dashboards": {u: {k: v for k, v in board._api("GET", f"api/dashboards/uid/{u}").json()["dashboard"].items() if k != "version"} for u in uids}}
+    return found
+
+
+def same(what: str, was: dict[str, object], now: dict[str, object], but: tuple[str, ...] = ()) -> None:
+    """but: what setup said that it leaves, as keys of the picture, with a name in it or without."""
+    other = {}
+    for key, old in was.items():
+        new = now[key]
+        if isinstance(old, dict):
+            other |= {f"{key}: {k}": (str(old.get(k))[:200], str(new.get(k))[:200]) for k in old.keys() | new.keys() if old.get(k) != new.get(k)}
+        elif old != new:
+            other[key] = (old, new)
+    other = {k: v for k, v in other.items() if k not in but}
+    check(f"{what}: everything is as it was", not other, other or "")
+
+
+def back(work: Path, programs: Path) -> None:
+    """An install that is there, and a setup that changes it and fails: everything is as it was, on the servers too."""
+    pc, host = MadeUpPc(work, "pc", programs), os.uname().nodename
+    pc.start()
+    pc.ltfa("setup", "--local", "--yes", "--days", "0", want=0)
+    s = pc.json("settings")
+    root = Influx(s["influx_url"], "ltfa_admin", (pc.data / "influxdb/secrets/ltfa_admin").read_text().strip())
+    board = Grafana(s["grafana_url"], pc.json("secrets")["grafana"]["token"])
+    yesterday = time.time_ns() - 86400 * 10**9
+    root.write("pcmetrics", f'wtf_pc,host=older id="1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e",platform="linux",os_name="older",hardware="",model="x; y",version="1" {yesterday}\n'
+                            f"wtf_sensor,host=older,component=cpu,sensor=s,reading=r,unit=percent,source=kernel value=1 {yesterday}\n"
+                            f"wtf_sensor,host=older,component=cpu,sensor=s,reading=r,unit=percent,source=kernel value=1 {yesterday - 200 * 86400 * 10**9}")
+
+    def old_values() -> list[dict]:         # without what this PC records as older, while it continues that one
+        return root.query("pcmetrics", f"SELECT value FROM wtf_sensor WHERE host = 'older' AND time <= {yesterday}")
+    was, recorded = picture(pc, root, board), old_values()
+    part("A change that fails")
+    for step, choices, left in (("commit", ("--days", "1"), ()), ("commit", ("--days", "1", "--continue-pc", "older"), ()),
+                                ("commit", ("--pc-name", "other-name"), ("PCs: pcmetrics", "folders")), ("publish", ("--dashboards", "AllPCs,Phone"), ()),
+                                ("servers", ("--database", "games"), ("databases", "history: games", "PCs: games")), ("verify", ("--share-grafana",), ())):
+        code, text = pc.ltfa("setup", "--yes", *choices, LTFA_FAIL=step)
+        name = f"{' '.join(choices)}, {step} fails"
+        check(f"{name}: undone", code == 1 and "is back" in text, text.strip().splitlines()[-3:])
+        now = picture(pc, root, board)
+        same(name, was, now, left)
+        if "--pc-name" in choices:
+            check("the name that stays is named, and the one from before counts", "other-name" in text and was["PCs"]["pcmetrics"] <= now["PCs"]["pcmetrics"])
+        if "games" in choices:
+            check("the new database is named", "the new database games" in text)
+        was = now
+    check("nothing that was recorded is gone", old_values() == recorded and len(recorded) == 2, (recorded, old_values()))
+    time.sleep(12)
+    pc.ltfa("status", want=0)
+
+    part("A paused install, and a change that fails")
+    pc.ltfa("pause", want=0)
+    was = picture(pc, None, None)
+    for step in ("servers", "verify"):
+        pc.ltfa("setup", "--yes", "--share-grafana", want=1, LTFA_FAIL=step)
+        same(f"{step} fails", was, picture(pc, None, None))
+    pc.ltfa("status", want=3)
+    pc.ltfa("resume", want=0)
+
+    part("A value from a clock that was ahead")
+    root.write("pcmetrics", f"wtf_collector_health,host={host} readings=1i {time.time_ns() + 90 * 86400 * 10**9}")
+    time.sleep(25)
+    pc.ltfa("status", want=0)
+    pc.ltfa("setup", "--yes", want=0)
+
+    part("An uninstall that cannot stop the collector")
+    was = picture(pc, root, board)
+    for what, env in (("no service manager", {"XDG_RUNTIME_DIR": str(pc.work / "nobody")}),
+                      ("another home", {"HOME": str(pc.work), "XDG_CONFIG_HOME": "", "XDG_DATA_HOME": "", "XDG_STATE_HOME": ""})):
+        code, text = pc.ltfa("uninstall", "--remove-data", "--yes", **env)
+        check(f"{what}: refused", code == 1 and "Nothing was deleted" in text, text.strip()[-300:])
+        same(what, was, picture(pc, root, board))
+
+
+def moves(work: Path, programs: Path) -> None:
+    """An install with servers that are there, which moves to another database."""
+    server, pc = (MadeUpPc(work, n, programs) for n in ("server", "pc"))
+    server.start(), pc.start()
+    server.ltfa("setup", "--local", "--yes", "--pc-name", "server", want=0)
+    s = server.json("settings")
+    admin = secret(server, "admin", (server.data / "influxdb/secrets/ltfa_admin").read_text().strip())
+    token = secret(server, "token", server.json("secrets")["grafana"]["token"])
+    sign = ("--influx-admin-user", "ltfa_admin", "--influx-admin-password-file", admin, "--yes")
+    there = ("--influx-url", s["influx_url"], "--grafana-url", s["grafana_url"], "--grafana-token-file", token, *sign)
+    root, board = Influx(s["influx_url"], "ltfa_admin", admin.read_text().strip()), Grafana(s["grafana_url"], token.read_text().strip())
+    part("A first install that fails, with a new database")
+    was = picture(pc, root, board)
+    _, text = pc.ltfa("setup", *there, "--database", "games", want=1, LTFA_FAIL="publish")
+    now = picture(pc, root, board)
+    name = os.uname().nodename
+    same("publish fails", was, now, ("databases", "history: games", "PCs: games", "folders", "files: .local/share/ltfa/pc.json"))
+    check("what stays is named", all(w in text for w in ("the new database games", f"the name {name} in the database games", f"the folder {name} in Grafana")), text[-500:])
+    pc.ltfa("setup", *there, "--database", "games", want=0)
+    first = pc.json("settings")["accounts"]
+    check("the accounts that it made are noted", len(first) == 2, first)
+
+    part("To another database")
+    was = picture(pc, root, board)
+    pc.ltfa("setup", *sign, "--database", "second", want=1, LTFA_FAIL="commit")
+    same("commit fails", was, picture(pc, root, board), ("databases", "history: second", "PCs: second"))
+    time.sleep(12)
+    pc.ltfa("status", want=0)
+    _, text = pc.ltfa("setup", *sign, "--database", "second", want=0)
+    check("values arrive there", len(values(pc, name)) > 20 and pc.json("settings")["database"] == "second")
+    check("the accounts of before are named", all(a in text for a in first), first)
+    second = pc.json("settings")["accounts"]
+
+    part("Killed when everything was made, and a later setup without the administrator fails")
+    was = picture(pc, root, board)
+    p = pc.begin("setup", *sign, "--database", "third", LTFA_HANG="servers")
+    for line in p.stdout:
+        if "hanging in" in line:
+            break
+    p.kill()
+    p.wait()
+    _, text = pc.ltfa("setup", "--yes", want=1, LTFA_FAIL="pc")
+    now = picture(pc, root, board)
+    new = [a for a in now["accounts"] if a not in was["accounts"]]
+    same("pc fails", was, now, ("accounts", "databases", "history: third", "PCs: third", *(f"datasources: {n}" for n in now["datasources"] if f"the datasource {n} in" in text)))
+    check("the accounts that stay are named", len(new) <= 2 and all(a in text for a in new), new)
+    _, text = pc.ltfa("uninstall", want=0)
+    check("an uninstall names the accounts that stay", all(a in text for a in second), second)
 
 
 # Other InfluxDB versions, with their published SHA-256: in the notes of the GitHub release, and the .sha256 file beside the download.
@@ -535,7 +708,18 @@ def versions(work: Path, programs: Path) -> None:
             pc.start()
             there = ("--influx-url", url, "--influx-admin-token-file", admin, "--grafana-url", grafana, "--grafana-token-file", token,
                      "--database", f"games{major}", *(("--org", "home") if major == 2 else ()), "--yes")
+            def tokens() -> list[str]:
+                if major == 2:
+                    client = Influx(url, token=made, org="home", major=2)
+                    return sorted(a["id"] for a in client._json("GET", "/api/v2/authorizations?org=home")[1]["authorizations"])
+                ask = urllib.request.Request(f"{url}/api/v3/query_sql?db=_internal&format=json&q=SELECT%20name%20FROM%20system.tokens", headers={"Authorization": f"Bearer {made}"})
+                with urllib.request.urlopen(ask, timeout=10) as answer:
+                    return sorted(row["name"] for row in json.load(answer))
+            was = tokens()
+            _, text = pc.ltfa("setup", *there, want=1, LTFA_FAIL="verify")
+            check("a setup that fails deletes the tokens that it made", tokens() == was and was and "InfluxDB account" not in text, (was, tokens()))
             _, text = pc.ltfa("setup", *there, want=0)
+            check("(one that works makes some)", len(tokens()) > len(was))
             print(text)
             secrets, s = pc.json("secrets"), pc.json("settings")
             check("it is known as that version", s["influx_major"] == major)
@@ -580,11 +764,17 @@ def drive(work: Path, programs: Path) -> None:
     check("it stays at an uninstall", (folder / "ltfa-influxdb/meta").is_dir())
     pc.ltfa("setup", "--local", "--yes", want=0)
     check("and is used again", (pc.data / "influxdb").resolve() == folder / "ltfa-influxdb" and len(values(pc, os.uname().nodename, 3600)) > 20)
+    folder.rename(pc.work / "away")
+    was = picture(pc, None, None)
+    code, text = pc.ltfa("uninstall", "--remove-data", "--yes")
+    check("while the drive is away its data is not taken for deleted", code == 1 and "not there now" in text and "Nothing was deleted" in text, text.strip()[-300:])
+    same("the drive is away", was, picture(pc, None, None))
+    (pc.work / "away").rename(folder)
     pc.ltfa("uninstall", "--remove-data", "--yes", want=0)
     check("until the data goes too", not list(folder.iterdir()), [str(p.relative_to(folder)) for p in folder.rglob("*")][:20])
 
 
-PARTS = {"drive": drive, "versions": versions, "local": local, "existing": existing, "failures": failures, "cut": cut}
+PARTS = {"drive": drive, "versions": versions, "local": local, "existing": existing, "failures": failures, "back": back, "moves": moves, "cut": cut}
 
 
 def main() -> int:

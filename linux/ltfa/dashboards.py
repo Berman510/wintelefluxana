@@ -8,11 +8,14 @@ import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
+from . import http as web
 from . import program
-from .grafana import MAIN_FOLDER, MAIN_FOLDER_TITLE, Grafana, dashboard_host
+from .grafana import MAIN_FOLDER, MAIN_FOLDER_TITLE, Grafana, dashboard_host, pc_folder_uid
 
-__all__ = ["KINDS", "TITLES", "DashboardError", "Made", "Published", "generate", "publish", "can_draw"]
+__all__ = ["KINDS", "TITLES", "DashboardError", "Made", "Published", "Before", "generate", "before", "publish",
+           "put_back", "can_draw"]
 
 # In the order in which they are offered first.
 FILES = {"Canvas": "canvas.json", "Full": "dashboard.json", "Phone": "phone.json", "Case": "case-display.json", "AllPCs": "overview.json"}
@@ -35,6 +38,13 @@ class Made:
 class Published:
     link: str                       # the address of the one to open first, '' without one
     actions: dict[str, str]         # kind: created, replaced, copied or kept
+
+
+@dataclass(frozen=True)
+class Before:
+    """What Grafana had before publish(), to go back to."""
+    there: dict[str, dict | None]   # by uid: Grafana's answer, None when there was none
+    no_folders: dict[str, str]      # the folders that were not there: uid and title
 
 
 def can_draw(grafana_version: str) -> bool:
@@ -90,3 +100,46 @@ def publish(grafana: Grafana, files: dict[str, Path], host: str, version: str, p
         # Grafana's path has the part of its own address in it that the root has already.
         link = link or f"{grafana.root}/d/{saved['uid']}"
     return Published(link, actions)
+
+
+def before(grafana: Grafana, files: dict[str, Path], host: str) -> Before:
+    """What is there now under every uid that publish() can write to."""
+    there = {}
+    for path in files.values():
+        uid = str(json.loads(path.read_text(encoding="utf-8-sig")).get("uid") or "")
+        for one in (uid, uid[:36] + "-new") if uid else ():         # the second: beside one that was edited in Grafana
+            answer = grafana._api("GET", f"api/dashboards/uid/{quote(one, safe='')}")
+            if answer.status not in (200, 404):
+                raise grafana._error(f"Reading the dashboard '{one}' failed", answer)
+            there[one] = answer.json() if answer.status == 200 else None
+    folders = {MAIN_FOLDER: MAIN_FOLDER_TITLE, pc_folder_uid(host): host}
+    return Before(there, {uid: title for uid, title in folders.items() if grafana._api("GET", f"api/folders/{uid}").status == 404})
+
+
+def put_back(grafana: Grafana, was: Before) -> list[str]:
+    """
+    After publish(): delete the dashboards that it made, and save the earlier content of those it replaced. Folders stay, as others
+    may use them by now. Returns what is still there of the run, in words.
+    """
+    left = []
+    try:
+        for uid, old in was.there.items():
+            place = f"api/dashboards/uid/{quote(uid, safe='')}"
+            answer = grafana._api("GET", place)
+            now = answer.json() if answer.status == 200 else None
+            if answer.status == 404 and not old or now and old and now["dashboard"].get("version") == old["dashboard"].get("version"):
+                continue
+            if old:
+                dashboard = {k: v for k, v in old["dashboard"].items() if k not in ("id", "version")}
+                folder = (old.get("meta") or {}).get("folderUid")
+                # The message says that it is ours: else the next setup would take it for one that was edited in Grafana.
+                done = grafana._api("POST", "api/dashboards/db", {"dashboard": dashboard, "overwrite": True, "message": "wintelefluxana: put back",
+                                                                  **({"folderUid": folder} if folder else {})})
+            else:
+                done = grafana._api("DELETE", place)
+            if done.status != 200:
+                left.append(f"the new dashboard {uid} in Grafana")
+        left += [f"the folder {title} in Grafana" for uid, title in was.no_folders.items() if grafana._api("GET", f"api/folders/{uid}").status == 200]
+    except web.ClientError:
+        return ["the new dashboards in Grafana"]
+    return left

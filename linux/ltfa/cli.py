@@ -3,6 +3,7 @@ import argparse
 import contextlib
 import getpass
 import json
+import os
 import signal
 import sys
 from collections.abc import Callable, Sequence
@@ -79,6 +80,18 @@ def _parser() -> argparse.ArgumentParser:
 
 # ---------------------------------------------------------------------- what is shown
 
+def _say(text: str = "", end: str = "\n", error: bool = False) -> None:
+    """Show it, when somebody is there: a terminal that was closed, or a pipe that nobody reads, stops nothing."""
+    stream = sys.stderr if error else sys.stdout
+    try:
+        print(text, end=end, file=stream, flush=True)
+    except OSError:
+        with contextlib.suppress(OSError):          # what is left in it goes nowhere, or Python would fail on it at its end
+            nowhere = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(nowhere, stream.fileno())
+            os.close(nowhere)
+
+
 class _Progress:
     """Setup's steps as lines: one when a step is done, and on a terminal a changing one while it runs."""
 
@@ -87,10 +100,10 @@ class _Progress:
 
     def _show(self, text: str, keep: bool) -> None:
         if self.live:
-            print("\r" + text[:110].ljust(self.width), end="\n" if keep else "", flush=True)
+            _say("\r" + text[:110].ljust(self.width), end="\n" if keep else "")
             self.width = 0 if keep else min(len(text), 110)
         else:
-            print(text, flush=True)
+            _say(text)
 
     def __call__(self, step: setup.Step) -> None:
         if step.state == "running":
@@ -107,23 +120,23 @@ class _Progress:
 
     def _line(self, text: str) -> None:
         if self.live and self.width:
-            print("\r" + " " * self.width + "\r", end="")
+            _say("\r" + " " * self.width + "\r", end="")
         self.width = 0
-        print(text, flush=True)
+        _say(text)
 
 
 def _result(result: setup.Result) -> int:
-    print(f"\nThis PC records as {result.pc}.")
+    _say(f"\nThis PC records as {result.pc}.")
     if result.link:
-        print(f"Open the dashboard: {result.link}")
+        _say(f"Open the dashboard: {result.link}")
     if result.missing:
-        print("\nNot measured:")
+        _say("\nNot measured:")
         for m in result.missing:
-            print(f"  - {m.what}: {m.why}")
+            _say(f"  - {m.what}: {m.why}")
     if result.notes:
-        print("\nGood to know:")
+        _say("\nGood to know:")
         for note in result.notes:
-            print(f"  - {note}")
+            _say(f"  - {note}")
     return INCOMPLETE if result.missing else DONE
 
 
@@ -215,30 +228,30 @@ def _choices(o: argparse.Namespace, asks: bool) -> setup.Choices:
 def _setup(o: argparse.Namespace) -> int:
     asks = not o.yes and sys.stdin.isatty()
     choices = _choices(o, asks)
-    print(f"LTFA {program.version()} (beta)", flush=True)
+    _say(f"LTFA {program.version()} (beta)")
     return _result(setup.run(choices, _Progress(), ask=_which_pc if asks else None))
 
 
 def _status(o: argparse.Namespace) -> int:
     got = setup.status()
     if o.json:
-        print(json.dumps(got, indent=2))
+        _say(json.dumps(got, indent=2))
     elif got["state"] == "not installed":
-        print(got["problems"][0])
+        _say(got["problems"][0])
     else:
         newest, services = got["influxdb"]["newest_value_seconds"], got["system_services"]
         where = "on this PC" if got["mode"] == LOCAL else "existing server"
         states = ", ".join(f"{name} {state}" for name, state in services["states"].items())
-        print(f"LTFA {got['version']} (beta): {got['state']}\n"
-              f"  This PC          {got['pc']}\n"
-              f"  Collector        {got['collector'] or 'unknown'}\n"
-              f"  System services  {states or 'not installed'}\n"
-              f"  InfluxDB         {got['influxdb']['url']} ({where}), "
-              f"{got['influxdb']['error'] or ('newest value ' + str(newest) + ' seconds old' if newest is not None else 'no values')}\n"
-              f"  Grafana          {got['grafana']['error'] or got['link'] or got['grafana']['url'] or 'none'}")
+        _say(f"LTFA {got['version']} (beta): {got['state']}\n"
+             f"  This PC          {got['pc']}\n"
+             f"  Collector        {got['collector'] or 'unknown'}\n"
+             f"  System services  {states or 'not installed'}\n"
+             f"  InfluxDB         {got['influxdb']['url']} ({where}), "
+             f"{got['influxdb']['error'] or ('newest value ' + str(newest) + ' seconds old' if newest is not None else 'no values')}\n"
+             f"  Grafana          {got['grafana']['error'] or got['link'] or got['grafana']['url'] or 'none'}")
         for title, lines in (("Problems", got["problems"]), ("Not measured", [f"{m['what']}: {m['why']}" for m in got["missing"]])):
             if lines:
-                print(f"\n{title}:\n" + "\n".join(f"  - {line}" for line in lines))
+                _say(f"\n{title}:\n" + "\n".join(f"  - {line}" for line in lines))
     return {"working": DONE, "paused": INCOMPLETE, "not installed": NOT_INSTALLED}.get(got["state"], FAILED)
 
 
@@ -249,8 +262,8 @@ def _uninstall(o: argparse.Namespace) -> int:
         if not _yes("Delete everything that was recorded on this PC? It cannot be brought back", False):
             return CANCELLED
     for note in setup.uninstall(o.remove_data, _Progress()):
-        print(note)
-    print("LTFA is removed.")
+        _say(note)
+    _say("LTFA is removed.")
     return DONE
 
 
@@ -259,7 +272,7 @@ def _simple(action: Callable[[], None], said: str) -> Callable[[argparse.Namespa
         if not setup.installed():
             return _not_installed()
         action()
-        print(said)
+        _say(said)
         return DONE
     return run
 
@@ -272,7 +285,7 @@ def _rescan(o: argparse.Namespace) -> int:
 
 
 def _not_installed() -> int:
-    print("LTFA is not installed. Run ltfa setup.", file=sys.stderr)
+    _say("LTFA is not installed. Run ltfa setup.", error=True)
     return NOT_INSTALLED
 
 
@@ -280,30 +293,37 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser = _parser()
     options = parser.parse_args(arguments)
     if options.version:
-        print(f"LTFA {program.version()}")
+        _say(f"LTFA {program.version()}")
         return DONE
     if not options.command:
         parser.print_help()
         return USAGE
 
     def interrupted(number: int, frame: object) -> None:
+        # Once is enough: a closed terminal sends SIGHUP twice, its shell as well, and the second must not cut off the way back.
+        for other in numbers:
+            signal.signal(other, signal.SIG_IGN)
         raise KeyboardInterrupt
-    for name in ("SIGTERM", "SIGHUP"):                  # a closed terminal: go back to what was there, as after Ctrl+C
+    numbers = []
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):        # a closed terminal: go back to what was there, as after Ctrl+C
         with contextlib.suppress(AttributeError, ValueError):
-            signal.signal(getattr(signal, name), interrupted)
+            number = getattr(signal, name)
+            if signal.getsignal(number) != signal.SIG_IGN:      # as under nohup, or in the background of a script
+                signal.signal(number, interrupted)
+                numbers.append(number)
     command = {"setup": _setup, "status": _status, "rescan": _rescan, "uninstall": _uninstall, "pause": _simple(setup.pause, "Recording is paused."),
                "resume": _simple(setup.resume, "Recording again.")}[options.command]
     try:
         return command(options)
     except _Usage as error:
-        print(f"ltfa {options.command}: {error}", file=sys.stderr)
+        _say(f"ltfa {options.command}: {error}", error=True)
         return USAGE
     except (KeyboardInterrupt, EOFError, pcidentity.Cancelled):
-        print("\nCancelled.", file=sys.stderr)
+        _say("\nCancelled.", error=True)
         return CANCELLED
     except setup.SetupError as error:
-        print(f"\n{error}", file=sys.stderr)
+        _say(f"\n{error}", error=True)
         return FAILED
     except (store.SettingsError, OSError, *setup.ERRORS) as error:
-        print(f"\n{error}", file=sys.stderr)
+        _say(f"\n{error}", error=True)
         return FAILED

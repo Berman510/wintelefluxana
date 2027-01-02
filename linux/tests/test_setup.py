@@ -1,6 +1,7 @@
 """Tests of ltfa/setup.py with stand-ins for the servers, systemd, the downloads and the part that runs as root. The real ones: live_setup.py."""
 import json
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -44,7 +45,7 @@ class FakeInflux:
         self._may("admin", *(() if q.startswith(("SHOW USERS", "DROP")) else ("read", "all")))
         if q.startswith("DROP USER"):
             del self.users[q.split('"')[1]]
-        return []
+        return [{"user": name} for name in self.users] if q == "SHOW USERS" else []
 
     def write(self, db, lines):
         self._may("write", "all", "admin")
@@ -192,12 +193,14 @@ class Runs(Home):
             return dashboards.Made({"Full": into / "dashboard.json"}, [])
         self.use(mock.patch.object(dashboards, "generate", generate))
         self.use(mock.patch.object(dashboards, "publish", lambda *a: dashboards.Published("http://127.0.0.1:3000/d/x", {"Full": "created"})))
+        self.use(mock.patch.multiple(dashboards, before=mock.Mock(), put_back=mock.Mock(return_value=[])))
         self.use(mock.patch.object(downloads, "fetch", lambda name, into, progress=None: into))
         self.use(mock.patch.object(setup, "Influx", FakeInflux))
         self.use(mock.patch.object(setup, "Grafana")).return_value = mock.Mock(
             root="http://127.0.0.1:3000", datasource_name="PC Metrics", ensure_datasource=lambda *a, **k: "uid",
             health=lambda: {"version": "13.4.1", "can_write": True, "unencrypted": False})
         self.use(mock.patch.object(setup, "_through_grafana", lambda *a: lambda query: []))
+        self.use(mock.patch.object(setup._Run, "_datasources", lambda run, client: []))
         self.use(mock.patch.object(setup.web, "send", mock.Mock(side_effect=AssertionError("a test asked a real server"))))
         values = iter(range(1, 10**9))
         self.use(mock.patch.object(setup, "_last_value", lambda *a: float(next(values)) if self.arrived else None))
@@ -206,20 +209,22 @@ class Runs(Home):
         self.use(mock.patch.object(setup.identity, "ensure_key", lambda *a: ()))
         unit = paths.user_units_dir() / localstack.INFLUXDB
 
-        def install(lan, *, database, days, progress, undoable):
+        def install(lan, *, database, days, progress, undoable, made):
             self.assertTrue(undoable)
             unit.parent.mkdir(parents=True, exist_ok=True)
             unit.write_text("x")
             for name, word in (("ltfa_admin", "a"), ("grafana", "r")):
                 store.write_file(paths.influxdb_data_dir() / "secrets" / name, word)
             return localstack.Stack("http://127.0.0.1:8086", "telegraf", "t", database, "http://127.0.0.1:3000", "admin", "p", "grafana-word", "uid", lan)
-        self.use(mock.patch.multiple(localstack, install=install, undo=mock.Mock(), finish=mock.Mock(), installed=unit.exists, start=mock.Mock(),
+        self.use(mock.patch.multiple(localstack, install=install, undo=mock.Mock(return_value=[]), finish=mock.Mock(), installed=unit.exists,
+                                     keep_days=mock.Mock(), start=mock.Mock(),
                                      stop=mock.Mock(), remove=mock.Mock(side_effect=lambda data: unit.unlink(missing_ok=True)), free_port=lambda first: first))
 
         def has(version):
             def act(*_):
                 self.root = version
                 self.calls.append(("root", version))
+                return []
             return mock.Mock(side_effect=act)
         self.use(mock.patch.multiple(rootpart, installed_version=lambda: self.root, install_root_part=has(VERSION), update_root_part=has(VERSION),
                                      remove_root_part=has(None), has_password=lambda: True,
@@ -291,8 +296,9 @@ class Runs(Home):
         with self.assertRaises(SetupError) as caught:
             self.run_setup(influx_url="http://127.0.0.1:8086", influx_write=Login("w", "1"), influx_read=Login("grafana", "r"),
                            grafana_url="http://127.0.0.1:3000", grafana=Login(token="g"))
-        self.assertEqual([x.split(",")[0] for x in caught.exception.left], ["the dashboards in Grafana", "the new system services"])
-        self.assertIn("dashboards in Grafana", self.steps[-1].detail)
+        self.assertEqual([x.split(",")[0].split(" as ")[0] for x in caught.exception.left],
+                         ["the new system services", f"the name {setup.socket.gethostname()} in the database pcmetrics", "what was recorded meanwhile"])
+        self.assertIn(", ".join(caught.exception.left), self.steps[-1].detail)
 
     def test_a_run_cut_off_while_clearing_up_is_done(self):
         """What was there before is being deleted by then, so a failure of the next run must not go back to it."""
@@ -371,7 +377,7 @@ class Runs(Home):
             self.run_setup(package=package)
         Path(f"{package}.sha256").write_text("ab12  package.tar.gz\n")
         self.run_setup(package=package)
-        rootpart.install_root_part.assert_called_once_with(package, "ab12")
+        rootpart.install_root_part.assert_called_once_with(package, "ab12", [])
 
     def test_setup_goes_on_without_the_system_services(self):
         for reason in ("no_password", "cancelled", "refused", "newer", "download", "failed"):
@@ -402,11 +408,20 @@ class Runs(Home):
         self.assertTrue(any("passwd" in n for n in result.notes))
 
     def test_marks_from_the_root_part_are_used(self):
-        """Once rootpart returns them (see the report of task 6), nothing else has to change."""
-        with mock.patch.object(rootpart, "install_root_part", return_value=["ab" * 32]), \
-                mock.patch.object(setup.identity, "read_database", lambda *a: pcidentity.Database(True, keys=(pcidentity.Key("cd" * 32, 1),))):
-            self.run_setup()
-        self.assertEqual((store.load_pc().mark, store.load_pc().key), ("ab" * 32, "cd" * 32))
+        """Of an install and of an update alike, for all of the database's keys; the first key is the one that counts."""
+        keys = tuple(pcidentity.Key(k * 32, n) for n, k in enumerate(("cd", "ef")))
+        seen = []
+        real = pcidentity.answer
+        for there, name in ((NO_ROOT, "install_root_part"), (OLD_ROOT, "update_root_part")):
+            with self.subTest(name), mock.patch.object(rootpart, name, return_value=["ab" * 32, "12" * 32]) as act, \
+                    mock.patch.object(setup.identity, "answer", lambda here, *a, **k: seen.append(here) or real(here, *a, **k)), \
+                    mock.patch.object(setup.identity, "read_database", lambda *a: pcidentity.Database(True, keys=keys)):
+                self.root = there
+                store.pc_file().unlink(missing_ok=True)
+                self.run_setup()
+                self.assertEqual(act.call_args.args[-1], ["cd" * 32, "ef" * 32])
+                self.assertEqual((store.load_pc().mark, store.load_pc().key, seen[-1].marks), ("ab" * 32, "cd" * 32, ("ab" * 32, "12" * 32)))
+                self.assertIn(f'hardware="{"ab" * 32}"', collector.registration_file().read_text())
 
     def test_a_look_up_that_fails_stops_a_new_install_and_not_one_that_is_there(self):
         bad = pcidentity.Database(problem="made up", failed=True)
@@ -644,6 +659,44 @@ class Runs(Home):
         self.assertEqual({n for n in self.files() if "influxdb" not in n}, set())
         self.assertIsNone(self.root)
 
+    def test_uninstall_deletes_nothing_when_the_collector_cannot_be_stopped(self):
+        """Without an answer of the service manager, as another user, or with another home it would say removed, and values went on."""
+        self.run_setup()
+        before = self.files()
+        for answer, said in ((collector.CollectorError("Failed to connect to bus: made up"), "Failed to connect to bus"),
+                             (f"/home/else/.config/systemd/user/{collector.UNIT}\n", "/home/else/.config")):
+            real = collector.systemctl
+
+            def systemctl(*arguments, check=True):
+                if "--property=FragmentPath" not in arguments and not isinstance(answer, Exception):
+                    return real(*arguments, check=check)
+                if isinstance(answer, Exception):
+                    if check:
+                        raise answer
+                    return ""
+                return answer
+            with self.subTest(said), mock.patch.object(collector, "systemctl", systemctl), self.assertRaisesRegex(SetupError, f"{said}.*Nothing was deleted"):
+                setup.uninstall(remove_data=True)
+            self.assertEqual(self.files(), before)
+        with mock.patch.object(setup.os, "geteuid", lambda: 0), self.assertRaisesRegex(SetupError, "without sudo.*Nothing was deleted"):
+            setup.uninstall()
+        self.assertEqual(self.files(), before)
+        self.assertEqual(self.root, VERSION)
+
+    def test_nobody_has_to_see_the_reports(self):
+        """The terminal was closed: every report fails. Setup goes on, and when it fails it still goes back."""
+        def closed(step):
+            raise BrokenPipeError(32, "Broken pipe")
+        setup.run(Choices(), closed)
+        before = self.files()
+        self.arrived = False
+        with self.assertRaisesRegex(SetupError, "No value of this PC"):
+            setup.run(Choices(lan=True, pc_name="other"), closed)
+        self.assertEqual(self.files(), before)
+        self.assertEqual(self.states[collector.UNIT], "active")
+        setup.uninstall(True, closed)
+        self.assertFalse(paths.settings_file().exists())
+
     def test_uninstall_of_nothing(self):
         self.assertEqual(setup.uninstall(), [])
         self.assertEqual(self.asked_for_root(), [])
@@ -743,6 +796,13 @@ class Time(unittest.TestCase):
         asked = []
         setup._last_value(lambda q: asked.append(q) or [], 3, "o'x")
         self.assertIn("'o\\'x'", asked[0])
+
+    def test_a_time_ahead_of_this_pcs_clock_is_not_asked_for(self):
+        for major in (1, 2, 3):
+            asked = []
+            setup._last_value(lambda q: asked.append(q) or [], major, "a")
+            limit = int(re.search(r"AND time <= (\d+)\b", asked[0])[1]) / 1e9
+            self.assertAlmostEqual(limit, time.time() + setup.AHEAD, delta=5)
 
 
 if __name__ == "__main__":
