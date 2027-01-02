@@ -1,0 +1,497 @@
+# Which PC is this: the name its data is stored under, the ID that says whose name it is, and the hardware mark that recognises a PC
+# after a reinstall. The contract is docs/data-model.md (Which PC is this); tests/fixtures/pc-identity.json holds its cases, which the
+# Linux setup passes too. Nothing in the first half of this file reads or writes anything: what it needs is given to it.
+
+Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Influx.psm1')
+
+$script:PcMaxName = 64
+$script:PcRunningSeconds = 120       # values this young: something still sends under that name
+$script:PcSharedDays = 3             # registrations are written every day: one this young is of an install that still runs
+# Marks, IDs and keys as texts. A mark or key is 64 hexadecimal digits in lowercase.
+$script:PcHex = '^[0-9a-f]{64}$'
+$script:PcUuid = '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+
+# ------------------------------------------------------------------ names
+function Get-PcNameProblem {
+    <# Why this name cannot be given to a PC, as a sentence, or nothing. The rule for names people type, names proposed, and names taken from the database. #>
+    param([AllowNull()][AllowEmptyString()][string]$Name)
+    if (-not $Name) { return 'The name is empty.' }
+    if ($Name.Length -gt $script:PcMaxName) { return "The name has $($Name.Length) characters; $script:PcMaxName is the most." }
+    if ($Name -notmatch '^[\p{L}\p{M}\p{N}_.-]+$' -or $Name -match '[\r\n]') { return 'A name has letters, digits, hyphens, dots and underscores only.' }
+    if ($Name -notmatch '^[\p{L}\p{N}].*(?<=[\p{L}\p{M}\p{N}])$') { return 'A name starts and ends with a letter or a digit.' }
+}
+
+function New-PcId {
+    <# A random ID for a new install. #>
+    [guid]::NewGuid().ToString('D').ToLowerInvariant()
+}
+
+function Get-ProposedPcName {
+    <#
+    The name to propose: the system's own when nobody has it (-Taken: names in use, in any capitals), else the same with a hyphen and the
+    first four characters of the ID, more of them while that is taken too. What a name cannot have becomes a hyphen.
+    #>
+    param([AllowEmptyString()][string]$Name, [Parameter(Mandatory)][string]$Id, [AllowEmptyCollection()][string[]]$Taken = @())
+    $trim = { param([string]$s) $s -replace '^[^\p{L}\p{N}]+|[^\p{L}\p{M}\p{N}]+$', '' }
+    $base = & $trim ($Name -replace '[^\p{L}\p{M}\p{N}_.-]', '-')
+    if (-not $base) { $base = 'pc' }
+    if ($base.Length -gt $script:PcMaxName) { $base = & $trim $base.Substring(0, $script:PcMaxName) }
+    if (-not @($Taken | Where-Object { $_ -ieq $base }).Count) { return $base }
+    $digits = $Id.Replace('-', '')
+    foreach ($n in 4..$digits.Length) {
+        $end = '-' + $digits.Substring(0, $n)
+        $one = (& $trim $base.Substring(0, [Math]::Min($base.Length, $script:PcMaxName - $end.Length))) + $end
+        if (-not @($Taken | Where-Object { $_ -ieq $one }).Count) { return $one }
+    }
+    $one
+}
+
+# ------------------------------------------------------------------ the hardware mark
+function Get-PcHardwareText {
+    <#
+    What the hardware mark is made of, or nothing when this PC has no usable ID: the system's UUID, else the mainboard's serial number
+    with its vendor and product. Firmware that was never given real values holds zeros, counting digits or texts such as
+    "To be filled by O.E.M.", the same on thousands of PCs: those count as empty.
+    #>
+    param([AllowEmptyString()][AllowNull()][string]$SystemUuid, [AllowEmptyString()][AllowNull()][string]$BoardVendor,
+        [AllowEmptyString()][AllowNull()][string]$BoardProduct, [AllowEmptyString()][AllowNull()][string]$BoardSerial)
+    $uuid = "$SystemUuid".Trim(" `t`r`n{}".ToCharArray()).ToLowerInvariant()
+    if ($uuid -cmatch $script:PcUuid) {
+        # The first three groups are little-endian in the firmware's table, and old tables say nothing about it: systems read them
+        # in one order or the other. Of the two readings the smaller text counts, so both give one mark.
+        $g = $uuid -split '-'
+        $swap = { param([string]$s) $b = @([regex]::Matches($s, '..') | ForEach-Object Value); [array]::Reverse($b); -join $b }
+        $other = @((& $swap $g[0]), (& $swap $g[1]), (& $swap $g[2]), $g[3], $g[4]) -join '-'
+        if ([string]::CompareOrdinal($other, $uuid) -lt 0) { $uuid = $other }
+        $bare = $uuid.Replace('-', '')
+        $placeholder = $bare -cmatch '^(..)\1{15}$' -or $uuid -cin '00020003-0004-0005-0006-000700080009', '12345678-1234-5678-90ab-cddeefaabbcc', '01234567-89ab-cdef-0123-456789abcdef'
+        if (-not $placeholder) { return "wtf-pc-v1`nuuid`n$uuid" }
+    }
+    $text = { param([string]$s) ($s -replace '\s+', ' ').Trim().ToUpperInvariant() }
+    $serial = & $text $BoardSerial
+    $letters = $serial -creplace '[^A-Z0-9]', ''
+    if ($letters.Length -lt 4 -or $letters -cmatch '^(.)\1*$' -or '0123456789'.Contains($letters) -or '1234567890'.Contains($letters) -or
+        $letters -cmatch '^(NONE|DEFAULTSTRING|TOBEFILLEDBYOEM|TOBEFILLED|(SYSTEM|BASEBOARD|BOARD|CHASSIS)?SERIALNUMBER|NOT(APPLICABLE|SPECIFIED|AVAILABLE|DEFINED|SET)|UNKNOWN|INVALID|EMPTY|BLANK|NULL|UNDEFINED|OEM)$') { return }
+    "wtf-pc-v1`nboard`n$(& $text $BoardVendor)`n$(& $text $BoardProduct)`n$serial"
+}
+
+function Get-PcHardwareMark {
+    <# The hardware mark: HMAC-SHA-256 of Get-PcHardwareText with the database's key (64 hexadecimal digits). Nothing without a text. #>
+    param([Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$Key, [AllowEmptyString()][AllowNull()][string]$Text)
+    if (-not $Text) { return }
+    $bytes = [byte[]]@(for ($i = 0; $i -lt 64; $i += 2) { [Convert]::ToByte($Key.Substring($i, 2), 16) })
+    $hmac = New-Object Security.Cryptography.HMACSHA256 (, $bytes)
+    try { -join ($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text)) | ForEach-Object { $_.ToString('x2') }) } finally { $hmac.Dispose(); [Array]::Clear($bytes, 0, $bytes.Length) }
+}
+
+function Select-PcKey {
+    <#
+    The database's key among the points that hold one (key, created): the one that was made first, and of two made in the same nanosecond
+    the smaller text. So installs that each made one at the same moment choose the same. Returns Key ($null: none) and All, each once.
+    #>
+    param([AllowEmptyCollection()][AllowNull()][object[]]$Point = @())
+    $first = @{}
+    foreach ($p in @($Point | Where-Object { $_ })) {
+        $key = "$(Get-PcValue $p 'key')".ToLowerInvariant(); $made = 0L
+        if ($key -cnotmatch $script:PcHex -or -not [long]::TryParse("$(Get-PcValue $p 'created')", [ref]$made) -or $made -lt 0) { continue }
+        if (-not $first.ContainsKey($key) -or $made -lt $first[$key]) { $first[$key] = $made }
+    }
+    $all = @($first.Keys | Sort-Object @{ Expression = { $first[$_] } }, @{ Expression = { $_ } })
+    [pscustomobject]@{ Key = $(if ($all.Count) { $all[0] } else { $null }); Created = $(if ($all.Count) { $first[$all[0]] } else { $null }); All = [string[]]$all }
+}
+
+# ------------------------------------------------------------------ CPU and GPU, to recognise a PC
+function ConvertTo-PcPart {
+    <# A CPU's or GPU's name without what differs between the programs that report it: marks, makers, clock, core count, "Processor". #>
+    param([AllowEmptyString()][AllowNull()][string]$Name)
+    $s = "$Name".ToLowerInvariant() -replace '\((r|tm|c)\)|[\u00ae\u2122\u00a9]', ' ' -replace '\s@.*$', '' -replace '\bwith radeon\b.*$', '' -replace '\b\d+-core\b', ' '
+    (@($s -split '[^a-z0-9.]+' | Where-Object { $_ -and $_ -cnotin 'amd', 'ati', 'intel', 'nvidia', 'corporation', 'cpu', 'processor', 'graphics' }) -join ' ')
+}
+
+function Test-PcPartMatch {
+    <# Whether the CPU and GPU that the stored data names are this PC's: at least one is named, and none differs. #>
+    param([AllowNull()][string]$Cpu, [AllowNull()][string]$Gpu, [AllowNull()][string]$RecordedCpu, [AllowNull()][string]$RecordedGpu)
+    $named = 0
+    foreach ($x in @($Cpu, $RecordedCpu), @($Gpu, $RecordedGpu)) {
+        $was = ConvertTo-PcPart $x[1]
+        if (-not $was) { continue }
+        if ((ConvertTo-PcPart $x[0]) -cne $was) { return $false }
+        $named++
+    }
+    $named -gt 0
+}
+
+# ------------------------------------------------------------------ the decision
+function Get-PcValue($Object, [string]$Name) {
+    # A member of an object or a table, $null when it is not there: what the database holds can be anything.
+    if ($null -eq $Object) { return $null }
+    if ($Object -is [Collections.IDictionary]) { return $(if ($Object.Contains($Name)) { $Object[$Name] } else { $null }) }
+    $p = $Object.PSObject.Properties[$Name]; if ($p) { $p.Value } else { $null }
+}
+
+function ConvertTo-PcTime($Value) {
+    # A time in UTC from a date or an ISO 8601 text, else $null.
+    if ($Value -is [datetime]) { return $Value.ToUniversalTime() }
+    $t = [DateTimeOffset]::MinValue
+    if ("$Value" -cmatch '^\d{4}-\d\d-\d\dT' -and [DateTimeOffset]::TryParse("$Value", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$t)) { return $t.UtcDateTime }
+    $null
+}
+
+function Get-KnownPc {
+    <#
+    The PCs a database knows, newest first: one entry for each name, from the registrations and from the names that data is stored under.
+    What no setup would have written (a name or an ID that is not one) is left out. Registrations of one ID under several names are one
+    PC that was renamed: only the entry of its newest name has Current.
+    Name, Id, Platform, Hardware (its mark), Model, Cpu and Gpu (of the data), LastSeen (UTC or $null), Registered, Running (values of the
+    last two minutes), Current, Registrations (every ID that registered the name, newest first).
+    #>
+    param([Parameter(Mandatory)][AllowNull()]$Database, [Parameter(Mandatory)][DateTime]$Now)
+    $none = [DateTime]::MinValue
+    $now = $Now.ToUniversalTime()
+    $pcs = New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+    $entry = { param([string]$n)
+        if (-not $pcs.ContainsKey($n)) {
+            $pcs[$n] = [pscustomobject]@{ Name = $n; Id = $null; Platform = $null; Hardware = $null; Model = $null; Cpu = $null; Gpu = $null; LastSeen = $null; Registered = $false; Running = $false; Current = $true; Registrations = @() }
+        }
+        $pcs[$n] }
+    foreach ($r in @(Get-PcValue $Database 'registrations') | Where-Object { $_ }) {
+        $name = "$(Get-PcValue $r 'host')"; $id = "$(Get-PcValue $r 'id')".ToLowerInvariant()
+        if ((Get-PcNameProblem $name) -or $id -cnotmatch $script:PcUuid) { continue }
+        $mark = "$(Get-PcValue $r 'hardware')"
+        $one = [pscustomobject]@{ Id = $id; Platform = "$(Get-PcValue $r 'platform')"; Hardware = $(if ($mark -cmatch $script:PcHex) { $mark } else { $null }); Model = "$(Get-PcValue $r 'model')"; Time = (ConvertTo-PcTime (Get-PcValue $r 'time')) }
+        $e = & $entry $name
+        $same = @($e.Registrations | Where-Object { $_.Id -ceq $id })
+        if ($same.Count -and ($(if ($same[0].Time) { $same[0].Time } else { $none }) -ge $(if ($one.Time) { $one.Time } else { $none }))) { continue }
+        $e.Registrations = @(@($e.Registrations | Where-Object { $_.Id -cne $id }) + $one | Sort-Object @{ Expression = { if ($_.Time) { $_.Time } else { $none } }; Descending = $true }, Id)
+    }
+    foreach ($n in @(Get-PcValue $Database 'names') | Where-Object { $_ }) {
+        $name = "$(Get-PcValue $n 'host')"
+        if (Get-PcNameProblem $name) { continue }
+        $e = & $entry $name
+        $e.LastSeen = ConvertTo-PcTime (Get-PcValue $n 'lastSeen')
+        $e.Cpu = "$(Get-PcValue $n 'cpu')"; $e.Gpu = "$(Get-PcValue $n 'gpu')"
+    }
+    foreach ($e in $pcs.Values) {
+        # Whether it still sends is told by its values alone: a registration is written by setup too.
+        $e.Running = [bool]($e.LastSeen -and ($now - $e.LastSeen).TotalSeconds -le $script:PcRunningSeconds)
+        if (-not $e.Registrations.Count) { continue }
+        $r = $e.Registrations[0]
+        $e.Registered = $true; $e.Id = $r.Id; $e.Platform = $r.Platform; $e.Hardware = $r.Hardware; $e.Model = $r.Model
+        if (-not $e.LastSeen -or ($r.Time -and $r.Time -gt $e.LastSeen)) { $e.LastSeen = $r.Time }
+    }
+    $sorted = @($pcs.Values | Sort-Object @{ Expression = { if ($_.LastSeen) { $_.LastSeen } else { $none } }; Descending = $true }, @{ Expression = { [BitConverter]::ToString([Text.Encoding]::BigEndianUnicode.GetBytes($_.Name)) } })
+    $seen = @{}
+    foreach ($e in $sorted | Where-Object Registered) { if ($seen[$e.Id]) { $e.Current = $false } else { $seen[$e.Id] = $true } }
+    $sorted
+}
+
+function Resolve-PcIdentity {
+    <#
+    .SYNOPSIS
+    Under which name and ID this PC's data goes: one pure function of what is known here, what the database holds, the time, and whether
+    somebody can be asked. The table and its limits are in docs/data-model.md, the cases in tests/fixtures/pc-identity.json.
+
+    .DESCRIPTION
+    Here: id and name of the install on this PC (null without one; name: what it writes now), systemName (the PC's own name), newId (the
+    random ID a new registration gets), platform ('windows' or 'linux'), hardware (this PC's mark for every key in the database; none
+    without a usable ID), cpu, gpu. Database: readable, registrations (the points of wtf_pc), names (host, lastSeen, cpu, gpu of the data).
+
+    Returns action:
+      keep      go on with the name and ID of this install
+      register  write this name with this ID
+      continue  take over another name and its ID
+      ask       somebody has to choose: one of options (PCs that can be continued), or a new name; selected is the preselected option
+                ($null: the new name)
+      stop      nobody can be asked, or what was given cannot be done
+    and reason, name (with ask and stop: the new name to propose), id, options, selected, running (names among them that still get values),
+    checked (false: the database could not be read), shared (another install registers the same name: both mix their data).
+    #>
+    param([Parameter(Mandatory)]$Here, [Parameter(Mandatory)][AllowNull()]$Database, [Parameter(Mandatory)][DateTime]$Now, [switch]$Attended, [string]$PcName, [string]$ContinuePc)
+    $own = "$(Get-PcValue $Here 'id')".ToLowerInvariant(); if ($own -cnotmatch $script:PcUuid) { $own = '' }
+    $id = if ($own) { $own } else { "$(Get-PcValue $Here 'newId')" }
+    $installed = "$(Get-PcValue $Here 'name')"; $system = "$(Get-PcValue $Here 'systemName')"; $platform = "$(Get-PcValue $Here 'platform')"
+    $marks = @(Get-PcValue $Here 'hardware' | Where-Object { "$_" -cmatch $script:PcHex })
+    $readable = [bool](Get-PcValue $Database 'readable')
+    $pcs = @(if ($readable) { Get-KnownPc -Database $Database -Now $Now })
+    $taken = [string[]]@($pcs | ForEach-Object Name)
+
+    $answer = { param([string]$Action, [string]$Reason, [string]$Name, [string]$AnswerId = $id, $Options = @(), $Selected = $null)
+        # What the install on this PC writes itself comes from here, not from elsewhere.
+        $running = @(@($Options) + @($pcs | Where-Object { $Action -eq 'continue' -and $_.Name -ceq $Name }) | Where-Object { $_ -and $_.Running -and $_.Name -cne $installed } | ForEach-Object Name)
+        # Somebody else registers this name too, every day.
+        $shared = $Action -eq 'keep' -and [bool]@($pcs | Where-Object { $_.Name -ceq $Name } | ForEach-Object Registrations | Where-Object { $_.Id -cne $AnswerId -and $_.Time -and ($Now.ToUniversalTime() - $_.Time).TotalDays -le $script:PcSharedDays }).Count
+        [pscustomobject][ordered]@{ action = $Action; reason = $Reason; name = $Name; id = $AnswerId; options = [string[]]@(@($Options) | Where-Object { $_ } | ForEach-Object Name)
+            selected = $(if ($Selected) { $Selected.Name } else { $null }); running = [string[]]$running; checked = $readable; shared = $shared } }
+    $find = { param([string]$n) @($pcs | Where-Object { $_.Name -ceq $n }) + @($pcs | Where-Object { $_.Name -ieq $n -and $_.Name -cne $n }) }      # the exact spelling first
+    $propose = { param([string]$n) Get-ProposedPcName -Name $n -Id $id -Taken $taken }
+    $samePc = { param($p) $p.Hardware -and $marks -ccontains $p.Hardware }
+    $known = @($pcs | Where-Object { $_.Current -and $_.Name -cne $installed })       # those this PC could continue
+    # A question, or without somebody to ask the stop that says what to give.
+    $choose = { param([string]$Reason, [string]$New, $Options, $Selected, [string]$StopReason = $Reason)
+        if ($Attended) { & $answer 'ask' $Reason $New $id $Options $Selected } else { & $answer 'stop' $StopReason $New $id $Options } }
+    # A name that somebody registered, or that data is stored under.
+    $inUse = { param([string]$Name)
+        $there = @(& $find $Name)
+        $of = @($there | Where-Object Registered)
+        # With no hardware ID nothing tells whose it is: the other PCs are listed too.
+        $others = @(if (-not $marks.Count) { $known | Where-Object { $there -notcontains $_ } })
+        if ($of.Count) { & $choose 'name-taken' (& $propose $Name) (@($of) + $others) $null }
+        else {
+            $fits = -not $there[0].Running -and (Test-PcPartMatch -Cpu (Get-PcValue $Here 'cpu') -Gpu (Get-PcValue $Here 'gpu') -RecordedCpu $there[0].Cpu -RecordedGpu $there[0].Gpu)
+            & $choose 'unregistered-data' (& $propose $Name) (@($there) + $others) $(if ($fits) { $there[0] })
+        } }
+
+    # ---- what was given
+    if ($PcName -and (Get-PcNameProblem $PcName)) { return (& $answer 'stop' 'bad-name' (& $propose $system)) }
+    if (-not $readable) {
+        if ($ContinuePc) { return (& $answer 'stop' 'not-checked' (& $propose $system)) }
+        if ($PcName) { return (& $answer 'register' 'not-checked' $PcName) }
+        if ($installed) { return (& $answer $(if ($own) { 'keep' } else { 'register' }) 'not-checked' $installed) }
+        return (& $answer 'register' 'not-checked' $system)
+    }
+    if ($ContinuePc) {
+        $there = @(& $find $ContinuePc)
+        if (-not $there.Count -or ($there[0].Name -cne $ContinuePc -and $there.Count -gt 1)) { return (& $answer 'stop' 'not-found' (& $propose $system) $id $known) }
+        $of = if ($there[0].Registered) { $there[0].Id } else { $id }
+        if ($there[0].Name -ceq $installed -and $of -ceq $own) { return (& $answer 'keep' 'own-id' $installed) }
+        return (& $answer 'continue' 'given' $there[0].Name $of)
+    }
+    if ($PcName) {
+        $there = @(& $find $PcName)
+        $mine = @($there | Where-Object { $own -and @($_.Registrations | Where-Object { $_.Id -ceq $own }).Count })
+        if ($PcName -ceq $installed -and ($mine.Count -or -not @($there | Where-Object Registered).Count)) { return (& $answer $(if ($own) { 'keep' } else { 'register' }) $(if ($own) { 'own-id' } else { 'given' }) $PcName) }
+        if ($mine.Count) { return (& $answer 'continue' 'own-id' $mine[0].Name) }
+        $of = @($there | Where-Object Registered)
+        if ($of.Count) {
+            if ((& $samePc $of[0]) -and $of[0].Platform -ceq $platform) {
+                if ($of[0].Running) { return (& $answer 'stop' 'still-running' (& $propose $PcName) $id $of[0]) }
+                return (& $answer 'continue' 'same-hardware' $of[0].Name $of[0].Id)
+            }
+            return (& $answer 'stop' 'name-taken' (& $propose $PcName) $id $of)
+        }
+        if ($there.Count) { return (& $answer 'stop' 'unregistered-data' (& $propose $PcName) $id $there) }
+        return (& $answer 'register' 'given' $PcName)
+    }
+
+    # ---- an install is here, or its ID
+    if ($own -or $installed) {
+        $name = $installed
+        if (-not $name) { $name = "$(@($pcs | Where-Object { @($_.Registrations | Where-Object { $_.Id -ceq $own }).Count })[0].Name)" }
+        if (-not $name) { $name = $system }
+        $there = @(& $find $name)
+        $of = @($there | Where-Object Registered)
+        $mine = @($there | Where-Object { $own -and @($_.Registrations | Where-Object { $_.Id -ceq $own }).Count })
+        if ($mine.Count -or -not $of.Count) { return (& $answer $(if ($own) { 'keep' } else { 'register' }) $(if ($own) { 'own-id' } else { 'upgrade' }) $name) }
+        # It is registered with another ID. By this very PC (an ID that was lost): that ID again, and nothing else changes.
+        if ($of[0].Name -ceq $name -and (& $samePc $of[0]) -and $of[0].Platform -ceq $platform) { return (& $answer 'continue' 'same-hardware' $name $of[0].Id) }
+        return (& $inUse $name)
+    }
+
+    # ---- nothing is here
+    $same = @($known | Where-Object { & $samePc $_ })
+    $here1 = @($same | Where-Object { $_.Platform -ceq $platform }); $other = @($same | Where-Object { $_.Platform -cne $platform })
+    if ($here1.Count) {
+        $pick = @($here1 | Where-Object { $_.Name -ceq $system }) + $here1 | Select-Object -First 1
+        if ($Attended) { return (& $answer 'ask' 'same-hardware' (& $propose $system) $id (@($here1) + $other) $(if (-not $pick.Running) { $pick })) }
+        if ($here1.Count -gt 1 -and $pick.Name -cne $system) { return (& $answer 'stop' 'several' (& $propose $system) $id $here1) }
+        if ($pick.Running) { return (& $answer 'stop' 'still-running' (& $propose $system) $id $pick) }
+        return (& $answer 'continue' 'same-hardware' $pick.Name $pick.Id)
+    }
+    if ($other.Count) { return (& $choose 'other-platform' (& $propose $system) $other $null) }
+    if (@(& $find $system).Count) { return (& $inUse $system) }
+    if (-not $marks.Count -and $known.Count -and $Attended) { return (& $answer 'ask' 'no-hardware-id' (& $propose $system) $id $known) }
+    & $answer 'register' 'new' $system
+}
+
+# ------------------------------------------------------------------ this PC
+function Get-PcHardwareId {
+    <# The IDs the hardware mark is made of, from Windows (no administrator needed): the system's UUID, the mainboard's vendor, product and serial number. Used at once, never stored or shown. #>
+    $one = { param([string]$class) try { Get-CimInstance $class -ErrorAction Stop | Select-Object -First 1 } catch { Write-Verbose "${class}: $($_.Exception.Message)"; $null } }
+    $system = & $one 'Win32_ComputerSystemProduct'; $board = & $one 'Win32_BaseBoard'
+    @{ SystemUuid = "$(Get-PcValue $system 'UUID')"; BoardVendor = "$(Get-PcValue $board 'Manufacturer')"; BoardProduct = "$(Get-PcValue $board 'Product')"; BoardSerial = "$(Get-PcValue $board 'SerialNumber')" }
+}
+
+function Get-PcPart {
+    <# This PC's CPU and graphics card by name, for people to recognise it: Cpu, Gpu (the separate one before the one in the CPU). #>
+    param($Cpu = (Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1), $Gpu = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue))
+    $clean = { param([string]$s) ($s -replace '\((R|TM|C)\)|[\u00ae\u2122\u00a9]', '' -replace '[\s;]+', ' ').Trim() }
+    $rank = { param([string]$n) if ($n -match '^NVIDIA|\bRTX\b|\bGTX\b') { 0 } elseif ($n -match 'Radeon.*\b(RX|Pro|VII)\b|\bArc\b.*\d') { 1 } elseif ($n -match 'AMD|ATI|Intel') { 2 } else { 3 } }
+    $cards = @($Gpu | ForEach-Object { "$(Get-PcValue $_ 'Name')" } | Where-Object { $_ -match 'NVIDIA|GeForce|Quadro|AMD|ATI|Radeon|Intel|Qualcomm|Adreno' } | Sort-Object @{ Expression = { & $rank $_ } }, @{ Expression = { $_ } })
+    [pscustomobject]@{ Cpu = & $clean "$(Get-PcValue $Cpu 'Name')"; Gpu = & $clean "$($cards | Select-Object -First 1)" }
+}
+
+# ------------------------------------------------------------------ the database
+# A reader is a script block that takes an InfluxQL query and returns its result (results[0]), whether InfluxDB or Grafana answers it; a
+# writer takes lines of line protocol. So everything below works for InfluxDB 1, 2 and 3.
+function New-PcReader {
+    <# A reader for an InfluxDB, with the headers of a login that can read. #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Used by the script block it makes')]
+    param([Parameter(Mandatory)][string]$Url, [Parameter(Mandatory)][string]$Database, [hashtable]$Headers = @{})
+    { param([string]$Query) Invoke-InfluxQL -Url $Url -Database $Database -Query $Query -Headers $Headers }.GetNewClosure()
+}
+
+function New-PcGrafanaReader {
+    <#
+    The same through Grafana, which reads with the login of its data source: for a PC whose own login can only write.
+    -Call: the function that sends the request (Invoke-GrafanaApi, given by the caller, so this module needs no Grafana).
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Used by the script block it makes')]
+    param([Parameter(Mandatory)]$Connection, [Parameter(Mandatory)][string]$DatasourceUid, [Parameter(Mandatory)][string]$Database, [Parameter(Mandatory)][scriptblock]$Call)
+    { param([string]$Query)
+        $r = & $Call $Connection "/api/datasources/proxy/uid/$([uri]::EscapeDataString($DatasourceUid))/query?db=$([uri]::EscapeDataString($Database))&q=$([uri]::EscapeDataString($Query))"
+        if ($r.Status -ne 200 -or -not $r.Data -or -not $r.Data.PSObject.Properties['results']) { throw "Grafana's data source did not answer the query (HTTP $($r.Status))." }
+        $res = @($r.Data.results)[0]
+        if ($res.PSObject.Properties['error'] -and $res.error) { throw $res.error }
+        $res
+    }.GetNewClosure()
+}
+
+function Invoke-PcQuery {
+    <#
+    A query of a reader, as rows (ConvertFrom-InfluxSeries). {time} in it becomes a limit in time: none, except for InfluxDB 3, which
+    refuses to open too many files at once and looks only one day back for the values of a tag. There the last 30 days are asked for, and
+    3 when that is refused.
+    #>
+    param([Parameter(Mandatory)][scriptblock]$Reader, [int]$Major = 1, [Parameter(Mandatory)][string]$Query)
+    $limits = if ($Major -eq 3) { '30d', '3d' } else { '' }
+    foreach ($w in $limits) {
+        $q = if ($w) { $Query.Replace('{time}', "WHERE time > now() - $w").Replace('{andtime}', " AND time > now() - $w") } else { $Query.Replace(' {time}', '').Replace('{andtime}', '') }
+        try { return @(ConvertFrom-InfluxSeries (& $Reader $q)) } catch { if ($w -eq @($limits)[-1]) { throw } }
+    }
+}
+
+function Read-PcDatabase {
+    <#
+    .SYNOPSIS
+    What the database knows about PCs, in the shape Resolve-PcIdentity takes: readable, registrations, names; also keys (every key for the
+    hardware mark, Select-PcKey) and problem (why it could not be read, without an address or a login).
+
+    .DESCRIPTION
+    Only reads. names: every name the collector's data is stored under, with the time of its last value, and the CPU and GPU that the data
+    of -SystemName (in any capitals) names, for data from before PCs were registered. -Gpu: this PC's, to find it among several.
+    #>
+    param([Parameter(Mandatory)][scriptblock]$Reader, [int]$Major = 1, [string]$SystemName, [string]$Gpu)
+    $none = [pscustomobject]@{ readable = $false; registrations = @(); names = @(); keys = (Select-PcKey); problem = '' }
+    try {
+        # A login that can only write fails here, or sees nothing at all: InfluxDB 2 answers some of them with an empty list.
+        $null = & $Reader 'SHOW MEASUREMENTS LIMIT 1'
+        $keys = Select-PcKey -Point (Invoke-PcQuery -Reader $Reader -Major $Major -Query 'SELECT "key", "created" FROM "wtf_pc_key" {time} GROUP BY "host" ORDER BY time DESC LIMIT 50')
+        $registrations = @(Invoke-PcQuery -Reader $Reader -Major $Major -Query 'SELECT "id", "platform", "os_name", "hardware", "model", "version" FROM "wtf_pc" {time} GROUP BY "host" ORDER BY time DESC LIMIT 100')
+        $names = New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+        $add = { param([string]$n, $time)
+            if (-not $n) { return }
+            if (-not $names.ContainsKey($n)) { $names[$n] = [pscustomobject]@{ host = $n; lastSeen = $null; cpu = $null; gpu = $null } }
+            $t = ConvertTo-PcTime $time
+            if ($t -and (-not $names[$n].lastSeen -or $t -gt $names[$n].lastSeen)) { $names[$n].lastSeen = $t } }
+        foreach ($r in Invoke-PcQuery -Reader $Reader -Major $Major -Query 'SHOW TAG VALUES FROM "wtf_sensor", "hwinfo", "wtf_collector_health", "internal_agent" WITH KEY = "host" {time}') { & $add "$(Get-PcValue $r 'value')" $null }
+        # One small measurement of each kind of collector says when a PC sent last.
+        foreach ($q in 'SELECT last("readings") AS "v" FROM "wtf_collector_health" {time} GROUP BY "host"', 'SELECT last("metrics_gathered") AS "v" FROM "internal_agent" {time} GROUP BY "host"') {
+            foreach ($r in Invoke-PcQuery -Reader $Reader -Major $Major -Query $q) { & $add "$(Get-PcValue $r 'host')" (Get-PcValue $r 'time') }
+        }
+    } catch { $none.problem = (Get-HttpErrorText $_).Message; return $none }
+    $registered = @($registrations | ForEach-Object { "$($_.host)" })
+    foreach ($n in @($names.Values | Where-Object { $SystemName -and $_.host -ieq $SystemName -and $registered -cnotcontains $_.host })) {
+        $where = "WHERE ""host"" = $(ConvertTo-InfluxQLString $n.host){andtime}"
+        try {
+            $sensors = @(Invoke-PcQuery -Reader $Reader -Major $Major -Query "SHOW TAG VALUES FROM ""hwinfo"" WITH KEY = ""sensorName"" $where" | ForEach-Object { "$(Get-PcValue $_ 'value')" })
+            $cards = @(Invoke-PcQuery -Reader $Reader -Major $Major -Query "SHOW TAG VALUES FROM ""nvidia_smi"" WITH KEY = ""name"" $where" | ForEach-Object { "$(Get-PcValue $_ 'value')" })
+            $cards += @($sensors | Where-Object { $_ -match '^d?GPU \[#\d+\]: ([^:]+)' } | ForEach-Object { $Matches[1].Trim() })
+            $n.cpu = @($sensors | Where-Object { $_ -match '^CPU \[#0\]: ([^:]+)' } | ForEach-Object { $Matches[1].Trim() }) | Select-Object -First 1
+            $n.gpu = @(@($cards | Where-Object { (ConvertTo-PcPart $_) -ceq (ConvertTo-PcPart $Gpu) }) + $cards) | Select-Object -First 1
+        } catch { Write-Verbose "The CPU and GPU of '$($n.host)' could not be read: $($_.Exception.Message)" }
+    }
+    [pscustomobject]@{ readable = $true; registrations = $registrations; names = @($names.Values); keys = $keys; problem = '' }
+}
+
+function ConvertTo-PcKeyLine([Parameter(Mandatory)][string]$Key, [Parameter(Mandatory)][long]$Created, [string]$HostName, $Timestamp) {
+    ConvertTo-LineProtocol -Measurement 'wtf_pc_key' -Tags @{ host = $HostName } -Fields @{ key = $Key; created = $Created } -Timestamp $Timestamp
+}
+
+function Initialize-PcKey {
+    <#
+    The database's key for hardware marks, made when there is none: written, and read again after a moment, so that two installs that did
+    this together both take the one that was made first. One that missed the other's all the same does no harm: a PC is compared under
+    every key the database holds. Returns what Select-PcKey returns.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Used by its script block')]
+    param([Parameter(Mandatory)][scriptblock]$Reader, [Parameter(Mandatory)][scriptblock]$Writer, [int]$Major = 1, [Parameter(Mandatory)][string]$HostName, [int]$WaitMilliseconds = 1500)
+    $read = { Select-PcKey -Point (Invoke-PcQuery -Reader $Reader -Major $Major -Query 'SELECT "key", "created" FROM "wtf_pc_key" {time} GROUP BY "host" ORDER BY time DESC LIMIT 50') }
+    $there = & $read
+    if ($there.Key) { return $there }
+    $bytes = New-Object byte[] 32
+    $random = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $random.GetBytes($bytes) } finally { $random.Dispose() }
+    $made = [DateTime]::UtcNow
+    $own = [pscustomobject]@{ key = -join ($bytes | ForEach-Object { $_.ToString('x2') }); created = ($made.Ticks - 621355968000000000) * 100 }
+    & $Writer (ConvertTo-PcKeyLine -Key $own.key -Created $own.created -HostName $HostName -Timestamp $made)
+    Start-Sleep -Milliseconds $WaitMilliseconds
+    Select-PcKey -Point (@(foreach ($k in (& $read)) { if ($k.Key) { [pscustomobject]@{ key = $k.Key; created = $k.Created } } }) + $own)
+}
+
+function ConvertTo-PcRegistrationLine {
+    <#
+    The points that register a PC: wtf_pc, and wtf_pc_key with the database's key when it is known. Without -HostName they have no host tag
+    and no time: that is the text of the file the collector sends again every day (Telegraf adds both).
+    #>
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$SystemName, [string]$Hardware, [string]$Model, [Parameter(Mandatory)][string]$Version,
+        [string]$Key, [long]$KeyCreated, [string]$HostName, $Timestamp)
+    $fields = @{ id = $Id; platform = 'windows'; os_name = $SystemName; version = $Version }
+    if ($Hardware) { $fields.hardware = $Hardware }
+    if ($Model) { $fields.model = $Model }
+    ConvertTo-LineProtocol -Measurement 'wtf_pc' -Tags @{ host = $HostName } -Fields $fields -Timestamp $Timestamp
+    if ($Key) { ConvertTo-PcKeyLine -Key $Key -Created $KeyCreated -HostName $HostName -Timestamp $Timestamp }
+}
+
+# ------------------------------------------------------------------ what people read
+function Get-PcAgeText {
+    <# When a PC sent last, in words: "now", "3 hours ago", "3 days ago". #>
+    param($LastSeen, [DateTime]$Now = [DateTime]::UtcNow)
+    $t = ConvertTo-PcTime $LastSeen
+    if (-not $t) { return 'at an unknown time' }
+    $s = ($Now.ToUniversalTime() - $t).TotalSeconds
+    if ($s -le $script:PcRunningSeconds) { return 'now' }
+    $n, $unit = if ($s -lt 7200) { [int][Math]::Floor($s / 60); 'minute' } elseif ($s -lt 172800) { [int][Math]::Floor($s / 3600); 'hour' } else { [int][Math]::Floor($s / 86400); 'day' }
+    "$n $unit$(if ($n -ne 1) { 's' }) ago"
+}
+
+function Get-PcQuestion {
+    <# The question of an answer with action "ask" (Resolve-PcIdentity), and what each choice means: Title, Text, Options (Name, Label, Description), New (Label, Description). #>
+    param([Parameter(Mandatory)]$Decision, [AllowEmptyCollection()][object[]]$Known = @(), [DateTime]$Now = [DateTime]::UtcNow)
+    $options = @(foreach ($n in $Decision.options) {
+            $p = @($Known | Where-Object { $_.Name -ceq $n })[0]
+            $running = @($Decision.running) -ccontains $n
+            $about = @("last seen $(Get-PcAgeText $(if ($p) { $p.LastSeen }) $Now)", "$(if ($p) { if ($p.Model) { $p.Model } else { @($p.Cpu, $p.Gpu | Where-Object { $_ }) -join '; ' } })", $(if ($p -and $p.Platform) { switch ($p.Platform) { 'windows' { 'Windows' } 'linux' { 'Linux' } default { $p.Platform } } })) | Where-Object { $_ }
+            [pscustomobject]@{ Name = $n; Label = "Continue $n"; Description = "$($about -join ', ')$(if ($running) { '. Something still sends under this name: if that is another PC, their data would mix' })" } })
+    $first = if ($options.Count) { $options[0].Name } else { '' }
+    $title, $text = switch ($Decision.reason) {
+        'same-hardware' { 'This PC is known'; "This PC's hardware is in the database as $first. Continuing adds to its history." }
+        'other-platform' { 'This PC is known under another system'; "The same hardware is in the database as $first, with another operating system. Most people keep the two apart." }
+        'name-taken' { 'The name is taken'; "Another PC already stores its data as $first. Two PCs with one name would mix their data." }
+        'unregistered-data' { 'There is data under this name'; "The database has data of a PC named $first. If it is this PC, continue its history; if not, choose another name." }
+        default { 'Is this a new PC?'; 'This PC has no usable hardware ID, so setup cannot tell whether the database knows it.' }
+    }
+    [pscustomobject]@{ Title = $title; Text = $text; Options = $options; New = [pscustomobject]@{ Label = 'Use a name of its own'; Description = "suggested: $($Decision.name). Windows' own PC name does not change" } }
+}
+
+function Get-PcStopMessage {
+    <# Why setup stops (Resolve-PcIdentity, action "stop"), and the options that answer it. -Given: the name or PC that was given. #>
+    param([Parameter(Mandatory)]$Decision, [string]$Given)
+    $list = @($Decision.options) -join ', '; $one = "$(@($Decision.options)[0])"
+    $both = "Pass -ContinuePc $one if it is this PC (its history goes on), or -PcName with a name of its own, for example -PcName $($Decision.name)."
+    switch ($Decision.reason) {
+        'bad-name' { "-PcName '$($Given -replace '\p{C}', '?')' cannot be used: $(Get-PcNameProblem $Given) For example: -PcName $($Decision.name)." }
+        'not-checked' { '-ContinuePc needs a look at the database, and no login here can read it. Pass -ReadUsername and -ReadPassword (InfluxDB 1.x) or -ReadToken, or a Grafana token.' }
+        'not-found' { "The database has no PC named '$($Given -replace '\p{C}', '?')'$(if ($list) { ". It knows: $list" })." }
+        'still-running' { "This PC's hardware is in the database as $one, and values for that name arrived within the last 2 minutes, so another install may still send them. Stop that one and run this again, or pass -ContinuePc $one to continue all the same, or -PcName for a name of its own." }
+        'several' { "This PC's hardware is in the database under several names: $list. Pass -ContinuePc with the one to continue, or -PcName for a name of its own." }
+        'other-platform' { "The same hardware is in the database as $one, with another operating system. Pass -PcName $($Decision.name) to keep the two apart, or -ContinuePc $one to go on with its history." }
+        'name-taken' { "Another PC stores its data as $one, and two PCs with one name would mix their data. $both" }
+        'unregistered-data' { "The database already has data of a PC named $one, and nothing says whether it is this one. $both" }
+        default { "Which PC this is could not be decided ($($Decision.reason)). $both" }
+    }
+}
+
+Export-ModuleMember -Function Get-PcNameProblem, New-PcId, Get-ProposedPcName, Get-PcHardwareText, Get-PcHardwareMark, Select-PcKey, ConvertTo-PcPart, Test-PcPartMatch, Get-KnownPc, Resolve-PcIdentity,
+    Get-PcHardwareId, Get-PcPart, New-PcReader, New-PcGrafanaReader, Read-PcDatabase, Initialize-PcKey, ConvertTo-PcRegistrationLine, Get-PcAgeText, Get-PcQuestion, Get-PcStopMessage

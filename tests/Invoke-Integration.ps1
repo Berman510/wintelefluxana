@@ -21,6 +21,8 @@ With Grafana (1.x only), the dashboard is imported through the API and its queri
 through Grafana's own query endpoint, so Grafana's macro expansion ($timeFilter, $__interval) is
 exercised as well.
 
+A database of its own per version checks the registrations of PCs (tests/PcDatabase.psm1).
+
 Nothing outside the work folder is changed; every server is stopped at the end (-Keep leaves them).
 Exit code: 0 = all passed, 1 = failures.
 
@@ -43,6 +45,7 @@ Import-Module (Join-Path $repo 'src\scripts\Influx.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Benchmark.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Fixtures.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\HardwareProfile.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'PcDatabase.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Diagnostics.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\DashboardKit.psm1') -Force      # Get-PcDashboardUid, Get-PcCaseDisplayUid
 Import-Module (Join-Path $repo 'src\scripts\Dashboards.psm1') -Force        # New-WtfDashboardSet
@@ -736,6 +739,11 @@ foreach ($v in $Versions) {
         }
         Assert (-not $bad.Count) ("$($bad.Count) of ${n}: " + (($bad | Select-Object -First 5) -join ' | '))
         "$n queries, both measurements, only their readings' values; $($allTrans.Count) other queries of the dashboard run"
+    }
+    $null = Test-Step "InfluxDB $v.x: PCs are registered, and recognised after a reinstall" {
+        New-ItDatabase $v $url $token 'pcs'
+        $c = $conn.PSObject.Copy(); $c.Database = 'pcs'
+        Test-PcDatabase -Connection $c
     }
     $sensorDbUp = Test-Step "InfluxDB $v.x: a second database for the 2.0 collector" {
         New-ItDatabase $v $url $token $sensorDb
