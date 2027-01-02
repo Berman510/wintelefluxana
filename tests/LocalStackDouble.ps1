@@ -99,6 +99,9 @@ function global:Get-InfluxAnswer([string]$Query, $Headers) {
     $first = -not @($a.Values -eq $true).Count -and $Query -like 'CREATE USER * WITH ALL PRIVILEGES'
     if (-not $first -and -not ($user -and $a.Contains($user))) { throw 'injected: (401) Unauthorized' }
     if ($first -and $global:D.Fail -eq 'influx-not-first') { $a['someone'] = $true; throw 'injected: (401) Unauthorized' }
+    # Its accounts are not those of the (new) accounts file: the passwords differ.
+    if ($global:D.Fail -eq 'influx-other-accounts') { throw 'injected: (401) Unauthorized' }
+    if ($first -and $global:D.Fail -eq 'influx-no-answer') { $a['wtf_admin'] = $true; $a['someone'] = $true; throw 'injected: the operation has timed out' }
     $rows = @()
     if ($Query -match '^CREATE USER "([^"]+)"') {
         $a[$Matches[1]] = $first
@@ -198,6 +201,7 @@ Add-Scenario 'fresh' {
     $r = Invoke-Install
     $r.Tasks = [string[]]@($global:D.Tasks.Values | ForEach-Object { "$($_.TaskName) $($_.State)" } | Sort-Object)
     $r.Accounts = [string[]]@($global:D.Accounts.Keys | ForEach-Object { "$_ $($global:D.Accounts[$_])" }); $r.Databases = [string[]]$global:D.Databases.ToArray()
+    $r.Marker = Test-Path -LiteralPath "$data\influxdb\accounts-not-checked.txt"
     $r.PasswordLeft = [IO.File]::ReadAllText("$data\grafana\grafana.ini").Contains('only-for-this-test')
     $r.Again = Invoke-Install
     $r
@@ -237,6 +241,29 @@ Add-Scenario 'the way on' {
     $r.Said = [string[]]$said.ToArray(); $r.Kept = [IO.File]::ReadAllText("$data\influxdb\data\shard.tsm") -eq 'history' -and [IO.File]::ReadAllText("$data\influxdb\credentials.json") -ceq $was; $r
 }
 Add-Scenario 'data opened during the install' { $null = Invoke-Install; Set-Pinned '2.0'; $r = Invoke-Install -Fail 'open-data'; $r.States = [string[]]@($global:D.Tasks.Values | ForEach-Object { $_.State }); $r }
+# ------------------------------------------------------------------ the check of the first accounts, over data that stays after a rollback
+function New-DataWithoutAccount { $null = Invoke-Install; $global:D.Accounts.Clear(); [IO.File]::Delete("$data\influxdb\credentials.json") }
+function Get-AccountState { [string[]]@($global:D.Accounts.Keys | ForEach-Object { "$_ $($global:D.Accounts[$_])" }) }
+$marker = "$data\influxdb\accounts-not-checked.txt"
+Add-Scenario 'second administrator over old data' {
+    New-DataWithoutAccount
+    $r = Invoke-Install -Fail 'influx-second-admin'; $r.Accounts = Get-AccountState; $r.MarkerProblem = $(if (Test-Path -LiteralPath $marker) { Test-AdminOnlyAcl -Path $marker -Explain } else { "missing" })
+    $r.Again = Invoke-Install
+    $global:D.Accounts.Remove('someone'); $r.Cleared = Invoke-Install; $r.Marker = Test-Path -LiteralPath $marker
+    $global:D.Accounts['mine'] = $true; $r.OwnAdmin = Invoke-Install; $r
+}
+Add-Scenario 'an unfinished first run' {
+    # Ended between the first account and its check, with a database somebody else made: a new InfluxDB has none.
+    $null = Invoke-Install; [IO.File]::WriteAllText($marker, 'new'); $null = icacls $marker /setowner '*S-1-5-32-544' /Q
+    $r = Invoke-Install; $global:D.Databases.Clear(); $r.Again = Invoke-Install; $r.Marker = Test-Path -LiteralPath $marker; $r
+}
+Add-Scenario 'accounts file restored' {
+    # InfluxDB has accounts, one of them its owner's, and the file is gone for one run: nothing was made, so nothing is checked later.
+    $null = Invoke-Install; $global:D.Accounts['mine'] = $true; $f = "$data\influxdb\credentials.json"; $was = [IO.File]::ReadAllText($f)
+    [IO.File]::Delete($f); $r = Invoke-Install -Fail 'influx-other-accounts'; $r.Marker = Test-Path -LiteralPath $marker
+    Write-RestrictedFile -Path $f -Content $was; $r.Again = Invoke-Install; $r
+}
+Add-Scenario 'no answer to the first account' { New-DataWithoutAccount; $r = Invoke-Install -Fail 'influx-no-answer'; $r.Again = Invoke-Install; $r }
 # ------------------------------------------------------------------ what is refused, with everything left as it was
 function Invoke-Refused([scriptblock]$Change) {
     & $Change; $before = Get-Snapshot

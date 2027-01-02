@@ -48,8 +48,36 @@ Describe 'Installing the local InfluxDB and Grafana (the real script against dou
         $x.Tasks | Should -Be @('wtf-double Grafana Running', 'wtf-double InfluxDB Running')
         $x.Unsafe | Should -BeNullOrEmpty
         $x.Leftovers | Should -BeNullOrEmpty
-        $x.PasswordLeft | Should -BeFalse
+        $x.PasswordLeft | Should -BeFalse; $x.Marker | Should -BeFalse
         $x.Accounts | Should -Be @('wtf_admin True', 'telegraf False', 'grafana False'); $x.Databases | Should -Be 'pcmetrics'
+    }
+    It 'refuses a second administrator again on the next run, when a rollback leaves the accounts' {
+        $x = Get-Result 'second administrator over old data'
+        $x.Accounts | Should -Contain 'someone True' -Because 'they belong to data that was there before'
+        $x.MarkerProblem | Should -BeNullOrEmpty
+        foreach ($r in $x, $x.Again) {
+            $r.Error | Should -BeLike '*not used*the administrator someone*move that folder away*'
+            $r.Error | Should -Not -BeLike '*Run setup again. If*' -Because 'that alone does not help here'
+        }
+    }
+    It 'accepts the accounts once the check has passed, and then also an administrator its owner adds' {
+        $x = Get-Result 'second administrator over old data'
+        $x.Cleared.Error | Should -BeNullOrEmpty; $x.Marker | Should -BeFalse
+        $x.OwnAdmin.Error | Should -BeNullOrEmpty
+    }
+    It 'still knows on the next run that the InfluxDB was new' {
+        $x = Get-Result 'an unfinished first run'
+        $x.Error | Should -BeLike '*not used*the database pcmetrics*'
+        $x.Again.Error | Should -BeNullOrEmpty; $x.Marker | Should -BeFalse
+    }
+    It 'checks the accounts on the next run when InfluxDB did not answer while the first was made' {
+        $x = Get-Result 'no answer to the first account'
+        $x.Error | Should -BeLike '*timed out*'; $x.Again.Error | Should -BeLike '*not used*the administrator someone*'
+    }
+    It 'does not check accounts that setup did not make: the accounts file was missing for one run' {
+        $x = Get-Result 'accounts file restored'
+        $x.Error | Should -BeLike 'InfluxDB already has accounts that*'; $x.Marker | Should -BeFalse
+        $x.Again.Error | Should -BeNullOrEmpty
     }
     It 'keeps both on the next run, although they have written data since' {
         $x = (Get-Result 'fresh').Again

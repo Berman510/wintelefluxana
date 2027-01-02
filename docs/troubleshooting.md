@@ -13,6 +13,7 @@ Find your symptom or message:
 - [Installer exit codes](#installer-exit-codes)
 - [Tray, scripts and Telegraf](#tray-scripts-and-telegraf)
 - [The data of the local InfluxDB and Grafana is refused](#the-data-of-the-local-influxdb-and-grafana-is-refused)
+- [Setup does not use InfluxDB because of an account in it](#setup-does-not-use-influxdb-because-of-an-account-in-it)
 - [Asking for help](#asking-for-help)
 
 ## Dashboard and data
@@ -64,6 +65,7 @@ For PCs that read their sensors with HWiNFO.
 | Setup: `Close the other setup window first` | Another setup or settings window runs from the files to be replaced. Close it and press **Try again**. Nothing was changed. |
 | After `-Upgrade` the PC is still on the 1.x plugin | That was chosen before (`-SensorSource ''` or a 1.x hardware profile) and is kept. To change it: `.\install.ps1 -Upgrade -SensorSource hwinfo` or `lhm` ([why](installation.md#upgrade-repair-and-rollback)). |
 | Installer: `someone other than an administrator could have changed their data` | The installer refuses the data of the local InfluxDB and Grafana, and changed nothing. See [how to go on](#the-data-of-the-local-influxdb-and-grafana-is-refused). |
+| Installer: `InfluxDB is not used: ... in it is not setup's` | The local InfluxDB has an account or a database that setup did not make. See [how to go on](#setup-does-not-use-influxdb-because-of-an-account-in-it). |
 | Installer or uninstaller: `... can be changed by non-administrators` (or `non-administrators could change it`) | The named file or folder is owned by, or can be changed by, a user account (an administrator's own account counts too). Set its owner to the Administrators group and remove other accounts' right to change it, or move it away, then run again ([files and folders](security.md#files-and-folders)). |
 | `The installed InfluxDB password ... not sent` (or `token`) | It is used only for the server, version and user or organization it was given for. Give the one for this server, or add `-ReuseInfluxCredential` to `install.ps1` ([credentials](security.md#credentials)). |
 | `InfluxDB's address ... leads to another one` or `Grafana's address ... leads to another one` | The redirect is not followed. Give the address the server itself answers at (Grafana's message names it). |
@@ -114,6 +116,28 @@ look right by now. Move the whole folder away and run the installer again.
 
 **If the message names a link or a file with a second name**, do not use these commands. They would
 also change files outside the folder. Move the folder away, or delete the link first.
+
+## Setup does not use InfluxDB because of an account in it
+
+When setup makes the first accounts of the local InfluxDB, it checks that no other program did the same. The
+message names the account or database that it found. The install was rolled back.
+
+**If the message says to run setup again**, nothing of that InfluxDB was kept, and a second run starts anew.
+
+**If the message says that the accounts stay**, the InfluxDB data was there before, so the rollback left it. Every
+run stops at the same place until you decide:
+
+- **You do not know the account.** Find the program that made it first. Then move the data folder away in an
+  elevated window and run the installer again. It starts with an empty InfluxDB; the old history stays in the folder
+  you moved.
+
+  ```powershell
+  Stop-ScheduledTask 'wintelefluxana InfluxDB' -ErrorAction SilentlyContinue
+  Rename-Item C:\ProgramData\wintelefluxana\influxdb influxdb.old
+  ```
+
+- **The account is yours.** Delete `C:\ProgramData\wintelefluxana\influxdb\accounts-not-checked.txt` in an elevated
+  window and run the installer again. It then uses this InfluxDB with every account in it.
 
 ## Asking for help
 
