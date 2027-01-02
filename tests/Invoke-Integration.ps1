@@ -744,6 +744,8 @@ foreach ($v in $Versions) {
         New-ItDatabase $v $url $token 'pcs'
         $c = $conn.PSObject.Copy(); $c.Database = 'pcs'
         Test-PcDatabase -Connection $c
+        # InfluxDB 3 Core allows five databases, and the steps below need them all.
+        if ($v -eq '3') { $null = Invoke-RestMethod -Method Delete -Uri "$url/api/v3/configure/database?db=pcs&hard_delete_at=now" -Headers @{ Authorization = "Bearer $token" } }
     }
     $sensorDbUp = Test-Step "InfluxDB $v.x: a second database for the 2.0 collector" {
         New-ItDatabase $v $url $token $sensorDb
