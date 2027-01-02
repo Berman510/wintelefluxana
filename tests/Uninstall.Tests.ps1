@@ -384,6 +384,14 @@ Describe 'uninstall.ps1 -WhatIf' -Tag 'RunsUninstaller' {
         $r.Text | Should -Match 'Keep    Local history'
         $r.Text | Should -Match ([regex]::Escape("on target `"$($f.DataRoot)\output`""))
     }
+    It 'removes the data folder with every file an install writes there, so that the next install finds it free' {
+        $f = New-FakeInstall -Without 'dataDir'; [void][IO.Directory]::CreateDirectory("$($f.DataRoot)\telegraf\backups")
+        foreach ($n in 'telegraf.conf', 'hardware-profile.json', 'collector-profile.json', 'pc-registration.lp') { Set-Content -LiteralPath "$($f.DataRoot)\telegraf\$n" -Value 'x' }
+        $r = Invoke-UninstallWhatIf $f.DataRoot @('-NonInteractive')
+        $r.Code | Should -Be 0 -Because $r.Text
+        $r.Text | Should -Match ([regex]::Escape("on target `"$($f.DataRoot)\telegraf`""))
+        ($r.Text -replace '\s+', ' ') | Should -Not -Match 'did not create \(pc-registration'
+    }
     It '-NonInteractive with an option that asks: exit code 2, nothing changed' {
         $f = New-FakeInstall
         foreach ($o in '-Interactive', '-RemoveHWiNFO', '-RemovePawnIO') {

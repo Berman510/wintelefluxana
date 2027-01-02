@@ -602,6 +602,26 @@ Describe 'Get-UnownedEntry (only our files are deleted)' {
         foreach ($n in $names) { Set-Content -LiteralPath (Join-Path $i $n) -Value x }
         @(Get-UnownedEntry -Path $i -Kind InstallDir) | Should -HaveCount 0
     }
+    It 'owns every file the installer writes into the data folder' {
+        # One that is missing from the names here stays after an uninstall, and the next install refuses the folder.
+        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..\src\install.ps1'), [ref]$null, [ref]$null)
+        $assigned = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] }, $true))
+        $written = @($assigned | Where-Object { $_.Left.Extent.Text -ceq '$targetFiles' })
+        $written.Count | Should -Be 2
+        $DataDir = 'D'; $InstallDir = 'P'; $ServiceScripts = @('x.ps1')
+        $null = $DataDir, $InstallDir, $ServiceScripts      # used by the lines of the installer below
+        # The variables in the list (the installed telegraf.conf, the registration) as the installer sets them, then the list itself.
+        foreach ($v in $written | ForEach-Object { $_.Right.FindAll({ param($n) $n -is [Management.Automation.Language.VariableExpressionAst] }, $true) } | ForEach-Object { $_.VariablePath.UserPath } | Select-Object -Unique) {
+            if ($v -in 'DataDir', 'InstallDir', 'ServiceScripts', '_') { continue }
+            $set = @($assigned | Where-Object { $_.Left.Extent.Text -ceq "`$$v" -and $_.Right.Extent.Text -match '^\(?Join-Path \$DataDir ''' }); $set.Count | Should -Be 1 -Because $v
+            Set-Variable -Name $v -Value (& ([scriptblock]::Create($set[0].Right.Extent.Text)))
+        }
+        $names = @($written | ForEach-Object { & ([scriptblock]::Create($_.Right.Extent.Text)) } | Where-Object { $_ -like 'D\*' } | Split-Path -Leaf)
+        foreach ($n in 'telegraf.conf', 'influxdb-ca.pem', 'hardware-profile.json', 'pc-registration.lp', 'sensor-choices.json', 'dashboard-catalog.json') { $names | Should -Contain $n }
+        $d = Join-Path $TestDrive 'data-written'; New-Item -ItemType Directory -Path $d | Out-Null
+        foreach ($n in $names) { Set-Content -LiteralPath (Join-Path $d $n) -Value x }
+        @(Get-UnownedEntry -Path $d -Kind DataDir) | Should -BeNullOrEmpty
+    }
     It 'owns the 2.0 collector folder and its profile, and nothing that merely looks like them' {
         $i = Join-Path $TestDrive 'bin-c20'
         New-Item -ItemType Directory -Path (Join-Path $i 'collector'), (Join-Path $i 'collectors') | Out-Null
