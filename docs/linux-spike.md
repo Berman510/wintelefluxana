@@ -17,7 +17,7 @@ Collector and Telegraf together: about 0.2% of one core and 69 MB (three minutes
 |---|---|---|
 | CPU, GPU, NVMe, DIMM and network temperatures; GPU power, clocks, load, VRAM; CPU clocks and load; PCIe errors (AER) | yes | sysfs, procfs |
 | Motherboard fans, duty, voltages, temperatures | once the driver is loaded | `modprobe nct6683 force=1`: the driver knows the chip (NCT6686D), not ASRock's vendor id on this board |
-| CPU package power | no (root-only since PLATYPUS, CVE-2020-8694) | read access for one group |
+| CPU package power | no (root-only since PLATYPUS, CVE-2020-8694) | the root service publishes a 10-second average in `/run/ltfa`; the counters stay root-only |
 | Drive health | no | `smartctl` every 5 minutes into `/run/ltfa`, without the serial number |
 
 ## SteamOS
@@ -26,6 +26,13 @@ Collector and Telegraf together: about 0.2% of one core and 69 MB (three minutes
   plus `/opt/ltfa` (on the home partition, owned by root) and `/etc/systemd/system/ltfa-sensors.service`.
 - A system update keeps `*.service` and `*.wants` in `/etc/systemd/system`, but not `*.timer` or `/etc/modules-load.d`
   (`/usr/lib/rauc/atomic-update-keep.conf`). That is why one service loads the driver and repeats the drive check.
+- An update replaces the system image and resets `/etc` to it, except for the keep list (the old `/etc` is backed up in
+  `/var/lib/steamos-atomupd/etc_backup`). `/home` and `/opt` are on another partition and stay. So every part of the spike
+  should stay; what can break is what it uses from the image: the kernel's driver, Python, smartctl.
+- Flathub is no route for the collector: a Flatpak cannot load a driver or install the root service, and Flathub's
+  [requirements](https://docs.flathub.org/docs/for-app-authors/requirements) refuse apps that rely on host components, system
+  utilities and apps that are only a tray icon. The sandbox does see `/sys/class` and `/sys/devices`, read-only. The
+  per-user tarball with its own installer stays the plan; an app with a real window could be a Flatpak later.
 - Python 3, smartctl, MangoHud and `amdgpu.ids` (GPU names) are part of the system.
 - Not tested yet: a reboot, a system update, suspend and resume.
 

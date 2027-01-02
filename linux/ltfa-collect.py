@@ -5,12 +5,13 @@
   ltfa-collect.py scan [FILE]  the PC's readings as a sensor scan (what Wtf.Collector profile writes)
 
 Standard library only. Runs without root. What needs root is prepared by ltfa-sensors.sh: the motherboard
-driver, read access to the CPU energy counters, and the drives' SMART data in /run/ltfa.
+driver, and the CPU power and the drives' SMART data in /run/ltfa.
 A reading that cannot be taken is left out: never a zero or a repeated value in its place.
 """
 import datetime, glob, json, math, os, re, sys, time
 
-SMART_DIR = "/run/ltfa"
+ROOT_DIR = "/run/ltfa"      # written by ltfa-sensors.sh
+POWER_MAX_AGE = 25           # seconds; refreshed every 10
 SMART_MAX_AGE = 900          # seconds; ltfa-sensors.sh refreshes every 300
 UNIT_NAMES = {"bytes_per_second": "BytesPerSecond"}
 
@@ -65,7 +66,7 @@ class Collector:
         self.out.append(dict(component=component, sensor=sensor, reading=reading, unit=unit, value=float(value),
                              tags=tags, name=name, label=label))
 
-    def rate(self, key, value, now, wrap=None):
+    def rate(self, key, value, now):
         """Change per second of a counter since the last gather; None the first time and after a reset."""
         if value is None:
             return None
@@ -73,11 +74,7 @@ class Collector:
         if last is None or now <= last[1]:
             return None
         d = value - last[0]
-        if d < 0:
-            if not wrap:
-                return None
-            d += wrap
-        return d / (now - last[1])
+        return d / (now - last[1]) if d >= 0 else None
 
     def gather(self):
         self.out, self.errors = [], 0
@@ -141,17 +138,10 @@ class Collector:
             add("cpu_max_thread_usage", "percent", max(usage.values()), "CPU Thread Max")
 
     def rapl(self):
-        names = {"package-0": ("cpu_package_power", "Package")}
-        if self.hwmon.get("coretemp"):                     # Intel: all cores. AMD's "core" counter is of one core only
-            names["core"] = ("cpu_cores_power", "Cores")
-        for d in sorted(glob.glob("/sys/class/powercap/intel-rapl:*")):
-            name = maybe(d + "/name")
-            if name not in names:
-                continue
-            uj = int(text(d + "/energy_uj"))               # PermissionError until ltfa-sensors.sh has run
-            w = self.rate(d, uj, time.monotonic(), num(d + "/max_energy_range_uj"))
-            self.add("cpu", "cpu", names[name][0], "watt", w * 1e-6 if w is not None else None,
-                     self.cpu_name, names[name][1], cpuIndex="0")
+        # The average ltfa-sensors.sh measured: the energy counters are for root only.
+        path = ROOT_DIR + "/cpu_package_watts"
+        if os.path.exists(path) and time.time() - os.path.getmtime(path) <= POWER_MAX_AGE:
+            self.add("cpu", "cpu", "cpu_package_power", "watt", float(text(path)), self.cpu_name, "Package", cpuIndex="0")
 
     def gpus(self):
         found = []
@@ -259,7 +249,7 @@ class Collector:
             if node in blocks:
                 for op, v, label in (("read", blocks[node][0], "Read Rate"), ("write", blocks[node][1], "Write Rate")):
                     add("drive_rate", "bytes_per_second", self.rate((drive, op), v, now), label, op=op)
-            path = f"{SMART_DIR}/{os.path.basename(ctrl)}.json"
+            path = f"{ROOT_DIR}/{os.path.basename(ctrl)}.json"
             if not os.path.exists(path) or time.time() - os.path.getmtime(path) > SMART_MAX_AGE:
                 continue
             with open(path, encoding="utf-8") as f:

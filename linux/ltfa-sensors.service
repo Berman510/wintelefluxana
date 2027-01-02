@@ -2,7 +2,7 @@
 Description=LTFA sensor access (motherboard driver, CPU power, drive health)
 
 [Service]
-ExecStart=/opt/ltfa/ltfa-sensors.sh deck
+ExecStart=/opt/ltfa/ltfa-sensors.sh
 RuntimeDirectory=ltfa
 Restart=on-failure
 RestartSec=30
