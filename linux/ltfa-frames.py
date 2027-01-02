@@ -11,6 +11,7 @@ import collections, glob, json, math, os, re, signal, sys, time
 
 OUT = os.environ.get("RUNTIME_DIRECTORY", "/run/ltfa-frames") + "/games.json"
 INSTANCE = "/sys/kernel/tracing/instances/ltfa_frames"
+PROC = "/proc"
 WINDOW, EVERY = 10.0, 2.0
 # In order of preference. Mesa's presentation thread, for any Vulkan program in an X11 window; vkd3d-proton's, Direct3D 12 only.
 # In Game Mode, for any game: gamescope's own thread, which the game's presenting thread wakes; there the waker is the game.
@@ -51,6 +52,19 @@ def intervals(times):
     return sorted((b - a) * 1000 for a, b in zip(t, t[1:]) if b > a)
 
 
+def launched_by_steam(pid):
+    """Whether Steam's launcher of a game is among the parents of a process. Steam's own windows, browsers and the desktop have none."""
+    for _ in range(64):
+        with open(f"{PROC}/{pid}/status") as f:
+            pid = int(re.search(r"^PPid:\s+(\d+)", f.read(), re.M)[1])
+        if pid < 2:
+            break
+        with open(f"{PROC}/{pid}/cmdline", encoding="utf-8", errors="replace") as f:
+            if "SteamLaunch" in f.read().split("\0")[1:2]:
+                return True
+    return False
+
+
 class Frames:
     def __init__(self):
         self.presents = {}                                 # (thread id, id of the thread that woke it) -> (marker, times)
@@ -69,15 +83,15 @@ class Frames:
             self.commits.append(float(m[1]))
 
     def program(self, tid):
-        """The Windows program a thread belongs to, or None: native programs are left out, browsers and launchers among them."""
+        """The game a thread belongs to, or None. A Windows program is one; a native program only when Steam launched it as a game."""
         if tid not in self.owner:
             self.owner[tid] = None
             try:
-                with open(f"/proc/{tid}/status") as f:
+                with open(f"{PROC}/{tid}/status") as f:
                     pid = int(re.search(r"^Tgid:\s+(\d+)", f.read(), re.M)[1])
-                with open(f"/proc/{pid}/cmdline", encoding="utf-8", errors="replace") as f:
+                with open(f"{PROC}/{pid}/cmdline", encoding="utf-8", errors="replace") as f:
                     exe = re.split(r"[\\/]", f.read().split("\0")[0])[-1]
-                if re.fullmatch(r"[^\x00-\x1f]{1,100}\.exe", exe, re.I):
+                if re.fullmatch(r"[^\x00-\x1f]{1,100}", exe) and (exe.lower().endswith(".exe") or launched_by_steam(pid)):
                     self.owner[tid] = (pid, exe)
             except (OSError, TypeError):
                 pass

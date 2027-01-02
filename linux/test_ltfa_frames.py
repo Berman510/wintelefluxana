@@ -60,5 +60,27 @@ class FrameCounting(unittest.TestCase):
         self.assertAlmostEqual(fps["framerate_presented_0_1_low"], 1000 / 100, 1)
 
 
+class WhichProgramsAreGames(unittest.TestCase):
+    def names(self, processes):
+        """The game's name, or None, for each of {id: (parent id, command line)}."""
+        with tempfile.TemporaryDirectory() as d:
+            for pid, (parent, command) in processes.items():
+                os.mkdir(f"{d}/{pid}")
+                with open(f"{d}/{pid}/status", "w") as f:
+                    f.write(f"Name:\tx\nTgid:\t{pid}\nPid:\t{pid}\nPPid:\t{parent}\n")
+                with open(f"{d}/{pid}/cmdline", "w") as f:
+                    f.write("\0".join(command) + "\0")
+            with mock.patch.object(lf, "PROC", d, create=True):
+                found = {pid: lf.Frames().program(pid) for pid in processes}
+        return {pid: who and who[1] for pid, who in found.items()}
+
+    def test_a_native_program_is_a_game_only_when_steam_launched_it(self):
+        self.assertEqual(self.names({
+            1: (0, ["/sbin/init"]), 10: (1, ["/home/u/steam", "-gamepadui"]), 11: (10, ["/home/u/steamwebhelper", "--type=gpu-process"]),
+            20: (10, ["/home/u/reaper", "SteamLaunch", "AppId=1", "--", "/games/My Game/bin/game"]), 21: (20, ["/usr/bin/bwrap"]),
+            22: (21, ["/games/My Game/bin/game"]), 30: (1, ["/usr/bin/firefox"]), 40: (1, ["S:\\common\\A Game\\A Game.exe", "-x"]),
+        }), {1: None, 10: None, 11: None, 20: None, 21: "bwrap", 22: "game", 30: None, 40: "A Game.exe"})
+
+
 if __name__ == "__main__":
     unittest.main()

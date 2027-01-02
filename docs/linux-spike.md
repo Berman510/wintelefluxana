@@ -40,8 +40,12 @@ In Game Mode a game has no `WSI swapchain q` thread. There its presenting thread
 counted for games without vkd3d's thread. Checked with a Direct3D 11 game (DXVK): 313 wake-ups and 313 display commits in 10 s, and
 31.3 FPS from the service.
 
-**Known gap:** native Linux games are not counted, in either mode: only programs named `.exe` are taken for games, which keeps
-browsers and launchers out. **Not checked:** large stutters, OpenGL and Vulkan games, Direct3D 11 in the desktop session, NVIDIA. `linux/test_ltfa_frames.py` tests the counting.
+A native Linux program counts as a game only when Steam's launcher (`reaper SteamLaunch`) is among its parents, which keeps browsers
+and Steam's own windows out. Checked with a native game in Game Mode: 1750 wake-ups and 1750 display commits in 10 s, 175.0 FPS.
+A native game started outside Steam is not counted, and one that runs in an interpreter would get the interpreter's name.
+
+**Not checked:** large stutters, OpenGL games, Windows games that use Vulkan, Direct3D 11 and native games in the desktop session,
+NVIDIA. `linux/test_ltfa_frames.py` tests the counting.
 
 ## What needs root
 

@@ -41,6 +41,9 @@ def save(d, a):
     # one, and every panel says "No data".
     d["templating"]["list"] = [v for v in d["templating"]["list"] if v["name"] != "ds"]
     d = json.loads(json.dumps(d).replace("${ds}", a.datasource_uid))
+    # Native games have no .exe in their names; ltfa-frames.py publishes games only, so nothing else needs keeping out.
+    exe = json.dumps('"process" =~ /\\.exe$/ AND ')[1:-1]
+    d = json.loads(json.dumps(d).replace(exe, ""))
     for p in d["panels"] + [x for row in d["panels"] for x in row.get("panels", [])]:
         if p["id"] == 203:
             p["description"] = ("GPU Busy close to the frame time = the GPU is the limit. Well below it = something else is: the CPU, "
