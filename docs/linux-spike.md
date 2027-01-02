@@ -94,3 +94,13 @@ NVIDIA. `linux/test_ltfa_frames.py` tests the counting.
 - No Linux source yet: event log and crash panels (the journal), link speed, annotations, benchmarks.
 - New readings: `pcie_aer_*_errors`, `nic_errors_total`, `nic_discards_total`, `nic_temperature`, `media_errors`,
   `unsafe_shutdowns`, `gpu_shared_memory_used`.
+
+## Trials for the Linux edition
+
+- **Dashboard generator on Linux:** under PowerShell 7.7.1 on Ubuntu (WSL), from the same scan, 11 generated files had no difference in
+  content from those made on Windows, once two places were fixed in a copy: the atomic rename in `Wtf.Common.psm1` (kernel32) and the host
+  facts in `SensorProfile.psm1` (`SystemRoot`, `SystemDrive`, `COMPUTERNAME`, CIM). About 3 s and 320 MB of memory; 73 MB to download.
+  Not run on SteamOS itself.
+- **Entry in Steam's quick access menu:** a throwaway program added an icon beside Decky's through Steam's local debugging port, opened a
+  panel when selected, updated it every 2 s and removed it again. The entry has to be added to the list Steam itself keeps, or selecting it
+  does nothing. Buttons in the panel, and a window over a running game, were not tried.
