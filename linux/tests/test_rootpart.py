@@ -73,6 +73,8 @@ def sandboxed(test):
 class Sandbox(unittest.TestCase):
     """Only used inside the namespaces."""
 
+    own_hardware = False
+
     def prepare(self):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
@@ -116,9 +118,10 @@ class Sandbox(unittest.TestCase):
     def hardware(self, *texts):
         """This PC's IDs as the kernel gives them, None for a file that is not there."""
         folder = Path("/sys/class/dmi/id")
-        if not folder.exists():
+        if not self.own_hardware:             # a real PC has these files, and only real root may change them
             self.mount("-t", "tmpfs", "tmpfs", "/sys/class")
             folder.mkdir(parents=True)
+            self.own_hardware = True
         for name, text in zip(DMI, texts, strict=True):
             (folder / name).unlink(missing_ok=True)
             if text is not None:
@@ -997,6 +1000,12 @@ class Sensors(Sandbox):
         super().prepare()
         for folder in ("/sys/fs/cgroup", "/sys/class"):
             self.mount("-t", "tmpfs", "tmpfs", folder)
+        devices = self.dir / "dev"            # without the real drives
+        devices.mkdir()
+        (devices / "null").touch()
+        (devices / "fd").symlink_to("/proc/self/fd")
+        self.mount("--bind", "/dev/null", str(devices / "null"))
+        self.mount("--rbind", str(devices), "/dev")
         self.stand_in("/usr/bin/sleep", 'echo "sleep $*" >> /run/calls; read -rt 0.02 <> <(:) || :')
         self.stand_in("/usr/sbin/modprobe", 'echo "modprobe $*" >> /run/calls')
         self.rapl = Path("/sys/class/powercap/intel-rapl:0")

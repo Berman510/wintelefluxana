@@ -693,6 +693,10 @@ jobs:
         if: matrix.generator == ''
         run: |
           set -euo pipefail
+          # These tests put an empty folder in the place of /opt, where setup-python keeps Python.
+          cp -a "$pythonLocation" "$RUNNER_TEMP/python"
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/python/lib" PATH="$RUNNER_TEMP/python/bin:$PATH"
+          python -c 'import sys; print(sys.version, sys.prefix); assert not sys.prefix.startswith("/opt/")'
           python -B -m unittest discover -s linux/tests -t linux 2>&1 | tee "$RUNNER_TEMP/tests.txt"
           # Here everything can run: a skipped test is one that nobody would miss.
           if [[ $(tail -n 1 "$RUNNER_TEMP/tests.txt") == *skipped* ]]; then echo "::error::Tests were skipped"; exit 1; fi
