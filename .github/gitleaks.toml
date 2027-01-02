@@ -9,7 +9,7 @@ useDefault = true
 description = "Made-up hardware mark keys in the PC identity test cases"
 condition = "AND"
 regexTarget = "secret"
-paths = ['^tests/fixtures/pc-identity\.json$']
+paths = ['^(?:linux/)?tests/fixtures/pc-identity\.json$']
 regexes = [
   '^(?:00112233445566778899aabbccddeeff){2}$',
   '(?i)^(?:f0e1d2c3b4a5968778695a4b3c2d1e0f){2}$',
