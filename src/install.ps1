@@ -35,6 +35,8 @@ Modes (see docs/operations.md):
                  'auto'), installs nothing, writes nothing to InfluxDB, needs no credentials or admin.
   -Validate      Checks connectivity, credentials and write (and, with read access, read-back) to
                  InfluxDB; changes nothing on this PC. Writes one marker point to InfluxDB.
+  -ListPcs       Shows the PCs the database knows (name, last seen, CPU and graphics card) and what an install
+                 would do about the name of this one. With an install here it needs no other parameter.
   -WhatIf        Discovers hardware, generates files (where -GenerateOnly would) and prints every action
                  an install would take.
   Uninstall: uninstall.ps1 (run it without flags to choose what is kept; -RemoveData deletes local data).
@@ -91,6 +93,9 @@ param(
     [string]$ReadUsername,                          # optional read-only 1.x user for the delivery check
     [securestring]$ReadPassword,
     [securestring]$ReadToken,                       # optional read token (2.x/3.x) for the delivery check
+    [string]$PcName,                                # the name this PC's data is stored under (default: Windows' name of the PC); Windows' own name does not change
+    [string]$ContinuePc,                            # go on with the history of a PC the database knows, under its name: after a reinstall, or with a new mainboard
+    [switch]$ListPcs,                               # show the PCs the database knows, and which one this would be; changes nothing
     [string]$CaCertificate,                         # PEM file of a private CA for https:// InfluxDB (copied next to the config)
     [string]$ServiceName = 'wintelefluxana-telegraf',
     [string]$InstallDir = (Join-Path $env:ProgramFiles 'wintelefluxana\telegraf'),
@@ -175,6 +180,7 @@ Import-Module (Join-Path $Scripts 'AppInstall.psm1') -Force          # 2.0: the 
 Import-Module (Join-Path $Scripts 'AppStartup.psm1') -Force          # 2.0: the app's startup entry and Start menu entry, and starting the tray
 Import-Module (Join-Path $Scripts 'SensorChoices.psm1') -Force       # 2.0: what is not collected, and what the dashboard hides
 Import-Module (Join-Path $Scripts 'GeneratedFiles.psm1') -Force      # where the generated files are made, and their copies in -OutputDir
+Import-Module (Join-Path $Scripts 'PcIdentity.psm1') -Force          # which PC this is: the name its data is stored under
 . (Join-Path $Scripts 'Install-Wizard.ps1')
 
 function Read-Answer([string]$Prompt, [switch]$Secure, [string]$Flag) {
@@ -182,7 +188,7 @@ function Read-Answer([string]$Prompt, [switch]$Secure, [string]$Flag) {
     if ($NonInteractive -or -not (Test-TuiAvailable)) { Fail 2 "$Prompt is needed but there is no interactive console: pass $Flag." }
     if ($Secure) { Read-Host $Prompt -AsSecureString } else { Read-Host $Prompt }
 }
-$Plan = [bool]$WhatIfPreference; $WhatIfPreference = $false     # -WhatIf: plan only; generation still writes to -OutputDir
+$Plan = [bool]$WhatIfPreference -or $ListPcs; $WhatIfPreference = $false     # -WhatIf: plan only; generation still writes to -OutputDir
 # A relative path means PowerShell's current folder. .NET would take the one PowerShell was started in: "cd" does not change it.
 foreach ($name in 'OutputDir', 'ProfilePath', 'ExtraProfiles', 'InstallDir', 'DataDir', 'CollectorDir', 'AppDir', 'CaCertificate', 'HWiNFOPath') {
     if (-not $PSBoundParameters.ContainsKey($name)) { continue }
@@ -204,12 +210,16 @@ $delivery = 'skipped'
 $secretsToScrub = New-Object Collections.Generic.List[string]
 $stackTx = @{}       # Install-LocalStack.ps1 fills .Tx: undone if the install fails, completed when it commits
 $InstallRoot = $null; $installRootExisted = $null; $dataDirsMade = @(); $collectorStaged = $null; $appStaged = $null; $scanDir = $null; $scan = $null       # 2.0: deleted at the end, whatever happens
+$choosePc = $false      # the setup wizard's "Continue another PC's history"
 $genDir = $null; $genStaged = $null       # where this run's files are generated; $genStaged: the protected folder of an install, deleted at the end
 try {
     # ============================================================== settings / mode
     $modes = @($GenerateOnly, $Validate, $Upgrade, $Repair) | Where-Object { $_ }
     if ($modes.Count -gt 1) { Fail 2 'Use only one of -GenerateOnly, -Validate, -Upgrade, -Repair.' }
     if ($MigrateLegacy -and $KeepLegacy) { Fail 2 'Use either -MigrateLegacy or -KeepLegacy.' }
+    if ($PcName -and $ContinuePc) { Fail 2 'Use either -PcName (a name of its own) or -ContinuePc (the history of another PC).' }
+    if ($PSBoundParameters.ContainsKey('PcName')) { $why = Get-PcNameProblem $PcName; if ($why) { Fail 2 "-PcName cannot be used: $why" } }
+    if ($ContinuePc -and $GenerateOnly) { Fail 2 '-ContinuePc needs a look at the database, which -GenerateOnly does not take: pass -PcName with the name instead.' }
     $ManifestPath = Get-WtfManifestPath -DataRoot (Split-Path -Parent $DataDir)
     # The manifest says what an install replaces and removes, and where. So it must be one only administrators could have
     # written, which is checked before anything in it is used, and it is read once: what was checked is what is used.
@@ -248,7 +258,8 @@ try {
     $collectorFound = if ($CollectorDir) { '' } else { Find-SetupPackage -SetupFolder $PSScriptRoot -Kind collector }
     if ($collectorFound) { $CollectorDir = $collectorFound }
     # ---- setup wizard: on request, or when nothing says what to do and someone is at the console
-    $nothingChosen = -not ($InfluxUrl -or $Local -or $Upgrade -or $Repair -or $Validate)
+    if ($ListPcs -and $manifest -and -not ($InfluxUrl -or $Local -or $Upgrade -or $Repair)) { $Upgrade = [switch]$true }
+    $nothingChosen = -not ($ListPcs -or $InfluxUrl -or $Local -or $Upgrade -or $Repair -or $Validate)
     if ($ChangeSettings) { $Interactive = [switch]$true }
     if ($Interactive -and $NonInteractive) { Fail 2 'Use either -Interactive or -NonInteractive.' }
     if ($Interactive -and -not (Test-TuiAvailable)) { Fail 2 '-Interactive needs an interactive console; pass the settings as flags instead (see Get-Help .\install.ps1).' }
@@ -266,6 +277,7 @@ try {
         $answers = Invoke-InstallWizard -Current $cur -Manifest $manifest
         if ($null -eq $answers) { Write-Host ''; Write-Host 'Cancelled: nothing was changed.'; exit 0 }
         if ($answers.WhatIfPlan) { $Plan = $true; $answers.Remove('WhatIfPlan') }
+        if ($answers.ChoosePc) { $choosePc = $true; $answers.Remove('ChoosePc') }      # which PC is asked once the database can be read
         foreach ($k in @($answers.Keys)) { Set-Variable -Name $k -Value $answers[$k]; $PSBoundParameters[$k] = $answers[$k] }
         $modes = @($GenerateOnly, $Validate, $Upgrade, $Repair) | Where-Object { $_ }
         if ($conflict -and -not ($Plan -or $GenerateOnly -or $Validate)) { Fail $conflict.Code $conflict.Message }     # the wizard can turn -GenerateOnly into an install
@@ -305,6 +317,7 @@ try {
         }
         Info "Using the settings recorded in $ManifestPath"
     }
+    if ($ListPcs) { $Validate = [switch]$true }      # like it, only the database matters: no packages, no sensors, no HWiNFO
     # No source named: HWiNFO through the 2.0 collector, for a new install and for the first upgrade from 1.x. A repair changes nothing.
     if (-not $PSBoundParameters.ContainsKey('SensorSource') -and -not $SensorSource -and -not ($Repair -or $GenerateOnly -or $Validate)) {
         $SensorSource = Get-DefaultSensorSource -Manifest $manifest -ProfilePath $ProfilePath -HasPackage:([bool]$CollectorDir)
@@ -355,41 +368,58 @@ try {
     # overview. The shared dashboard of earlier versions (one uid for every PC) moves to this PC's own uid, as does a
     # tray link to it. A local install has its own Grafana and one PC: one dashboard, as before.
     $perPc = -not $Local
-    $pcHost = Get-WtfHostName                     # the host tag Telegraf writes
-    if ($perPc -and -not $PSBoundParameters.ContainsKey('DashboardUid') -and $DashboardUid -eq 'wintelefluxana-gaming') { $DashboardUid = Get-PcDashboardUid $pcHost }
-    # 2.0: a dashboard of its own, next to this PC's 1.x one, which stays as it is with its history (and back again).
-    $dashPlan = Get-CollectorDashboardPlan -SensorSource $SensorSource -Manifest $manifest -PerPc:$perPc -HostName $pcHost -Uid $DashboardUid -UidGiven:$PSBoundParameters.ContainsKey('DashboardUid') `
-        -Title $DashboardTitle -TitleGiven:$PSBoundParameters.ContainsKey('DashboardTitle') -PcUid (Get-PcDashboardUid $pcHost) -SensorPcUid (Get-PcDashboardUid $pcHost -Sensor) -SensorCaseUid (Get-PcCaseDisplayUid $pcHost)
-    if ($dashPlan.Problem -and -not $Validate) { Fail 2 "$($dashPlan.Problem) Nothing was changed." }
-    $DashboardUid = $dashPlan.Uid; $DashboardTitle = $dashPlan.Title
-    $replacedRx = "/d/$([regex]::Escape("$($dashPlan.Replaces)"))(?=[/?#]|$)"
-    if ($dashPlan.Replaces -and "$DashboardLink" -match $replacedRx) {
-        $DashboardLink = $DashboardLink -replace $replacedRx, "/d/$DashboardUid"
-        Info "The tray's Open dashboard now opens $(if ($SensorSource) { 'the 2.0' } else { 'the 1.x' }) dashboard: $(Protect-Url $DashboardLink)"
+    # The host tag Telegraf writes: the name the install has until now. The database can say that it becomes another one
+    # ('Which PC this is' below), and then everything that is named after the PC is worked out again.
+    $pcHere = Get-PcHere -Settings $(if ($manifest) { $manifest.settings })
+    $pcFormer = if ($pcHere.name) { $pcHere.name } else { $pcHere.systemName }
+    $pcHost = if ($GenerateOnly -and $PcName) { $PcName } else { $pcFormer }
+    $given = $PSBoundParameters      # a script block has its own
+    $asGiven = @{ Uid = $DashboardUid; Title = $DashboardTitle; Link = $DashboardLink; CaseDisplay = $CaseDisplay }
+    $nameDashboards = {
+        $DashboardUid = $asGiven.Uid; $DashboardTitle = $asGiven.Title; $DashboardLink = $asGiven.Link; $CaseDisplay = $asGiven.CaseDisplay
+        if ($pcHost -cne $pcFormer) {
+            # The uids of the former name stay with its dashboards: this PC gets those of its new name, and the tray's link follows.
+            if (-not $given.ContainsKey('DashboardUid') -and $DashboardUid -in (Get-PcDashboardUid $pcFormer), (Get-PcDashboardUid $pcFormer -Sensor)) { $DashboardUid = 'wintelefluxana-gaming' }
+            foreach ($uidOf in { param($n) Get-PcCanvasUid $n }, { param($n) Get-PcPhoneUid $n }, { param($n) Get-PcCaseDisplayUid $n }, { param($n) Get-PcDashboardUid $n -Sensor }, { param($n) Get-PcDashboardUid $n }) {
+                if ($perPc) { $DashboardLink = "$DashboardLink" -replace "/d/$([regex]::Escape((& $uidOf $pcFormer)))(?=[/?#]|$)", "/d/$(& $uidOf $pcHost)" }
+            }
+        }
+        if ($perPc -and -not $given.ContainsKey('DashboardUid') -and $DashboardUid -eq 'wintelefluxana-gaming') { $DashboardUid = Get-PcDashboardUid $pcHost }
+        # 2.0: a dashboard of its own, next to this PC's 1.x one, which stays as it is with its history (and back again).
+        $dashPlan = Get-CollectorDashboardPlan -SensorSource $SensorSource -Manifest $manifest -PerPc:$perPc -HostName $pcHost -Uid $DashboardUid -UidGiven:$given.ContainsKey('DashboardUid') `
+            -Title $DashboardTitle -TitleGiven:$given.ContainsKey('DashboardTitle') -PcUid (Get-PcDashboardUid $pcHost) -SensorPcUid (Get-PcDashboardUid $pcHost -Sensor) -SensorCaseUid (Get-PcCaseDisplayUid $pcHost)
+        if ($dashPlan.Problem -and -not $Validate) { Fail 2 "$($dashPlan.Problem) Nothing was changed." }
+        $DashboardUid = $dashPlan.Uid; $DashboardTitle = $dashPlan.Title
+        $replacedRx = "/d/$([regex]::Escape("$($dashPlan.Replaces)"))(?=[/?#]|$)"
+        if ($dashPlan.Replaces -and "$DashboardLink" -match $replacedRx) {
+            $DashboardLink = $DashboardLink -replace $replacedRx, "/d/$DashboardUid"
+            Info "The tray's Open dashboard now opens $(if ($SensorSource) { 'the 2.0' } else { 'the 1.x' }) dashboard: $(Protect-Url $DashboardLink)"
+        }
+        $sharedLinkRx = '/d/wintelefluxana-gaming(?=[/?#]|$)'
+        if ($perPc -and $DashboardUid -ne 'wintelefluxana-gaming' -and "$DashboardLink" -match $sharedLinkRx) {
+            $DashboardLink = $DashboardLink -replace $sharedLinkRx, "/d/$DashboardUid"
+            Info "The tray's Open dashboard now opens this PC's own dashboard: $(Protect-Url $DashboardLink)"
+        }
+        # What opens first. A link to one of this PC's two dashboards follows it; to the canvas overview only once that is in
+        # Grafana (a local install puts it there itself, a remote one has to send it: below, after the commit).
+        $canvasUid = Get-PcCanvasUid $pcHost; $phoneUid = Get-PcPhoneUid $pcHost
+        $caseGiven = $given.ContainsKey('CaseDisplay')
+        $choiceArgs = @{ Settings = $(if ($manifest) { $manifest.settings }); FirstDashboard = $FirstDashboard; Local = $Local; Collector2 = [bool]$SensorSource }
+        $dashWas = if ($manifest) { Get-DashboardChoice @choiceArgs }      # what the install has until now
+        $dashChoice = Get-DashboardChoice @choiceArgs -Given $Dashboards -CaseDisplay $CaseDisplay -CaseGiven:$caseGiven
+        if ($dashChoice.Problem) { Fail 2 "$($dashChoice.Problem) Nothing was changed." }
+        $CaseDisplay = $dashChoice.Case; $firstKind = $dashChoice.First
+        $dashUids = @{ Canvas = $canvasUid; Full = $DashboardUid; Phone = $phoneUid; Case = $dashPlan.CaseUid; AllPCs = 'wintelefluxana-overview2' }
+        $linkArgs = @{ MainUid = $DashboardUid; CanvasUid = $canvasUid; PhoneUid = $phoneUid }
+        # Without one of those three, an earlier run set the link to this one; else a link to it is the user's own.
+        if ($dashWas -and $dashWas.First -in 'Case', 'AllPCs') { $linkArgs.OtherUid = $dashUids[$dashWas.First] }
+        if ($perPc -and $firstKind -eq 'Full') { $DashboardLink = Resolve-DashboardLink -Link $DashboardLink @linkArgs -OpenUid $DashboardUid }
     }
-    $sharedLinkRx = '/d/wintelefluxana-gaming(?=[/?#]|$)'
-    if ($perPc -and $DashboardUid -ne 'wintelefluxana-gaming' -and "$DashboardLink" -match $sharedLinkRx) {
-        $DashboardLink = $DashboardLink -replace $sharedLinkRx, "/d/$DashboardUid"
-        Info "The tray's Open dashboard now opens this PC's own dashboard: $(Protect-Url $DashboardLink)"
-    }
-    # What opens first. A link to one of this PC's two dashboards follows it; to the canvas overview only once that is in
-    # Grafana (a local install puts it there itself, a remote one has to send it: below, after the commit).
-    $canvasUid = Get-PcCanvasUid $pcHost; $phoneUid = Get-PcPhoneUid $pcHost
-    $caseGiven = $PSBoundParameters.ContainsKey('CaseDisplay')
-    $choiceArgs = @{ Settings = $(if ($manifest) { $manifest.settings }); FirstDashboard = $FirstDashboard; Local = $Local; Collector2 = [bool]$SensorSource }
-    $dashWas = if ($manifest) { Get-DashboardChoice @choiceArgs }      # what the install has until now
-    $dashChoice = Get-DashboardChoice @choiceArgs -Given $Dashboards -CaseDisplay $CaseDisplay -CaseGiven:$caseGiven
-    if ($dashChoice.Problem) { Fail 2 "$($dashChoice.Problem) Nothing was changed." }
+    . $nameDashboards
     $dashDropped = @(Get-DroppedDashboard -Was $dashWas -Now $dashChoice -Settings $(if ($manifest) { $manifest.settings }))
-    $CaseDisplay = $dashChoice.Case; $firstKind = $dashChoice.First
     $madeNow = { param([string]$Kind) $dashChoice.Made -contains $Kind }
-    $dashUids = @{ Canvas = $canvasUid; Full = $DashboardUid; Phone = $phoneUid; Case = $dashPlan.CaseUid; AllPCs = 'wintelefluxana-overview2' }
     $dashFiles = @{ Canvas = 'wintelefluxana-canvas.json'; Full = $dashPlan.File; Phone = 'wintelefluxana-phone.json'; Case = 'wintelefluxana-case.json' }      # in a local Grafana's provisioning folder
     $dashNames = @{ Canvas = 'the Canvas overview'; Full = 'the full dashboard'; Phone = 'the phone overview'; Case = 'the case display'; AllPCs = 'All PCs' }
-    $linkArgs = @{ MainUid = $DashboardUid; CanvasUid = $canvasUid; PhoneUid = $phoneUid }
-    # Without one of those three, an earlier run set the link to this one; else a link to it is the user's own.
-    if ($dashWas -and $dashWas.First -in 'Case', 'AllPCs') { $linkArgs.OtherUid = $dashUids[$dashWas.First] }
-    if ($perPc -and $firstKind -eq 'Full') { $DashboardLink = Resolve-DashboardLink -Link $DashboardLink @linkArgs -OpenUid $DashboardUid }
     $grafanaTokenFile = Join-Path $DataRoot 'grafana-token.json'
     $savedGrafanaToken = $false
     $StatusDir = Join-Path $DataRoot 'status'; $TrayDir = Join-Path $InstallRoot 'tray'; $TrayTask = 'wintelefluxana-tray'
@@ -760,6 +790,15 @@ try {
         }
         $InfluxVersion = '1'; $Username = ''                  # -WhatIf/-Validate: nothing installed, no account yet
         if ($stack) { $Username = $stack.InfluxUser; $Password = $stack.InfluxPassword }
+        elseif ($Plan -and $manifest -and $isAdmin -and (Test-Path -LiteralPath (Join-Path $DataDir 'telegraf.conf'))) {
+            # A plan looks at the local InfluxDB that is here, with its own account.
+            try {
+                $localSecret = Get-TelegrafSecret -ConfigPath (Join-Path $DataDir 'telegraf.conf') -AllowEmpty
+                if ($localSecret.Kind -eq 'password' -and $localSecret.Value -and "$(@($localSecret.Urls)[0])" -like 'http://127.0.0.1:*') {
+                    $Username = "$($localSecret.Username)"; $Password = New-Object Security.SecureString; foreach ($ch in $localSecret.Value.ToCharArray()) { $Password.AppendChar($ch) }
+                }
+            } catch { Write-Verbose "The local InfluxDB's account could not be read: $_" }
+        }
         if ($GrafanaDatasource -ne 'PC Metrics') { Info "Local Grafana's datasource is named 'PC Metrics'; using that for the dashboard."; $GrafanaDatasource = 'PC Metrics' }
     }
     # Moving a -Local install to a remote InfluxDB: the local InfluxDB and Grafana are no longer used.
@@ -939,6 +978,69 @@ try {
         }
     }
 
+    # ============================================================== which PC this is (docs/data-model.md#which-pc-is-this)
+    $pc = [pscustomobject]@{ Id = $(if ("$($pcHere.id)") { "$($pcHere.id)" } else { $pcHere.newId }); Chosen = $(if ($pcHere.chosen -or $PcName) { $pcHost } else { '' }); Key = $null; KeyCreated = 0L; Mark = '' }
+    if (-not $GenerateOnly) {
+        Step 'Which PC this is'
+        $attended = -not $NonInteractive -and -not $Plan -and (Test-TuiAvailable)
+        # An install from before the manifest (the old 'telegraf' service) has its name already, as one from before registrations.
+        if ($legacy -and -not $manifest) { $pcHere.name = $pcHere.systemName }
+        # With this PC's own login when it can read, else the way Grafana reads: its data source has a login that can.
+        $pcReader = $null; $pcDb = $null
+        if ($canRead -or ($Plan -and $ver)) { $pcReader = New-PcReader -Url $InfluxUrl -Database $Database -Headers $readHeaders; $pcDb = Read-PcDatabase -Reader $pcReader -Major $major -SystemName $pcHere.systemName -Gpu $pcHere.gpu }
+        if (-not ($pcDb -and $pcDb.readable) -and $grafanaConn -and $gCheck.DatasourceUid) {
+            $pcReader = New-PcGrafanaReader -Connection $grafanaConn -DatasourceUid $gCheck.DatasourceUid -Database $Database -Call { param($Connection, $Path) Invoke-GrafanaApi $Connection $Path }
+            $pcDb = Read-PcDatabase -Reader $pcReader -Major $major -SystemName $pcHere.systemName -Gpu $pcHere.gpu
+            if ($pcDb.readable) { Info 'Looked up through Grafana: the login of this PC can only write' }
+        }
+        if (-not ($pcDb -and $pcDb.readable) -and $attended -and (-not $manifest -or $ContinuePc -or $choosePc)) {
+            # A first install: the database may know this PC from before. Only a login that can read tells.
+            $lookup = Read-PcLookupLogin -Major $major -Url $InfluxUrl -Database $Database
+            if ($lookup) { $pcReader = $lookup; $pcDb = Read-PcDatabase -Reader $pcReader -Major $major -SystemName $pcHere.systemName -Gpu $pcHere.gpu }
+        }
+        if (-not $pcDb) { $pcDb = [pscustomobject]@{ readable = $false; registrations = @(); names = @(); keys = (Select-PcKey); problem = '' } }
+        $pcHere.hardware = [string[]]@($pcDb.keys.All | ForEach-Object { Get-PcHardwareMark -Key $_ -Text $pcHere.text })
+        # The local InfluxDB an uninstall here kept, from before PCs were registered: nothing but this PC writes to it, so the data is its own.
+        if ($Local -and $keptRecord -and $pcDb.readable -and -not $manifest -and -not @($pcDb.registrations).Count) { $pcHere.name = $pcHere.systemName }
+        if ($ListPcs) {
+            $list = Get-PcOverview -Here $pcHere -Database $pcDb -PcName $PcName -ContinuePc $ContinuePc
+            foreach ($line in $list.lines) { Info $line }
+            Write-Information -MessageData $list -Tags 'wtf-pcs'      # for Invoke-Setup.ps1, which has the windows' question from it
+            exit 0
+        }
+        $answer = Get-PcAnswer -Here $pcHere -Database $pcDb -PcName $PcName -ContinuePc $ContinuePc -Attended:$attended -Choose:$choosePc -Preview:$Plan -Say { param($m) Info $m } `
+            -Ask { param($Question, $Decision) Read-PcChoice -Question $Question -Proposed $Decision.name -Selected $Decision.selected } `
+            -Again { Read-PcDatabase -Reader $pcReader -Major $major -SystemName $pcHere.systemName -Gpu $pcHere.gpu }
+        $decision = $answer.Decision
+        if ($answer.Cancelled) { Fail 2 'Cancelled: nothing was changed on this PC.' }
+        if ($answer.Stop -and $Plan) { Write-Warning "An install would $(if (-not $NonInteractive -and (Test-TuiAvailable)) { 'ask here, and without a console stop' } else { 'stop here' }) (exit code 2): $($answer.Stop)" }
+        elseif ($answer.Stop) { Fail 2 "$($answer.Stop) Nothing was changed." }
+        if ($decision.action -ne 'stop') { $pcHost = $decision.name; $pc.Id = $decision.id }
+        if (Test-PcNameChosen -Name $pcHost -Here $pcHere -PcName $answer.PcName) { $pc.Chosen = $pcHost } else { $pc.Chosen = '' }
+        if ($pcHost -cne $pcFormer) { . $nameDashboards; $prevKioskUrl = $null }      # the kiosk link shows the former name: ended below
+        switch ($decision.action) {
+            'continue' { if ($decision.name -cne $pcFormer -or -not $manifest) { Ok "Continuing the history of $pcHost" } else { Ok "This PC is $pcHost" } }
+            'register' { if ($decision.checked) { Ok "This PC's data is stored as $pcHost" } else { Info "This PC's data is stored as $pcHost" } }
+            'keep' { Ok "This PC is $pcHost" }
+        }
+        if ($decision.action -ne 'stop' -and $decision.running.Count) { Write-Warning "Values for $pcHost arrived within the last 2 minutes. If another PC or install still sends them, stop it: their data would mix." }
+        if ($decision.shared) { Write-Warning "Another PC also stores its data as $pcHost, so the data of both is mixed. Give one of them a name of its own: .\install.ps1 -Upgrade -PcName <name>" }
+        if (-not $decision.checked -and -not "$($pcHere.id)") { Info 'Whether the database knows this PC, or another one of that name, could not be checked: no login here can read it (pass -ReadUsername and -ReadPassword, -ReadToken, or a Grafana token).' }
+        # The mark that recognises this PC after a reinstall needs the database's key; the first install makes it.
+        if ($installing -and $pcDb.readable -and $pcHere.text) {
+            try {
+                $pcKeys = Initialize-PcKey -Reader $pcReader -Writer { param($Lines) Invoke-InfluxWrite -Url $InfluxUrl -Major $major -Database $Database -Organization $Organization -Headers $influxHeaders -Lines $Lines } -Major $major -HostName $pcHost
+                $pc.Key = $pcKeys.Key; $pc.KeyCreated = $pcKeys.Created; $pc.Mark = Get-PcHardwareMark -Key $pcKeys.Key -Text $pcHere.text
+            } catch { Write-Warning "This PC is registered without the mark that recognises it after a reinstall: $((Get-HttpErrorText $_).Message)" }
+        } elseif ($installing -and $pcHere.text) {
+            # The key an earlier run could read, from the registration the collector repeats: else this one would take the mark away.
+            $pcWas = Read-PcRegistrationKey -Path (Join-Path $DataDir 'pc-registration.lp')
+            if ($pcWas.Key) { $pc.Key = $pcWas.Key; $pc.KeyCreated = $pcWas.Created; $pc.Mark = Get-PcHardwareMark -Key $pcWas.Key -Text $pcHere.text }
+        } elseif ($pcDb.readable -and -not $pcHere.text) { Info 'This PC has no usable hardware ID, so it will not be recognised by itself after a reinstall: setup then lists the PCs the database knows' }
+    }
+    $pcRegistration = Join-Path $DataDir 'pc-registration.lp'
+    $pcLine = @{ Id = $pc.Id; SystemName = $pcHere.systemName; Hardware = $pc.Mark; Model = (@($pcHere.cpu, $pcHere.gpu | Where-Object { $_ }) -join '; '); Version = (Get-WtfVersion); Key = "$($pc.Key)"; KeyCreated = $pc.KeyCreated }
+
     Step 'Hardware profile'
     # Changeable only by administrators in the setup folder the tray runs elevated, and in the data folder
     # (Initialize-OutputDirectory); again at the end. A run that does not install changes no permissions and moves nothing.
@@ -995,6 +1097,8 @@ try {
     if ($SensorSource -eq 'lhm' -and -not $noProfile) { $profileGames = Set-ProfileGameReading -Path $profileFile -Enabled $useGames; $sensorProfile = Read-SensorProfile -Path $profileFile }
     if ($SensorSource) { $tgArgs.SensorSource = $SensorSource }   # 2.0: execd runs Wtf.Collector instead of the hwinfo-telegraf-plugin
     if ($Tray) { $tgArgs.StatusFile = Join-Path $StatusDir 'collector.json' }
+    if ($pc.Chosen) { $tgArgs.HostName = $pc.Chosen }
+    if (-not $GenerateOnly) { $tgArgs.PcRegistration = $pcRegistration }
     if (-not $noProfile) { & (Join-Path $Scripts 'New-TelegrafConfig.ps1') @tgArgs 6>&1 | & $say }
     # Exact frame capture: -FrameCapture (or the wizard) decides; else the recorded choice; with none (a first
     # install), on when PresentMon's console app is already on this PC (Get-FrameCaptureChoice).
@@ -1085,6 +1189,7 @@ try {
     elseif ($wasTray) { Planned "remove the tray ($TrayDir, $StatusDir, and what starts it)" }
     if ($wantMenu) { Planned "Start menu entry $menuPath (opens the app)" }
     if ($Tray -and $appPlan.Action -ne 'none' -and $TrayTask -in @(if ($manifest) { $manifest.scheduledTasks })) { Planned "remove the scheduled task '$TrayTask' of the earlier version" }
+    Planned "register this PC in the database as $pcHost, and again every day"
     Planned "write the install manifest $ManifestPath"
     if ($Plan) { Step 'WhatIf: nothing was changed'; exit 0 }
 
@@ -1112,9 +1217,9 @@ try {
         Write-RestrictedFile -Path $stagedConf -Content $conf
         if ($CaCertificate) { Write-RestrictedFile -Path (Join-Path $stage 'influxdb-ca.pem') -Content (Get-Content -LiteralPath $CaCertificate -Raw) }
         # Every input that can run before installing is gathered once. "telegraf --test" exits 0
-        # even when inputs fail, so its E! lines are checked per input. exec/execd need the installed
-        # files (and have side effects); internal has nothing to test.
-        $testInputs = @(Get-TelegrafInputName $conf | Where-Object { $_ -notin 'exec', 'execd', 'internal' })
+        # even when inputs fail, so its E! lines are checked per input. exec/execd/file need the installed
+        # files (and exec has side effects); internal has nothing to test.
+        $testInputs = @(Get-TelegrafInputName $conf | Where-Object { $_ -notin 'exec', 'execd', 'file', 'internal' })
         $testOut = Invoke-Native -Exe (Join-Path $bin 'telegraf.exe') -Arguments @('--config', $stagedConf, '--test', '--input-filter', ($testInputs -join ':')) -What 'Validating the staged telegraf.conf (telegraf --test)'
         $testErrs = @(Get-TelegrafTestError $testOut)
         # The event log query is generated by this project: if Windows rejects it, crash events would silently not be collected.
@@ -1128,6 +1233,7 @@ try {
         $transaction = [ordered]@{ Previous = $current; InstallDirExisted = (Test-Path -LiteralPath $InstallDir); LegacyStopped = $false; ServiceCreated = $false; Committed = $false
             ManifestExisted = (Test-Path -LiteralPath $ManifestPath); ManifestBackup = "$ManifestPath.previous"; ManifestWritten = $false
             InstallRootExisted = $installRootExisted; StatusDirExisted = (Test-Path -LiteralPath $StatusDir); TrayDirExisted = (Test-Path -LiteralPath $TrayDir)
+            PcName = $null      # the name recorded for everybody (Set-WtfChosenName) as it was, once this run changed it
             TrayTaskTouched = $false; TrayTaskXml = $null; TrayFiles = @{}; FrameCapture = $null
             App = $null
             TraySessions = @(Get-TrayProcess -TrayDir $TrayDir -AppDir $appPlan.Directory | ForEach-Object SessionId | Select-Object -Unique)      # where a tray runs now: it runs there again afterwards, also after a rollback
@@ -1135,7 +1241,7 @@ try {
             Collector = $null }      # the collector folder step (Update-CollectorFolder): reused, installed or replaced
         # Every file this install writes: the ones that exist are backed up; on rollback the others are removed.
         $targetFiles = @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'influxdb-ca.pem'),
-            (Join-Path $DataDir 'hardware-profile.json')) + @($ServiceScripts | ForEach-Object { Join-Path $InstallDir $_ })
+            (Join-Path $DataDir 'hardware-profile.json'), $pcRegistration) + @($ServiceScripts | ForEach-Object { Join-Path $InstallDir $_ })
         # 2.0: the 1.x profile kept as history, and the list of readings the new service writes when it starts.
         # What is turned off, and what there is to choose from, change with it.
         if ($SensorSource) { $targetFiles += (Join-Path $DataDir 'hardware-profile-1.x.json'), (Join-Path $DataDir 'collector-profile.json'), $installedChoices, $installedCatalog }
@@ -1171,6 +1277,12 @@ try {
         if (-not $SensorSource) { Copy-Item -LiteralPath (Join-Path $bin 'hwinfo-telegraf-plugin.exe') (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe') -Force }
         foreach ($sf in $ServiceScripts) { Copy-Item -LiteralPath (Join-Path $bin $sf) (Join-Path $InstallDir $sf) -Force }
         Write-RestrictedFile -Path $installedConf -Content $conf
+        Write-RestrictedFile -Path $pcRegistration -Content ((@(ConvertTo-PcRegistrationLine @pcLine) -join "`n") + "`n")      # the collector sends it
+        $pcNameWas = Get-WtfChosenName
+        if ($pcNameWas -cne $pc.Chosen) { $transaction.PcName = @{ Was = $pcNameWas }; Set-WtfChosenName $pc.Chosen }
+        # Before the service sends anything: should this install fail, the next try finds the name registered by this PC.
+        try { Invoke-InfluxWrite -Url $InfluxUrl -Major $major -Database $Database -Organization $Organization -Headers $influxHeaders -Lines (@(ConvertTo-PcRegistrationLine @pcLine -HostName $pcHost -Timestamp ([DateTime]::UtcNow)) -join "`n") }
+        catch { Write-Warning "This PC could not be registered in the database now ($((Get-HttpErrorText $_).Message)): the collector does it within 10 minutes." }
         if ($CaCertificate) { Copy-Item -LiteralPath (Join-Path $stage 'influxdb-ca.pem') $caInstalled -Force }
         $kept1x = $null
         if ($SensorSource) {
@@ -1491,6 +1603,7 @@ try {
         $settings.keepLocalStack = [bool]($oldStack -and -not $oldStack.Remove)
         $settings.grafanaUrl = $(if ($Local -or -not $GrafanaUrl -or "$(try { ([uri]$GrafanaUrl).UserInfo } catch { 'x' })") { $null } else { $GrafanaUrl })   # never one with a user name or password in it
         $settings.dashboardLink = $(if ($Local -or -not $DashboardLink -or "$(try { ([uri]$DashboardLink).UserInfo } catch { 'x' })") { $null } else { $DashboardLink })
+        $settings.pcId = $pc.Id; $settings.pcName = $(if ($pc.Chosen) { $pc.Chosen } else { $null })      # whose name it is, and whether it was chosen ($null: Windows' own)
         $settings.noKioskLink = [bool]$NoKioskLink; $settings.kioskUrl = $prevKioskUrl      # a new link is recorded after the commit
         $paths = @{ installRoot = $InstallRoot; dataRoot = $DataRoot; installDir = $InstallDir; dataDir = $DataDir; config = $installedConf }
         if ($Tray) { $paths.trayDir = $TrayDir; $paths.statusDir = $StatusDir }
@@ -1596,6 +1709,7 @@ try {
                 if (-not $transaction.TrayDirExisted -and (Test-Path -LiteralPath $TrayDir)) { Remove-SafePath -Path $TrayDir -Under $InstallRoot }
                 if (-not $transaction.StatusDirExisted -and (Test-Path -LiteralPath $StatusDir)) { Remove-SafePath -Path $StatusDir -Under $DataRoot }
             } catch { $rbErrors += "tray: $_" }
+            try { if ($transaction.PcName) { Set-WtfChosenName $transaction.PcName.Was } } catch { $rbErrors += "the recorded PC name: $_" }
             try { if ($transaction.Startup) { Restore-StartupState -State $transaction.Startup; Info 'Restored the startup entry' } } catch { $rbErrors += "startup entry: $_" }
             try { if ($transaction.StartMenu) { Restore-StartMenuEntry -Path $menuPath -Entry $transaction.StartMenu.Was; Info 'Restored the Start menu entry' } } catch { $rbErrors += "Start menu: $_" }
             # Last, with its files and what starts it back: the trays that ran before this run. Not part of the rollback's result: collection does not need them.
@@ -1796,16 +1910,16 @@ try {
         # Of the Grafana this install used before: gone with a local one only when its tasks really are (a failed removal leaves them
         # in the record). Else it is said once, as this run cannot end it.
         $oldRuns = -not $oldStack -or -not $oldStack.Remove -or @($m.scheduledTasks | Where-Object { $_ -in $oldStack.Tasks }).Count
-        if ($manifest.mode -ne 'local' -or $oldRuns) { Write-Warning "The case display's public link of the Grafana used until now still works without signing in: $(Protect-Url $oldKiosk). To end it, delete the dashboard '$(Get-KioskDashboardUid $pcHost)' there." }
-    } elseif ($oldKiosk -and ($CaseDisplay -eq 'None' -or $NoKioskLink)) {
-        $why = if ($CaseDisplay -eq 'None') { 'The case display is no longer chosen' } else { '-NoKioskLink is set' }
+        if ($manifest.mode -ne 'local' -or $oldRuns) { Write-Warning "The case display's public link of the Grafana used until now still works without signing in: $(Protect-Url $oldKiosk). To end it, delete the dashboard '$(Get-KioskDashboardUid $pcFormer)' there." }
+    } elseif ($oldKiosk -and ($CaseDisplay -eq 'None' -or $NoKioskLink -or $pcHost -cne $pcFormer)) {
+        $why = if ($CaseDisplay -eq 'None') { 'The case display is no longer chosen' } elseif ($NoKioskLink) { '-NoKioskLink is set' } else { "This PC's data is stored as $pcHost now" }
         try {
             if (-not $installGrafana) { throw 'this run has no Grafana token' }
-            Remove-KioskDashboard -Connection $installGrafana -HostName $pcHost -Link $oldKiosk
+            Remove-KioskDashboard -Connection $installGrafana -HostName $pcFormer -Link $oldKiosk
             Info "$why`: the public link of the case display no longer works"
         } catch {
-            Write-Warning "$why, but the public link of the case display may still work without signing in: $($_.Exception.Message). Delete the dashboard '$(Get-KioskDashboardUid $pcHost)' in Grafana, or run this again with -GrafanaToken."
-            Invoke-PostCommit 'Recording the public link' { $m.settings.kioskUrl = $oldKiosk; Write-WtfManifest -Manifest $m -Path $ManifestPath }      # so that the next run tries again
+            Write-Warning "$why, but the public link of the case display may still work without signing in: $($_.Exception.Message). Delete the dashboard '$(Get-KioskDashboardUid $pcFormer)' in Grafana, or run this again with -GrafanaToken."
+            if ($pcHost -ceq $pcFormer) { Invoke-PostCommit 'Recording the public link' { $m.settings.kioskUrl = $oldKiosk; Write-WtfManifest -Manifest $m -Path $ManifestPath } }      # so that the next run tries again
         }
     }
 

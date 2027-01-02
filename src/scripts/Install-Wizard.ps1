@@ -31,6 +31,42 @@ function Read-SensorSourceChoice {
     }
 }
 
+function Read-PcChoice {
+    <# Which PC this is (Get-PcQuestion). Returns what install.ps1 would have been given: @{ ContinuePc } or @{ PcName }. $null = cancelled. #>
+    param([Parameter(Mandatory)]$Question, [Parameter(Mandatory)][string]$Proposed, [string]$Selected)
+    $options = @($Question.Options) + $Question.New
+    $at = if ($Selected) { [Math]::Max(0, [array]::IndexOf([string[]]@($Question.Options | ForEach-Object Name), $Selected)) } else { $options.Count - 1 }
+    $i = Read-TuiMenu -Title $Question.Title -Help $Question.Text -Default $at -Options $options
+    if ($null -eq $i) { return $null }
+    if ($i -lt $options.Count - 1) { return @{ ContinuePc = $options[$i].Name } }
+    @{ PcName = (Read-TuiText -Prompt 'Name for this PC''s data' -Default $Proposed -Validate { param($v) Get-PcNameProblem $v }) }
+}
+
+function Read-PcLookupLogin {
+    <#
+    Asks for a login that can read the database, to find out whether it knows this PC: for an install whose own login can only write.
+    It is used for this and not stored. Returns a reader (New-PcReader), or $null: without one, setup says it could not check.
+    #>
+    param([Parameter(Mandatory)][int]$Major, [Parameter(Mandatory)][string]$Url, [Parameter(Mandatory)][string]$Database)
+    Write-Host ''
+    Write-Host '   This login can only write, so setup cannot see whether the database knows this PC from before. A login that can read' -ForegroundColor DarkGray
+    Write-Host '   tells; it is used once and not kept. Press Enter to go on without: then the name is not checked.' -ForegroundColor DarkGray
+    while ($true) {
+        if ($Major -eq 1) {
+            $user = Read-TuiText -Prompt 'User name that can read (empty: go on without)' -AllowEmpty
+            if (-not $user) { return $null }
+            $secret = Read-TuiText -Prompt 'Its password' -Secure -AllowEmpty
+            $headers = New-InfluxHeaders -Major 1 -Username $user -Password $(if ($secret) { ConvertFrom-SecureStringPlain $secret } else { '' })
+        } else {
+            $secret = Read-TuiText -Prompt 'API token that can read (empty: go on without)' -Secure -AllowEmpty
+            if (-not $secret) { return $null }
+            $headers = New-InfluxHeaders -Major $Major -Token (ConvertFrom-SecureStringPlain $secret)
+        }
+        $reader = New-PcReader -Url $Url -Database $Database -Headers $headers
+        try { $null = & $reader 'SHOW MEASUREMENTS LIMIT 1'; return $reader } catch { Write-Host "   That login cannot read the database: $((Get-HttpErrorText $_).Message)" -ForegroundColor Yellow }
+    }
+}
+
 function Invoke-InstallWizard {
     param(
         [Parameter(Mandatory)][hashtable]$Current,     # current values of install.ps1's parameters
@@ -55,12 +91,14 @@ function Invoke-InstallWizard {
     $opts.Add(@{ Label = 'Install InfluxDB + Grafana on this PC'; Description = 'recommended for a first install' }); $ids.Add('local')
     $opts.Add(@{ Label = 'Send to an existing InfluxDB server'; Description = 'if you already run InfluxDB + Grafana elsewhere' }); $ids.Add('remote')
     $opts.Add(@{ Label = 'Only generate the files'; Description = 'Telegraf config + dashboard; installs nothing (no admin needed)' }); $ids.Add('generate')
+    if ($Manifest) { $opts.Add(@{ Label = "Continue another PC's history"; Description = 'go on under the name of a PC the database knows, or give this one another name' }); $ids.Add('continue') }
     $def = if ($Current.ChangeSettings -and $Manifest) { 'change' } elseif ($Current.Upgrade) { 'upgrade' } elseif ($Current.Repair) { 'repair' } elseif ($Current.Local) { 'local' } elseif ($Current.GenerateOnly) { 'generate' } elseif ($Manifest -and -not $Current.InfluxUrl) { 'upgrade' } elseif ($Current.InfluxUrl) { 'remote' } else { 'local' }
     $i = Read-TuiMenu -Title 'What do you want to do?' -Options $opts.ToArray() -Default ([Math]::Max(0, $ids.IndexOf($def)))
     if ($null -eq $i) { return $null }
     $mode = $ids[$i]
     $r.Upgrade = [switch]($mode -eq 'upgrade'); $r.Repair = [switch]($mode -eq 'repair')
     $r.Local = [switch]($mode -eq 'local'); $r.GenerateOnly = [switch]($mode -eq 'generate')
+    if ($mode -eq 'continue') { $r.Upgrade = [switch]$true; $r.ChoosePc = $true; return $r }
     $recordedSource = if ($Manifest -and $Manifest.PSObject.Properties['settings'] -and $Manifest.settings -and $Manifest.settings.PSObject.Properties['sensorSource']) { "$($Manifest.settings.sensorSource)" } else { '' }
     if ($mode -in 'upgrade', 'repair') {
         $go = Read-TuiConfirm "$((Get-Culture).TextInfo.ToTitleCase($mode)) now with the recorded settings?"

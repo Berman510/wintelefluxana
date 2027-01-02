@@ -328,6 +328,8 @@ try {
                 # The record of an unfinished install, the install's Grafana token, the copy kept by the last upgrade, the manifest.
                 foreach ($p in (Join-Path $DataRoot 'install-transaction.json'), (Join-Path $DataRoot 'grafana-token.json'), "$manifestPath.previous", $manifestPath) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
             }
+            # The name chosen for this PC's data goes with the install. What the database has under it stays there, with its registration.
+            if ($m.settings -and $m.settings.PSObject.Properties['pcName'] -and $m.settings.pcName -and (Get-WtfChosenName) -ceq "$($m.settings.pcName)" -and $PSCmdlet.ShouldProcess('the recorded name of this PC''s data', 'Delete')) { Set-WtfChosenName '' }
             Complete-Uninstall $installRoot $dataRoot $rec
         }
         foreach ($n in $notes) { Info $n }

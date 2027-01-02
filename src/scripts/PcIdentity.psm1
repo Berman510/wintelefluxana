@@ -295,6 +295,96 @@ function Resolve-PcIdentity {
     & $answer 'register' 'new' $system
 }
 
+function Get-PcChoice {
+    <#
+    For an install that is asked to continue another PC (the setup wizard, the settings window): the PCs it can choose from, as an answer
+    of Resolve-PcIdentity with action "ask" and reason "choose"; name is then a free name of its own. Stops when the database cannot be
+    read, or knows no other PC.
+    #>
+    param([Parameter(Mandatory)]$Here, [Parameter(Mandatory)][AllowNull()]$Database, [Parameter(Mandatory)][DateTime]$Now)
+    $readable = [bool](Get-PcValue $Database 'readable'); $id = "$(Get-PcValue $Here 'id')"; $name = "$(Get-PcValue $Here 'name')"
+    $pcs = @(if ($readable) { Get-KnownPc -Database $Database -Now $Now })
+    $others = @($pcs | Where-Object { $_.Current -and $_.Name -cne $name })
+    [pscustomobject][ordered]@{ action = $(if ($others.Count) { 'ask' } else { 'stop' }); reason = $(if ($others.Count) { 'choose' } elseif ($readable) { 'no-other' } else { 'not-checked' })
+        name = Get-ProposedPcName -Name "$(Get-PcValue $Here 'systemName')" -Id $(if ($id) { $id } else { "$(Get-PcValue $Here 'newId')" }) -Taken @($pcs | ForEach-Object Name); id = $id
+        options = [string[]]@($others | ForEach-Object Name); selected = $null; running = [string[]]@($others | Where-Object Running | ForEach-Object Name); checked = $readable; shared = $false }
+}
+
+function Get-PcAnswer {
+    <#
+    The decision carried through: asks with -Attended (-Ask gets the question and the decision, and returns @{ ContinuePc } or @{ PcName }, or
+    nothing when it is cancelled), asks again when the name typed is taken, and waits once when this PC's own last values may be all that
+    is "still sending". -Again reads the database once more; -Say shows a line; -Choose: the person wants to pick another PC (Get-PcChoice);
+    -Preview only looks: it does not wait.
+    Returns Decision (its action is not "ask" any more), PcName (the name given, also by an answer), Cancelled, and Stop (why it stops, '' otherwise).
+    #>
+    param([Parameter(Mandatory)]$Here, [Parameter(Mandatory)]$Database, [string]$PcName, [string]$ContinuePc, [switch]$Attended, [switch]$Choose, [switch]$Preview,
+        [scriptblock]$Ask, [scriptblock]$Again, [scriptblock]$Say = { }, [int]$WaitSeconds = 45)
+    $name = $PcName; $continue = $ContinuePc; $answered = $false; $waited = $false; $quiet = 0
+    while ($true) {
+        $now = [DateTime]::UtcNow.AddSeconds($quiet)
+        $d = if ($Choose -and -not $answered) { Get-PcChoice -Here $Here -Database $Database -Now $now } else { Resolve-PcIdentity -Here $Here -Database $Database -Now $now -Attended:$Attended -PcName $name -ContinuePc $continue }
+        if ($d.action -eq 'ask') {
+            $known = @(Get-KnownPc -Database $Database -Now $now)
+            $a = & $Ask (Get-PcQuestion -Decision $d -Known $known -Now $now) $d
+            if (-not $a) { return [pscustomobject]@{ Decision = $d; PcName = $name; Cancelled = $true; Stop = '' } }
+            $name = "$(Get-PcValue $a 'PcName')"; $continue = "$(Get-PcValue $a 'ContinuePc')"; $answered = $true
+            continue
+        }
+        if ($d.action -ne 'stop') { return [pscustomobject]@{ Decision = $d; PcName = $name; Cancelled = $false; Stop = '' } }
+        if ($d.reason -eq 'still-running' -and -not $answered -and -not $waited -and -not $Preview -and $Again) {
+            # Right after an uninstall or a failed install this PC's own last values look the same: they stop coming, another install's do not.
+            & $Say "Values for $($d.options[0]) arrived within the last 2 minutes: waiting $WaitSeconds seconds to see whether something still sends them"
+            $last = { param($db) @(Get-KnownPc -Database $db -Now $now | Where-Object { $_.Name -ceq $d.options[0] } | ForEach-Object LastSeen)[0] }
+            $before = & $last $Database
+            Start-Sleep -Seconds $WaitSeconds; $waited = $true
+            $new = & $Again
+            if ($new -and (Get-PcValue $new 'readable')) { $Database = $new; if ((& $last $new) -eq $before) { $quiet = $script:PcRunningSeconds + 1 } }      # a collector sends every few seconds: nothing new is nobody
+            continue
+        }
+        $why = Get-PcStopMessage -Decision $d -Given "$name$continue"
+        if (-not $answered) { return [pscustomobject]@{ Decision = $d; PcName = $name; Cancelled = $false; Stop = $why } }
+        & $Say $why      # the name typed is another PC's: asked again
+        $name = $PcName; $continue = $ContinuePc; $answered = $false
+    }
+}
+
+function Get-PcOverview {
+    <#
+    What the database knows and what an install would do, for install.ps1 -ListPcs and the setup and settings windows (docs/app-design.md):
+    checked (false: the database could not be read), present (the name this PC's data has until now, or would get), action and reason
+    (Resolve-PcIdentity, with somebody to ask), name, running, shared; message (why it would stop, for a name or PC that was given);
+    question (when action is "ask") and choose (the other PCs to continue, $null without one), each with title, text, selected, proposed,
+    options (name, label, description) and new (label, description); and lines, the same for a console.
+    #>
+    param([Parameter(Mandatory)]$Here, [Parameter(Mandatory)]$Database, [string]$PcName, [string]$ContinuePc, [DateTime]$Now = [DateTime]::UtcNow)
+    $readable = [bool](Get-PcValue $Database 'readable')
+    $known = @(if ($readable) { Get-KnownPc -Database $Database -Now $Now })
+    $plain = { param($d)
+        $q = Get-PcQuestion -Decision $d -Known $known -Now $Now
+        [pscustomobject][ordered]@{ title = $q.Title; text = $q.Text; selected = $d.selected; proposed = $d.name
+            options = @($q.Options | ForEach-Object { [pscustomobject][ordered]@{ name = $_.Name; label = $_.Label; description = $_.Description } })
+            new = [pscustomobject][ordered]@{ label = $q.New.Label; description = $q.New.Description } } }
+    $d = Resolve-PcIdentity -Here $Here -Database $Database -Now $Now -Attended -PcName $PcName -ContinuePc $ContinuePc
+    $c = Get-PcChoice -Here $Here -Database $Database -Now $Now
+    $present = if ("$(Get-PcValue $Here 'name')") { "$(Get-PcValue $Here 'name')" } else { "$(Get-PcValue $Here 'systemName')" }
+    $lines = New-Object Collections.Generic.List[string]
+    if (-not $readable) { $lines.Add('No login here can read the database, so what it knows cannot be shown. Pass -ReadUsername and -ReadPassword (InfluxDB 1.x) or -ReadToken, or a Grafana token.') }
+    elseif (-not @($known | Where-Object Current).Count) { $lines.Add('The database knows no PC yet.') }
+    foreach ($p in $known | Where-Object Current) {
+        $about = @("last seen $(Get-PcAgeText $p.LastSeen $Now)", $(if ($p.Model) { $p.Model } else { @($p.Cpu, $p.Gpu | Where-Object { $_ }) -join '; ' }), $(if (-not $p.Registered) { 'not registered' })) | Where-Object { $_ }
+        $lines.Add("$($p.Name)$(if ($p.Name -ceq "$(Get-PcValue $Here 'name')") { ' (this PC)' }): $($about -join ', ')")
+    }
+    $message = if ($d.action -eq 'stop') { Get-PcStopMessage -Decision $d -Given "$PcName$ContinuePc" } else { '' }
+    $lines.Add($(switch ($d.action) {
+                'ask' { "An install would ask. Without a console: $(Get-PcStopMessage -Decision $d)" }
+                'stop' { $message }
+                'continue' { "An install would continue $($d.name)." }
+                default { "This PC's data is stored as $($d.name)." } }))
+    [pscustomobject][ordered]@{ checked = $readable; present = $present; action = $d.action; reason = $d.reason; name = $d.name; running = [string[]]@($d.running); shared = $d.shared; message = $message
+        question = $(if ($d.action -eq 'ask') { & $plain $d }); choose = $(if ($c.action -eq 'ask') { & $plain $c }); lines = [string[]]$lines.ToArray() }
+}
+
 # ------------------------------------------------------------------ this PC
 function Get-PcHardwareId {
     <# The IDs the hardware mark is made of, from Windows (no administrator needed): the system's UUID, the mainboard's vendor, product and serial number. Used at once, never stored or shown. #>
@@ -312,6 +402,48 @@ function Get-PcPart {
     [pscustomobject]@{ Cpu = & $clean "$(Get-PcValue $Cpu 'Name')"; Gpu = & $clean "$($cards | Select-Object -First 1)" }
 }
 
+function Get-PcHere {
+    <#
+    What is known on this PC, in the shape Resolve-PcIdentity takes. -Settings: of the install's manifest, $null without an install.
+    Also text (what the hardware mark is made of: never written or shown) and chosen (whether the install's name was chosen in setup).
+    #>
+    param($Settings, [string]$SystemName = (Get-WtfSystemName), $Keys, [hashtable]$HardwareId = (Get-PcHardwareId), $Part = (Get-PcPart))
+    $chosen = "$(Get-PcValue $Settings 'pcName')"
+    if (Get-PcNameProblem $chosen) { $chosen = '' }
+    $text = Get-PcHardwareText @HardwareId
+    [pscustomobject]@{ id = (Get-PcValue $Settings 'pcId'); name = $(if (-not $Settings) { $null } elseif ($chosen) { $chosen } else { $SystemName }); systemName = $SystemName; newId = New-PcId; platform = 'windows'
+        hardware = [string[]]@(if ($Keys) { foreach ($k in $Keys.All) { Get-PcHardwareMark -Key $k -Text $text } }); cpu = $Part.Cpu; gpu = $Part.Gpu
+        text = $text; chosen = [bool]$chosen }
+}
+
+function Test-PcNameChosen {
+    <# Whether a name is recorded as chosen: it is not Windows' own, was given, or had been chosen before. Else the name follows Windows', as ever. #>
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)]$Here, [string]$PcName)
+    $Name -cne $Here.systemName -or $Here.chosen -or [bool]$PcName
+}
+
+function Read-PcRegistrationKey {
+    <# The key for hardware marks in the registration the collector repeats (Select-PcKey's answer); Key is $null without one. #>
+    param([Parameter(Mandatory)][string]$Path)
+    $text = if (Test-Path -LiteralPath $Path) { [IO.File]::ReadAllText($Path) } else { '' }
+    Select-PcKey -Point @(foreach ($m in [regex]::Matches($text, '(?m)^wtf_pc_key created=(\d+)i,key="([0-9a-f]{64})"')) { @{ key = $m.Groups[2].Value; created = $m.Groups[1].Value } })
+}
+
+function Update-PcRegistrationFile {
+    <# The model in the registration the collector repeats, after a hardware rescan. Without that file nothing is written. Returns whether it changed. #>
+    param([Parameter(Mandatory)][string]$Path, $Part = (Get-PcPart))
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    $model = @($Part.Cpu, $Part.Gpu | Where-Object { $_ }) -join '; '
+    $was = [IO.File]::ReadAllText($Path)
+    if (-not $model) { return $false }
+    $field = 'model="' + $model.Replace('\', '\\').Replace('"', '\"') + '"'
+    $now = if ($was -match '(?m)^wtf_pc .*?\bmodel="(?:[^"\\]|\\.)*"') { [regex]::Replace($was, '(?m)^(wtf_pc .*?\b)model="(?:[^"\\]|\\.)*"', [Text.RegularExpressions.MatchEvaluator] { param($m) $m.Groups[1].Value + $field }) }
+        else { [regex]::Replace($was, '(?m)^wtf_pc ', [Text.RegularExpressions.MatchEvaluator] { "wtf_pc $field," }) }
+    if ($now -ceq $was) { return $false }
+    Write-RestrictedFile -Path $Path -Content $now
+    $true
+}
+
 # ------------------------------------------------------------------ the database
 # A reader is a script block that takes an InfluxQL query and returns its result (results[0]), whether InfluxDB or Grafana answers it; a
 # writer takes lines of line protocol. So everything below works for InfluxDB 1, 2 and 3.
@@ -319,7 +451,8 @@ function New-PcReader {
     <# A reader for an InfluxDB, with the headers of a login that can read. #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Used by the script block it makes')]
     param([Parameter(Mandatory)][string]$Url, [Parameter(Mandatory)][string]$Database, [hashtable]$Headers = @{})
-    { param([string]$Query) Invoke-InfluxQL -Url $Url -Database $Database -Query $Query -Headers $Headers }.GetNewClosure()
+    $send = Get-Command Invoke-InfluxQL      # a closure does not see what this module imported
+    { param([string]$Query) & $send -Url $Url -Database $Database -Query $Query -Headers $Headers }.GetNewClosure()
 }
 
 function New-PcGrafanaReader {
@@ -454,15 +587,17 @@ function Get-PcQuestion {
             $p = @($Known | Where-Object { $_.Name -ceq $n })[0]
             $running = @($Decision.running) -ccontains $n
             $about = @("last seen $(Get-PcAgeText $(if ($p) { $p.LastSeen }) $Now)", "$(if ($p) { if ($p.Model) { $p.Model } else { @($p.Cpu, $p.Gpu | Where-Object { $_ }) -join '; ' } })", $(if ($p -and $p.Platform) { switch ($p.Platform) { 'windows' { 'Windows' } 'linux' { 'Linux' } default { $p.Platform } } })) | Where-Object { $_ }
-            [pscustomobject]@{ Name = $n; Label = "Continue $n"; Description = "$($about -join ', ')$(if ($running) { '. Something still sends under this name: if that is another PC, their data would mix' })" } })
+            [pscustomobject]@{ Name = $n; Label = "Continue $n"; Description = "$($about -join ', ')$(if ($running) { ' (still sending)' })" } })
     $first = if ($options.Count) { $options[0].Name } else { '' }
     $title, $text = switch ($Decision.reason) {
+        'choose' { 'Continue which PC?'; "From now on this PC's data goes on under that name. What it recorded until now stays under its present name; nothing is moved." }
         'same-hardware' { 'This PC is known'; "This PC's hardware is in the database as $first. Continuing adds to its history." }
         'other-platform' { 'This PC is known under another system'; "The same hardware is in the database as $first, with another operating system. Most people keep the two apart." }
         'name-taken' { 'The name is taken'; "Another PC already stores its data as $first. Two PCs with one name would mix their data." }
         'unregistered-data' { 'There is data under this name'; "The database has data of a PC named $first. If it is this PC, continue its history; if not, choose another name." }
         default { 'Is this a new PC?'; 'This PC has no usable hardware ID, so setup cannot tell whether the database knows it.' }
     }
+    if (@($Decision.running).Count -and $Decision.reason -ne 'choose') { $text += " Values for $(@($Decision.running) -join ', ') arrived within the last 2 minutes: if another PC or install sends them, their data would mix." }
     [pscustomobject]@{ Title = $title; Text = $text; Options = $options; New = [pscustomobject]@{ Label = 'Use a name of its own'; Description = "suggested: $($Decision.name). Windows' own PC name does not change" } }
 }
 
@@ -474,6 +609,7 @@ function Get-PcStopMessage {
     switch ($Decision.reason) {
         'bad-name' { "-PcName '$($Given -replace '\p{C}', '?')' cannot be used: $(Get-PcNameProblem $Given) For example: -PcName $($Decision.name)." }
         'not-checked' { '-ContinuePc needs a look at the database, and no login here can read it. Pass -ReadUsername and -ReadPassword (InfluxDB 1.x) or -ReadToken, or a Grafana token.' }
+        'no-other' { 'The database knows no other PC to continue.' }
         'not-found' { "The database has no PC named '$($Given -replace '\p{C}', '?')'$(if ($list) { ". It knows: $list" })." }
         'still-running' { "This PC's hardware is in the database as $one, and values for that name arrived within the last 2 minutes, so another install may still send them. Stop that one and run this again, or pass -ContinuePc $one to continue all the same, or -PcName for a name of its own." }
         'several' { "This PC's hardware is in the database under several names: $list. Pass -ContinuePc with the one to continue, or -PcName for a name of its own." }
@@ -484,5 +620,5 @@ function Get-PcStopMessage {
     }
 }
 
-Export-ModuleMember -Function New-PcId, Get-ProposedPcName, Get-PcHardwareText, Get-PcHardwareMark, Select-PcKey, ConvertTo-PcPart, Test-PcPartMatch, Get-KnownPc, Resolve-PcIdentity,
-    Get-PcHardwareId, Get-PcPart, New-PcReader, New-PcGrafanaReader, Read-PcDatabase, Initialize-PcKey, ConvertTo-PcRegistrationLine, Get-PcAgeText, Get-PcQuestion, Get-PcStopMessage
+Export-ModuleMember -Function New-PcId, Get-ProposedPcName, Get-PcHardwareText, Get-PcHardwareMark, Select-PcKey, ConvertTo-PcPart, Test-PcPartMatch, Get-KnownPc, Resolve-PcIdentity, Get-PcChoice, Get-PcAnswer, Get-PcOverview,
+    Get-PcHardwareId, Get-PcPart, Get-PcHere, Test-PcNameChosen, Read-PcRegistrationKey, Update-PcRegistrationFile, New-PcReader, New-PcGrafanaReader, Read-PcDatabase, Initialize-PcKey, ConvertTo-PcRegistrationLine, Get-PcAgeText, Get-PcQuestion, Get-PcStopMessage
