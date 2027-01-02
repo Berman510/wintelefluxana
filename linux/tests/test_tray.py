@@ -34,6 +34,7 @@ def state(**more: object) -> dict:
     worst = max((line["state"] for line in lines.values()), key=control.RANK.__getitem__)
     return {"installed": True, "version": "2.2.0", "pc": "deck", "paused": setup_.get("state") == "paused", "checking": [], "overall": worst, "lines": lines, "error": "", "missing": [], "problems": [], "games": [],
             "dashboard": True, "case_display": False, "settings": False, "actions": {}, "result": None, "benchmarks": None, "exports": False,
+            "side_menu": {"state": "off", "text": "off", "at": 0},
             "update": "", "update_due": False} | more
 
 
@@ -64,10 +65,12 @@ STATES: dict[str, dict] = {
     "benchmark waits": {"status": state(benchmarks=benchmarks({"started": 1280}), actions={"benchmark": ""})},
     "benchmark runs": {"status": state(benchmarks=benchmarks({}), exports=True, actions={"benchmark": ""})},
     "benchmark stops": {"status": state(benchmarks=benchmarks({}), actions={"benchmark": "stopping"})},
+    "benchmark of the command whose result is worked out": {"status": state(benchmarks=benchmarks({"ending": True}), exports=True)},
     "benchmark cut short by a restart": {"status": state(benchmarks=benchmarks({"interrupted": True, "open_because": "restart"}))},
     "benchmark cut short before its start": {"status": state(benchmarks=benchmarks({"interrupted": True, "open_because": "not begun"}))},
     "benchmark whose result needs InfluxDB": {"status": state(benchmarks=benchmarks({"interrupted": True, "open_because": "influxdb"}))},
     "two programs drew in the last one": {"status": state(benchmarks=benchmarks(last={"id": "1", "name": "Run", "programs": PROGRAMS}))},
+    "side menu that this Steam does not take": {"status": state(side_menu={"state": "unsupported", "text": "not supported by this Steam version", "at": 1})},
     "exporting": {"status": state(exports=True, actions={"export": "checking it for names"})},
 }
 
@@ -149,9 +152,19 @@ class Menu(unittest.TestCase):
             shown = menu(view(state(benchmarks=benchmarks(running), actions={"benchmark": doing}), now=1272))
             self.assertIn(text, shown)
             self.assertNotIn("Cancel benchmark (kept, marked aborted)", shown)
+        for more, doing in (({}, {}), ({"started": 1280}, {}), ({}, {"benchmark": "stopping"})):       # it was waiting by a clock that was set back, or stopped
+            shown = menu(view(state(benchmarks=benchmarks({"ending": True} | more), actions=doing), now=1272))
+            self.assertEqual([text for text in shown if "benchmark" in text.lower()], ["[Working out the benchmark...]"])
         self.assertIn("Stop benchmark: Run (0:00)", menu(view(state(benchmarks=benchmarks({"started": 1280}), actions={"benchmark": "measuring"}), now=1272)),
                       "the clock was set back")
         self.assertIn(f"Stop benchmark: {'x' * 37}... (0:00)", menu(view(state(benchmarks=benchmarks({"name": "x" * 99})), now=1000)))
+
+    def test_the_side_menu_is_named_when_somebody_has_to_do_something(self):
+        self.has("side menu that this Steam does not take", "[Side menu: not supported by this Steam version]")
+        for name, seen in (("off", False), ("waiting", False), ("ready", False), ("restart", True), ("unsupported", True), ("blocked", True)):
+            shown = menu(view(state(side_menu={"state": name, "text": "x" * 200, "at": 1})))
+            self.assertEqual([text for text in shown if text.startswith("[Side menu: xx")], [f"[Side menu: {'x' * 96}...]"] if seen else [], name)
+        self.assertEqual(tray.overall(STATES["side menu that this Steam does not take"]["status"]), "healthy", "recording goes on")
 
     def test_rescan_export_and_updates(self):
         self.has("rescanning", "[Rescanning hardware: Make the dashboards...]", "Pause collection")
@@ -188,6 +201,7 @@ class Menu(unittest.TestCase):
         self.assertEqual(tips["paused"][1], "Collection is paused until you resume it, also after a restart")
         self.assertEqual(tips["benchmark runs"][0], "LTFA: benchmark running")
         self.assertEqual(tips["benchmark cut short by a restart"][0], "LTFA")
+        self.assertEqual(tips["benchmark of the command whose result is worked out"][0], "LTFA")
         self.assertIn("InfluxDB: degraded - cannot reach", tips["InfluxDB does not answer"][1])
         self.assertEqual(tips["not installed"][1], control.not_installed())
 
@@ -243,6 +257,13 @@ class Windows(unittest.TestCase):
         for custom in (False, True):
             rows = {row["name"]: row["value"] for row in tray.export_window(custom)["rows"]}
             self.assertEqual(rows, ({"start": "30 minutes ago", "end": "now"} if custom else {}) | {"privacy": "shareable"})
+
+    def test_what_a_shareable_export_is_said_to_be(self):
+        """It has the names of programs, and the check for names cannot find every spelling: nothing is promised that it cannot keep."""
+        text = dict(tray.export_window(False)["rows"][0]["options"])["shareable"]
+        self.assertIn("names of games", text)
+        self.assertIn("Look through it before you publish it", text)
+        self.assertNotIn("no names", text)
 
 
 class Pictures(unittest.TestCase):

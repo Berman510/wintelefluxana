@@ -151,7 +151,7 @@ schema 1). Sections:
 | `capabilities` | feature cards: title, summary, `available` / `optional` / `planned`, docs link | quotes; links |
 | `verification` | what has been tested on real hardware and in CI | quotes of operations.md and performance.md |
 | `roadmap` | the website's roadmap lists: `recent`, `next` (priority order), `later`; one-line items `{text, source}` | quotes of roadmap.md; text rules below |
-| `compatibility` | the website's compatibility tables `pc`, `software`, `stack`: rows `{item, level, label, notes, source}`, `level` `ok` (tested), `partial` (automated tests, recorded or synthetic data) or `none` (untested or expected) | quotes of operations.md; text rules below |
+| `compatibility` | the website's compatibility tables `pc`, `software`, `stack`: rows `{item, level, label, notes, source}`, `level` `ok` (tested), `partial` (automated tests, recorded or synthetic data) or `none` (untested or expected) | quotes of operations.md, for the Linux edition also linux.md; text rules below |
 | `screenshots` | file, SHA-256, alt text, provenance, agent and owner review | the file's bytes hash to the recorded value |
 | `docs` | the docs the website may link to or render; those with `site` are the pages of its [Documentation section](#the-documentation-section) | tracked, allowed paths, each listed once; every guide is on the website or known not to be |
 

@@ -57,7 +57,7 @@ if __name__ == "__main__":              # as the service, see unit(): python3 -I
     from ltfa.control import main
     os._exit(main())                    # not sys.exit, which would wait for a call that GitHub does not answer
 
-from . import collect, collector, dashboards, paths, program, rootpart, setup, updates
+from . import collect, collector, dashboards, paths, program, rootpart, setup, sidemenu, updates
 from . import settings as store
 from .settings import LOCAL, Settings, write_file
 
@@ -95,8 +95,9 @@ class Benchmarks(Protocol):
     Error: type[Exception]
 
     def state(self) -> dict:
-        """Quick, from files. running: None, or {id, name, started, interrupted, open_because}: seconds since 1970, later than now while it
-        waits; interrupted when nothing records it any more, and then why it is still open: 'restart' (of the PC, or of the process that
+        """Quick, from files. running: None, or {id, name, started, ending, interrupted, open_because}: seconds since 1970, later than now
+        while it waits; ending when its recording is over and its result is being worked out; interrupted when nothing records it any
+        more, and then why it is still open: 'restart' (of the PC, or of the process that
         ran it), 'influxdb' (its result needs an answer from there) or 'not begun' (cut short while it waited for its start: nothing was
         recorded). last: None, or {id, name, programs}, where programs are those that drew frames: [{name, frames, seconds, fps, used}],
         used for the one the result is about."""
@@ -108,7 +109,7 @@ class Benchmarks(Protocol):
         they begin with 'working out' when nothing is measured any more."""
 
     def stop(self, cancel: bool) -> bool:
-        """End one that another process runs (the command). False when none does."""
+        """End one that another process runs (the command). False when none does. Raises Error when it has ended by then."""
 
     def finish(self, cancel: bool) -> str:
         """Close the one that was cut short, marked interrupted, or aborted with cancel. Returns its line."""
@@ -342,7 +343,7 @@ class Control:
         dashboard, case_display, settings: whether there is one to open. actions: those that run, and what each does now (a benchmark:
         'starting', 'stopping', 'working out', or what it says itself).
         result: the last one that ended, with action, good, text and at, in seconds since 1970.
-        benchmarks: None without them, or {running, last, games}. exports: whether there are any.
+        benchmarks: None without them, or {running, last, games}. exports: whether there are any. side_menu: sidemenu.state().
         update: a newer release that is known, or ''. update_due: whether it is time to ask for one.
         """
         while True:
@@ -354,7 +355,7 @@ class Control:
                     self._unsure = self._unsure or bool(seen["checking"])
                     break
         return {**seen, "actions": actions, "result": result, "benchmarks": self._benchmark_state(seen), "exports": self.exports is not None,
-                "update": updates.newer(seen["version"]), "update_due": updates.due() and not self._asked_lately()}
+                "side_menu": sidemenu.state(), "update": updates.newer(seen["version"]), "update_due": updates.due() and not self._asked_lately()}
 
     def _newest_look(self) -> _Look:
         """The one that goes on, or that was done FRESH seconds ago or less. Else a new one, which begins with what the last one found."""
@@ -587,7 +588,7 @@ class Control:
     def start_benchmark(self, name: str, game: str, seconds: int, delay: int, notes: str) -> None:
         module, request = self._with_benchmarks(), benchmark_request(name, game, seconds, delay, notes)
         if running := module.state()["running"]:
-            raise Refused(f"A benchmark is there already ({running['name']}): stop or finish it first.")
+            raise Refused(_worked_out(running) or f"A benchmark is there already ({running['name']}): stop or finish it first.")
         if collector.paused():
             raise Refused("Collection is paused: resume it first, or the benchmark would have no data.")
         if "rescan" not in self._running and setup.busy():          # a rescan of this service's own is named below
@@ -599,14 +600,21 @@ class Control:
     def stop_benchmark(self, cancel: bool) -> None:
         """Stop the one that runs, here or in another process, or finish the one that was cut short. cancel: keep it, marked aborted."""
         module = self._with_benchmarks()
+        running = module.state()["running"]
+        if why := _worked_out(running):
+            raise Refused(why)
         with self._guard:
             runs = "benchmark" in self._running and self._stop
         if runs:
             runs.cancelled = cancel
             runs.set()
             self._says("benchmark", "stopping")
-        elif module.state()["running"]:
-            if not module.stop(cancel):
+        elif running:
+            try:
+                ends = module.stop(cancel)
+            except module.Error as error:
+                raise Refused(str(error)) from None
+            if not ends:
                 self._begin("benchmark", lambda: module.finish(cancel), doing="working out")
         else:
             raise Refused("No benchmark is running.")
@@ -641,12 +649,17 @@ def _journal(error: Exception) -> str:
     return f"{type(error).__name__}. To see more: journalctl --user -u ltfa-control"
 
 
+def _worked_out(running: dict | None) -> str:
+    """Why this benchmark can be neither stopped nor cancelled, '' when it can."""
+    return f"The benchmark {running['name']} has ended, and its result is being worked out. Wait until it is done." if running and running.get("ending") else ""
+
+
 def no_pause(benchmarks: Benchmarks | None) -> str:
     """Why collection cannot be paused now, '' when it can. One that was cut short is no reason."""
     running = benchmarks.state()["running"] if benchmarks else None
     if not running or running["interrupted"]:
         return ""
-    return f"A benchmark is running ({running['name']}): stop it before pausing collection, or it would have no data."
+    return _worked_out(running) or f"A benchmark is running ({running['name']}): stop it before pausing collection, or it would have no data."
 
 
 def benchmark_request(name: str, game: str, seconds: int, delay: int, notes: str) -> dict:

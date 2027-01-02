@@ -8,6 +8,7 @@ with the control service of test_control.py on a session bus of its own. That ne
   LTFA_TEST_REACT    a folder with the packages of fixtures/sidemenu-react.json
 """
 import base64
+import errno
 import hashlib
 import http.server
 import json
@@ -24,6 +25,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -284,16 +286,17 @@ class Panel(unittest.TestCase):
         self.assertTrue(sidemenu._update_text(answer | {"state": "current"})[0])
 
 
-class Files(unittest.TestCase):
-    """Turning it on and off, Steam's switch, and what others get to know."""
+class Home(unittest.TestCase):
+    """An account with Steam, whose service manager only writes down what it is told."""
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.home = Path(temporary.name).resolve()
-        self.calls, self.fails = [], ""
+        self.calls, self.fails, self.out = [], "", True
         for patch in (mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_DATA_HOME": "", "XDG_CONFIG_HOME": "", "XDG_STATE_HOME": "", "LTFA_TEST_ROOT": ""}),
-                      mock.patch.object(collector, "systemctl", self.systemctl), mock.patch.object(sidemenu, "DECKY_UNIT", self.home / "plugin_loader.service")):
+                      mock.patch.object(collector, "systemctl", self.systemctl), mock.patch.object(sidemenu, "DECKY_UNIT", self.home / "plugin_loader.service"),
+                      mock.patch.object(sidemenu, "take_out", lambda: self.out)):
             patch.start()
             self.addCleanup(patch.stop)
         self.steam = self.home / ".steam/steam"
@@ -313,10 +316,14 @@ class Files(unittest.TestCase):
     def left(self):
         return sorted(p.relative_to(self.home).as_posix() for p in self.home.rglob("*") if p.is_file())
 
+
+class Files(Home):
+    """Turning it on and off, Steam's switch, and what others get to know."""
+
     def test_on_and_off_leaves_nothing(self):
         self.assertEqual(sidemenu.state()["state"], "off")
         self.assertIn("Restart Steam once", sidemenu.install(True))
-        self.assertTrue(self.switch.exists())
+        self.assertEqual([p.name for p in self.steam.iterdir()], [".cef-enable-remote-debugging"])
         self.assertEqual(self.calls, ["daemon-reload", "reset-failed", "enable", "restart"])
         self.assertEqual(sidemenu.state(), {"state": "waiting", "text": "starting", "at": 0})
         self.assertIn('ltfa/sidemenu.py"', sidemenu.files()[0].read_text())
@@ -383,6 +390,65 @@ class Files(unittest.TestCase):
         self.assertIn("Start Steam once", str(raised.exception))
         self.assertEqual(self.left(), [])
 
+    def test_our_switch_is_not_forgotten_while_decky_keeps_it(self):
+        sidemenu.install(True)
+        decky = self.home / "plugin_loader.service"
+        decky.touch()
+        self.off()
+        self.assertEqual(sidemenu.state()["state"], "off", "the port is Decky's now, and that was said")
+        self.assertEqual(sidemenu.install(), "")
+        decky.unlink()                              # by hand: its uninstaller would have deleted the switch
+        self.assertIn("still open", sidemenu.state()["text"])
+        self.assertIn("closes at Steam's next start", sidemenu.install(), "the next run of setup")
+        self.assertEqual((self.left(), sidemenu.state()["state"]), ([], "off"))
+
+    def test_a_switch_that_cannot_be_deleted_is_named_until_it_is_gone(self):
+        sidemenu.install(True)
+        real = Path.unlink
+
+        def stuck(path, *more, **how):
+            if path == self.switch:
+                raise PermissionError(errno.EACCES, "Permission denied")
+            real(path, *more, **how)
+        with mock.patch.object(Path, "unlink", stuck):
+            for _ in range(2):
+                self.assertEqual(sidemenu.remove(self.said.append), [f"{self.switch} (Permission denied)"])
+                self.assertFalse(sidemenu.is_on())
+                self.assertEqual(sidemenu.state()["state"], "blocked", "one that the tray shows")
+                self.assertIn("still open", sidemenu.state()["text"])
+            with self.assertRaises(sidemenu.SideMenuError) as raised:
+                sidemenu.install()
+            self.assertIn(str(self.switch), str(raised.exception))
+            self.fails = "enable"
+            with self.assertRaises(sidemenu.SideMenuError) as raised:
+                sidemenu.install(True)
+            self.assertIn("made up", str(raised.exception))
+            self.assertIn(str(self.switch), str(raised.exception))
+        self.assertEqual(self.said, [])
+        self.off()
+        self.assertEqual((self.left(), self.said), ([], ["Steam's debugging port closes at Steam's next start."]))
+
+    def test_somebody_else_makes_the_switch_at_the_same_moment(self):
+        real = sidemenu.write_file
+
+        def slow(path, *more):
+            if path == sidemenu._made_file():
+                self.switch.write_text("theirs")
+            return real(path, *more)
+        with mock.patch.object(sidemenu, "write_file", slow):
+            self.assertNotIn("Restart Steam once.", sidemenu.install(True))
+        self.off()
+        self.assertEqual(self.left(), [".steam/steam/.cef-enable-remote-debugging"])
+        self.assertIn("not made by LTFA", self.said[0])
+
+    def test_an_entry_that_could_not_be_taken_out_is_named(self):
+        sidemenu.install(True)
+        self.out = False
+        self.off()
+        self.assertIn("If LTFA is still in the quick access menu, restart Steam once.", self.said)
+        self.off()
+        self.assertEqual(self.said, [], "it was off already")
+
     def test_what_others_get_to_know(self):
         sidemenu.install(True)
         sidemenu._remember("ready", "in Steam's quick access menu")
@@ -404,6 +470,130 @@ class Files(unittest.TestCase):
     def test_the_warning_says_what_it_means(self):
         for text in ("debugging port", "any program on this PC", "control Steam's interface", "act in Steam as you", "turn the side menu off and restart Steam"):
             self.assertIn(text, sidemenu.warning())
+
+
+def one_step(what: str, how: str, number: int) -> int:
+    """The process of EveryStep: turn it on or off, and at this step of it end, fail once, or fail from then on. Says how many steps there were."""
+    home, seen, answer = os.environ["HOME"], [], {"problem": "", "left": [], "said": []}
+
+    def hook(event, values):
+        if not armed or event not in ("open", "os.link", "os.remove", "os.rename", "os.mkdir", "os.rmdir", "os.chmod", "ltfa.systemctl"):
+            return
+        if event != "ltfa.systemctl" and not any(str(v).startswith(home) for v in values):
+            return
+        seen.append(event)
+        if how == "kill" and len(seen) == number:
+            os._exit(9)
+        if how == "fail" and len(seen) == number or how == "fails" and len(seen) >= number:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    def systemctl(*arguments, check=True):
+        nonlocal armed
+        try:
+            sys.audit("ltfa.systemctl")
+        except OSError:
+            if check:
+                raise collector.CollectorError("made up") from None
+            return ""
+        was, armed = armed, False
+        link = sidemenu.files()[1]
+        if arguments[0] == "enable":
+            link.parent.mkdir(exist_ok=True)
+            link.touch()
+        elif arguments[0] == "disable":
+            link.unlink(missing_ok=True)
+        armed = was
+        return ""
+    armed = False
+    sys.addaudithook(hook)
+    with mock.patch.object(collector, "systemctl", systemctl), mock.patch.object(sidemenu, "take_out", lambda: True), \
+            mock.patch.object(sidemenu, "DECKY_UNIT", Path(home) / "plugin_loader.service"):
+        if what == "off":
+            sidemenu.install(True)
+        armed = True
+        try:
+            if what == "on":
+                sidemenu.install(True)
+            else:
+                answer["left"] = sidemenu.remove(answer["said"].append)
+        except Exception as error:
+            answer["problem"] = f"{type(error).__name__}: {error}"
+        armed = False
+    print(json.dumps(answer | {"steps": len(seen)}))
+    return 0
+
+
+class EveryStep(Home):
+    """A switch file that we made is never forgotten, and never left without saying so: with an end and a failure at every step."""
+
+    def left(self):                                 # an end in the middle of write_file() leaves its new file, which nobody reads
+        return [name for name in super().left() if not name.rpartition("/")[2].startswith((".sidemenu-switch.json.", ".sidemenu.json.", f".{sidemenu.UNIT}."))]
+
+    def run_one(self, home, what, how, number, theirs):
+        switch = home / ".steam/steam/.cef-enable-remote-debugging"
+        switch.parent.mkdir(parents=True)
+        if theirs:
+            switch.write_text("theirs")
+        done = subprocess.run([sys.executable, "-B", __file__, "--step", what, how, str(number)], env=os.environ | {"HOME": str(home)}, capture_output=True, text=True, timeout=60)
+        self.assertIn(done.returncode, (0, 9) if how == "kill" else (0,), done.stderr)
+        return json.loads(done.stdout) if done.stdout else None
+
+    def every(self, what, check, theirs=False):
+        """Each way to go wrong at each step, then check(how, what the process said), and then both things that a person can do next."""
+        steps = self.run_one(self.home / "count", what, "count", 0, theirs)["steps"]
+        self.assertGreater(steps, 8)
+        ways = [(how, number, then) for how in ("kill", "fail", "fails") for number in range(1, steps + 1) for then in ("off", "on")]
+        homes = [self.home / f"{how}-{number}-{then}" for how, number, then in ways]
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            answers = list(pool.map(lambda home, way: self.run_one(home, what, way[0], way[1], theirs), homes, ways))
+        for home, (how, number, then), answer in zip(homes, ways, answers):
+            with self.subTest(f"{what}, {how} at step {number}, then {then}"), mock.patch.dict(os.environ, {"HOME": str(home)}):
+                self.home, self.switch = home, home / ".steam/steam/.cef-enable-remote-debugging"
+                self.calls.clear()
+                check(how, answer)
+                if then == "on":
+                    sidemenu.install(True)
+                    self.assertTrue(sidemenu.is_on() and self.switch.exists())
+                    self.assertEqual(self.calls[-2:], ["enable", "restart"])
+                there, known = self.switch.exists(), sidemenu.is_on() or sidemenu._made_file().exists()
+                self.off()
+                self.assertEqual(self.left(), [".steam/steam/.cef-enable-remote-debugging"] if theirs else [])
+                if theirs:
+                    self.assertEqual(self.switch.read_text(), "theirs")
+                    self.assertEqual(["not made by LTFA" in text for text in self.said], [True] if known else [])
+                elif there:
+                    self.assertEqual(self.said, ["Steam's debugging port closes at Steam's next start."])
+
+    def says(self):
+        """Whether a person who looks now gets to know that the port is open."""
+        return sidemenu.is_on() or (sidemenu.state()["state"] == "blocked" and "still open" in sidemenu.state()["text"])
+
+    def test_turning_it_on(self):
+        def check(how, answer):
+            if self.switch.exists():
+                self.assertTrue(self.says())
+            if how == "fail" and answer["problem"]:
+                self.assertEqual(self.left(), [], "off as before")
+            elif answer and not answer["problem"]:
+                self.assertTrue(sidemenu.is_on() and self.switch.exists())
+        self.every("on", check)
+
+    def test_turning_it_off(self):
+        def check(how, answer):
+            if self.switch.exists():
+                self.assertTrue(self.says())
+                if answer:
+                    self.assertTrue(answer["left"])
+            elif answer:
+                self.assertEqual(answer["said"], ["Steam's debugging port closes at Steam's next start."])
+        self.every("off", check)
+
+    def test_the_switch_of_somebody_else(self):
+        def check(how, answer):
+            self.assertEqual(self.switch.read_text(), "theirs")
+            self.assertNotIn("still open", sidemenu.state()["text"])
+        self.every("on", check, theirs=True)
+        self.every("off", check, theirs=True)
 
 
 class Port:
@@ -614,6 +804,21 @@ class Owner(unittest.TestCase):
             with mock.patch.object(os, "getuid", lambda: 4321):
                 self.assertEqual(sidemenu.owner(port)[0], "account")
 
+    def test_one_who_listens_for_ipv6_has_the_port_for_ipv4_too(self):
+        for address, both, want in (("::", True, "other"), ("::ffff:127.0.0.1", True, "other"), ("::ffff:0.0.0.0", True, "other"), ("::", False, "nobody"), ("::1", False, "nobody")):
+            port = free_port()                      # one that nobody has for IPv4
+            with self.subTest(address, both=both), socket.create_server((address, port), family=socket.AF_INET6, dualstack_ipv6=both):
+                self.assertEqual(sidemenu.owner(port), (want, None))
+                with mock.patch.object(os, "getuid", lambda: 4321):
+                    self.assertEqual(sidemenu.owner(port)[0], "account" if both else "nobody")
+                if not both:                        # Steam can have its port beside that one
+                    with socket.create_server(("127.0.0.1", port)):
+                        self.assertEqual(sidemenu.owner(port)[0], "other")
+        (self.home / "net").mkdir()
+        (self.home / "net/tcp").write_text("one line\n")
+        with mock.patch.object(sidemenu, "PROC", self.home):
+            self.assertEqual(sidemenu.owner(8080), ("nobody", None), "a PC without IPv6")
+
     def test_what_cannot_be_known_counts_as_no(self):
         port = self.listen(self.steam / "ubuntu12_64/steamwebhelper")
         with mock.patch.object(os, "scandir", side_effect=PermissionError):
@@ -643,6 +848,8 @@ class Answers(unittest.TestCase):
         self.answers = {"Runtime.evaluate": {"result": {"type": "object", "objectId": "1"}}, "Runtime.addBinding": {}, "Runtime.removeBinding": {},
                         "look": {"state": "in", "game_mode": True}, "show": True, "remove": True}
         self.extra = {}                         # what comes after the answer to a method
+        self.last = None
+        self.addCleanup(self.finish)
 
     def answer(self, connection, head):
         if head.startswith("GET /json"):
@@ -670,8 +877,10 @@ class Answers(unittest.TestCase):
                 result = self.answers[name]
             if result is not None:
                 connection.sendall(result if isinstance(result, bytes) else frame(json.dumps({"id": message["id"], "result": result})))
-            for more in self.extra.pop(name, ()):
-                connection.sendall(more)
+            if more := self.extra.pop(name, None):
+                time.sleep(0.05)                # after the answer was read: what cannot be read takes the whole piece along
+                for one in more:
+                    connection.sendall(one)
 
     @staticmethod
     def begin(data):
@@ -684,10 +893,18 @@ class Answers(unittest.TestCase):
         return self.begin(data) + (short if short < 126 else int.from_bytes(data[2:self.begin(data) - 4], "big"))
 
     def steam(self):
-        one = sidemenu.Steam(GLib, lambda *what: self.heard.append(what), self.tell, Port(self, self.answer).port)
-        self.addCleanup(lambda: (setattr(one, "ending", True), one._lost("the test is over"), one.timer and GLib.source_remove(one.timer)))
-        one.start()
-        return one
+        self.finish()
+        self.last = sidemenu.Steam(GLib, lambda *what: self.heard.append(what), self.tell, Port(self, self.answer).port)
+        self.last.start()
+        return self.last
+
+    def finish(self):
+        """The one before asks and tells nothing any more."""
+        if one := self.last:
+            one.ending, self.last = True, None
+            one._lost("the test is over")
+            if one.timer:
+                GLib.source_remove(one.timer)
 
     def tell(self, *what):
         if self.told[-1:] != [what]:            # each look says it again
@@ -758,13 +975,16 @@ class Answers(unittest.TestCase):
 
     def test_not_supported_only_after_a_while_in_game_mode(self):
         self.answers["look"] = {"state": "none", "game_mode": False}
+        limit = mock.patch.object(sidemenu, "SETTLE", 1)
+        limit.start()
+        self.addCleanup(limit.stop)
         self.steam()
         self.rest(1.5)
         self.assertEqual({t[0] for t in self.told}, {"waiting"}, "Desktop Mode")
         self.answers["look"] = {"state": "unfit", "why": "no bar of icons", "game_mode": True}
         began = time.monotonic()
         self.turn(lambda: self.told[-1] == ("unsupported", "not supported by this Steam version"))
-        self.assertGreater(time.monotonic() - began, 0.3)
+        self.assertGreater(time.monotonic() - began, 0.5)       # from the last look in Desktop Mode, which is less than WAIT and its answer ago
         self.answers["look"] = {"state": "in"}
         self.turn(lambda: self.told[-1][0] == "ready")
 
@@ -799,14 +1019,12 @@ class Answers(unittest.TestCase):
             with mock.patch.object(sidemenu, "owner", lambda port, who=who: (who, None)), mock.patch.object(sidemenu, "_steam_runs", lambda runs=runs: runs), \
                     mock.patch.object(sidemenu, "_switch", lambda switch=switch: Path("/proc/self" if switch else "/nowhere")):
                 self.told.clear()
-                one = self.steam()
+                self.steam()
                 self.turn(lambda: self.told and self.told[-1][0] == want)
                 if want == "restart":
                     self.assertEqual(self.told[0], ("waiting", "Steam is starting"))
                     self.assertIn("restart Steam once" if switch else "off and on again", self.told[-1][1])
-                one.ending = True
-                GLib.source_remove(one.timer)
-                one.timer = 0
+                self.finish()
         self.assertEqual(self.asked, [], "nothing was sent to anybody")
 
     def test_another_end_of_the_connection_gets_nothing(self):
@@ -828,10 +1046,11 @@ class InSteam(unittest.TestCase):
         self.steam = FakeSteam(self.home, self.port)
         self.addCleanup(self.steam.close)
         self.service = None
+        self.answer = 10                                        # seconds that the service waits for one
 
     def serve(self):
         self.journal = open(self.home / "sidemenu-journal", "ab")
-        self.service = subprocess.Popen([sys.executable, "-B", __file__, "--service", str(self.port)], env=self.bus.env | {"LTFA_TEST_SECOND": str(SECOND)},
+        self.service = subprocess.Popen([sys.executable, "-B", __file__, "--service", str(self.port)], env=self.bus.env | {"LTFA_TEST_SECOND": str(SECOND), "LTFA_TEST_ANSWER": str(self.answer)},
                                         stdout=self.journal, stderr=self.journal)
         self.addCleanup(self.end)
 
@@ -850,10 +1069,13 @@ class InSteam(unittest.TestCase):
             sidemenu._state_file().unlink()
 
     def state(self):
-        with mock.patch.dict(os.environ, self.bus.env):
-            return sidemenu._read(sidemenu._state_file()).get("state")
+        return self.told().get("state")
 
-    def ready(self, query="", decky=False):
+    def told(self):
+        with mock.patch.dict(os.environ, self.bus.env):
+            return sidemenu._read(sidemenu._state_file())
+
+    def ready(self, query="", decky=False, state="ready"):
         """Game Mode with the entry in it, and our tab open."""
         s = self.steam.start(query)
         s.ask("standIn.gameMode()")
@@ -861,11 +1083,11 @@ class InSteam(unittest.TestCase):
         if decky:
             s.ask("standIn.decky()")
         self.serve()
-        until(lambda: self.state() == "ready", says=self.said)
+        until(lambda: self.state() == state, says=self.said)
         return s
 
-    def opened(self, query="", decky=False):
-        s = self.ready(query, decky)
+    def opened(self, query="", state="ready"):
+        s = self.ready(query, state=state)
         s.ask("standIn.open()")
         s.ask("standIn.choose(998)")
         self.shows("Collector: healthy - running")
@@ -964,7 +1186,7 @@ class Menu(InSteam):
         s.ask("standIn.open()")
         self.press("left", *["down"] * 7)
         self.assertIn("998*", s.ask("standIn.entries()"), "Steam opens a tab when it gets the focus")
-        self.shows("Pause collection")
+        self.shows("Pause collection", "Collector: healthy")        # with the state: a button that is then on is drawn anew, without the stand-in's mark of the focus
         self.assertEqual(self.press("right"), "Pause collection")
         if pictures := os.environ.get("LTFA_TEST_PICTURES"):
             s.menu().picture(Path(pictures) / "controller.png")
@@ -1132,6 +1354,72 @@ class Changes(InSteam):
         self.assertEqual(self.count(), 1)
         self.assertEqual(s.menu().ask("document.querySelectorAll('.ltfa').length"), 1)
 
+    def test_the_service_ends_while_it_has_no_connection(self):
+        """Turning it off takes the entry away, whatever the service was waiting for."""
+        self.answer = 2
+        s = self.ready()
+        s.ask("standIn.open()")
+
+        def busy():
+            s.ask("ltfaSidemenu(JSON.stringify({ do: 'look' }))")
+            s.page.socket.send(json.dumps({"id": 0, "method": "Runtime.evaluate", "params": {"expression": "{ const end = Date.now() + 5000; while (Date.now() < end); }"}}))
+            until(lambda: "no answer in time" in self.said(), says=self.said)
+
+        def broken():
+            s.ask("window[Symbol.for('ltfa.sidemenu')].look = () => { window.threw = 1; throw new Error('made up'); }")
+            until(lambda: s.ask("window.threw"))
+
+        def flooded():
+            s.ask("for (let n = 0; n < 70; n += 1) ltfaSidemenu('{}')")
+            until(lambda: "too many messages" in self.said(), says=self.said)
+        for what in (flooded, busy, broken):
+            with self.subTest(what.__name__):
+                until(self.reopened, says=self.said)
+                what()
+                self.end()
+                self.assertEqual(self.count(), 0)
+                self.assertTrue(s.ask("standIn.untouched()"))
+                self.assertFalse(self.reopened())
+                self.forget()
+                self.serve()
+                until(lambda: self.state() == "ready", says=self.said)
+
+    def test_the_entry_of_a_service_that_was_killed_is_taken_out(self):
+        s = self.opened()
+        self.end(signal.SIGKILL)
+        self.assertEqual(self.count(), 1)
+        with mock.patch.dict(os.environ, self.bus.env):
+            self.assertTrue(sidemenu.take_out(self.port))
+            self.assertEqual(self.count(), 0)
+            self.assertTrue(s.ask("standIn.untouched()"))
+            self.assertTrue(sidemenu.take_out(self.port), "nothing of ours is in it")
+            s.page.socket.send(json.dumps({"id": 0, "method": "Runtime.evaluate", "params": {"expression": "{ const end = Date.now() + 5000; while (Date.now() < end); }"}}))
+            began = time.monotonic()
+            self.assertFalse(sidemenu.take_out(self.port), "not known")
+            self.assertLess(time.monotonic() - began, 4)
+            self.assertTrue(sidemenu.take_out(free_port()), "no Steam")
+            with mock.patch.object(sidemenu, "_speaks_to", lambda *_: False):
+                self.assertFalse(sidemenu.take_out(self.port))
+
+    def test_the_script_fails_once(self):
+        """The service makes a new one, and hears of a press again."""
+        s = self.ready()
+        s.ask("standIn.open()")
+        for what in ("{ const ours = window[Symbol.for('ltfa.sidemenu')], look = ours.look; ours.look = () => { ours.look = look; window.threw = 1; throw new Error('made up'); }; }",
+                     "delete window.ltfaSidemenu; window.threw = 1"):
+            s.ask("window.threw = 0; standIn.choose(4)")
+            s.ask(what)
+            until(lambda: s.ask("window.threw"))
+            until(lambda: s.ask("typeof window.ltfaSidemenu === 'function'"), says=self.said)
+            until(self.reopened, says=self.said)
+            s.ask("standIn.choose(998)")
+            self.shows("Collector: healthy")
+            self.choose("Rescan hardware...")
+            self.shows("Rescan now")
+            self.press("B")
+            self.assertEqual(s.ask("standIn.errors"), [])
+        self.assertEqual(self.state(), "ready")
+
     def test_two_services(self):
         self.ready()
         second = subprocess.run([sys.executable, "-B", __file__, "--service", str(self.port)], env=self.bus.env, capture_output=True, text=True, timeout=20)
@@ -1146,8 +1434,8 @@ class OtherSteams(InSteam):
         s.ask("standIn.gameMode()")
         s.ask("standIn.open()")
         self.serve()
-        self.reopened()                             # Steam draws it only when something in it changes
-        until(lambda: self.state() == "unsupported", says=lambda: f"{s.ask('[standIn.entries(), standIn.errors, standIn.untouched()]')} {self.state()} {self.said()}")
+        # Steam draws it only when something in it changes, and the entry may be put in after that
+        until(lambda: self.reopened() is not None and self.state() == "unsupported", says=lambda: f"{s.ask('[standIn.entries(), standIn.errors, standIn.untouched()]')} {self.state()} {self.said()}")
         return s
 
     def test_nothing_is_changed_when_it_does_not_fit(self):
@@ -1171,11 +1459,11 @@ class OtherSteams(InSteam):
         self.assertIn("Performance, first", s.ask("standIn.shown()"))
 
     def test_without_what_is_only_nice_to_have(self):
-        for query in ("nostore", "frozen", "plain", "picky"):
+        for query in ("nostore", "frozen", "plain", "picky", "pickier", "late"):
             with self.subTest(query):
-                s = self.opened(query)
+                s = self.opened(query, "unsupported" if query == "plain" else "ready")
                 self.assertEqual(s.ask("standIn.errors"), [])
-                self.assertEqual(s.menu().ask("document.querySelectorAll('button.ltfa-button').length > 0"), query in ("plain", "picky"))
+                self.assertEqual(s.menu().ask("document.querySelectorAll('button.ltfa-button').length > 0"), query in ("plain", "picky", "pickier"))
                 s.menu().ask("[...document.querySelectorAll('.ltfa-button')].find((e) => e.textContent.startsWith('Rescan')).click()")
                 self.shows("Rescan now")
                 s.ask("standIn.otherTabs()")
@@ -1186,14 +1474,56 @@ class OtherSteams(InSteam):
                 self.steam.stop()
                 self.forget()
 
+    def test_buttons_that_the_controller_does_not_reach_are_named(self):
+        for query in ("plain", "picky", "pickier", ""):
+            with self.subTest(query):
+                s = self.opened(query, "unsupported" if query == "plain" else "ready")
+                places = [self.press("right"), *(self.press("down") for _ in range(6))]
+                reached = any("Pause collection" in place for place in places)
+                self.assertEqual(reached, not query, places)
+                if reached:
+                    time.sleep(3 * SECOND)
+                    self.assertEqual(self.state(), "ready")
+                    self.assertNotIn("does not reach", s.ask("standIn.shown()"))
+                else:
+                    until(lambda: self.told().get("text") == sidemenu.NO_CONTROLLER, says=self.said)
+                    self.assertEqual(self.state(), "unsupported", "one that the tray shows")
+                    s.ask("standIn.choose(998)")
+                    self.shows("The controller does not reach its buttons in this Steam version; touch and a mouse do.")
+                self.end()
+                self.steam.stop()
+                self.forget()
+
+    def test_a_menu_that_fails_once_our_tab_is_open(self):
+        for query in ("shy", "shypage", "shy&frozen", "shypage&nostore", "shypage&picky"):
+            with self.subTest(query):
+                s = self.ready(query)
+                s.ask("standIn.open()")
+                for _ in range(4):
+                    s.ask("standIn.choose(998)")
+                    time.sleep(0.2)
+                    self.assertEqual(s.ask("standIn.errors"), [], "Steam's own error page never came")
+                    self.assertIn(", first", s.ask("standIn.shown()"), "a page of Steam's own is open")
+                    s.ask("standIn.choose(5)")                      # without the store nobody can tell Steam that ours is not open
+                until(lambda: self.state() == "unsupported", says=self.said)
+                self.assertEqual(self.count(), 0, "it is given up")
+                for key in (4, 5):
+                    s.ask(f"standIn.choose({key})")
+                    self.assertEqual(s.ask("standIn.entries()"), [f"{k}{'*' if k == key else ''}" for k in (1, 0, 3, 4, 5, 7, 6)])
+                self.end()
+                self.steam.stop()
+                self.forget()
+
 
 def service(port: int) -> int:
     """The process of InSteam."""
-    with mock.patch.multiple(sidemenu, WAIT=0.5 * SECOND, CHECK=2 * SECOND, SOON=0.3 * SECOND, SETTLE=2 * SECOND):
+    with mock.patch.multiple(sidemenu, WAIT=0.5 * SECOND, CHECK=2 * SECOND, SOON=0.3 * SECOND, SETTLE=2 * SECOND, ANSWER=int(os.environ.get("LTFA_TEST_ANSWER", "10"))):
         return sidemenu.Service(Gio, GLib, port).run()
 
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--service"]:
         sys.exit(service(int(sys.argv[2])))
+    if sys.argv[1:2] == ["--step"]:
+        sys.exit(one_step(sys.argv[2], sys.argv[3], int(sys.argv[4])))
     unittest.main()

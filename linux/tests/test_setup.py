@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from ltfa import benchmark, collector, control, dashboards, downloads, localstack, paths, pcidentity, program, rootpart, setup, tray
+from ltfa import benchmark, collector, control, dashboards, downloads, localstack, paths, pcidentity, program, rootpart, setup, sidemenu, tray
 from ltfa import settings as store
 from ltfa.influx import InfluxError
 from ltfa.settings import EXISTING, LOCAL, Login, Pc, Secrets, Settings
@@ -585,6 +585,30 @@ class Runs(Home):
         self.assertFalse(setup.busy())
 
     @unittest.skipIf(setup.fcntl is None, "needs the locks of Linux")
+    def test_a_setup_at_work_is_not_taken_for_one_that_was_cut_off(self):
+        """It works on when its window or terminal is gone, and the next look at it must not ask for a repair, which fails then."""
+        running, real, seen = "Setup of LTFA is running. Wait until it is done.", setup._Run._scan, []
+        self.run_setup()
+        with mock.patch.object(setup, "_last_value", lambda *a: time.time() - 500):
+            self.states[collector.UNIT] = "inactive"
+            self.assertEqual(len(setup.status()["problems"]), 2)
+            with mock.patch.object(setup._Run, "_scan", lambda run: seen.append(setup.status()) or real(run)):
+                self.run_setup()
+            self.states[collector.UNIT] = "inactive"
+            setup._note_file().write_text("{}")
+            with setup._locked():
+                seen.append(setup.status())
+        for got in seen:                            # what setup has stopped meanwhile is no problem of its own
+            self.assertEqual((got["state"], got["problems"]), ("problem", [running]))
+        self.assertEqual(len(seen), 2)
+        self.states[collector.UNIT] = "active"
+        with mock.patch.object(setup, "_last_value", lambda *a: time.time()):
+            self.assertEqual(setup.status()["problems"], ["The last setup was cut off. Run ~/.local/bin/ltfa setup to finish it."])
+            # It ends between the two looks.
+            with mock.patch.object(setup, "busy", lambda: setup._note_file().unlink(missing_ok=True)):
+                self.assertEqual(setup.status()["problems"], [])
+
+    @unittest.skipIf(setup.fcntl is None, "needs the locks of Linux")
     def test_looking_disturbs_neither_setup_nor_another_look(self):
         self.run_setup()
         with open(paths.data_dir() / ".setup.lock", "rb") as look:
@@ -764,14 +788,15 @@ class Runs(Home):
         self.assertEqual(self.files(), {})
 
     def test_uninstall_ends_the_tray_and_the_control_service_first(self):
-        """The tray calls the control service, which the desktop starts for every call, and that one reads what the collector has."""
-        self.run_setup()
+        """And the side menu: both call the control service, which the desktop starts for every call, and that one reads what the collector has."""
+        (self.home / ".steam/steam").mkdir(parents=True)
+        self.run_setup(side_menu=True)
         self.states |= {control.UNIT: "active", tray.UNIT: "active"}
         self.calls.clear()
         setup.uninstall(report=self.steps.append)
-        self.assertEqual([c[-1] for c in self.calls if c[0] == "stop"][:3], [tray.UNIT, control.UNIT, collector.UNIT])
+        self.assertEqual([c[-1] for c in self.calls if c[0] == "stop"][:4], [sidemenu.UNIT, tray.UNIT, control.UNIT, collector.UNIT])
         self.assertEqual([s.state for s in self.steps if s.name == "tray"], ["running", "done"])
-        self.assertFalse([f for f in (*control.files(), *tray.files()) if f.exists()])
+        self.assertFalse([f for f in (*control.files(), *tray.files(), *sidemenu.files()) if f.exists()])
 
     def test_a_tray_that_cannot_be_removed_is_named_and_the_rest_goes_on(self):
         self.run_setup()

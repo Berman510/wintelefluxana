@@ -81,7 +81,7 @@ BeforeAll {
     # Lines and parts a text may name on Windows only: nvidia-smi's, and those linux/ltfa/collect.py never writes.
     $script:NotOnLinux += '|slowdown (line|temperature|threshold)|PCIe bus load|its rails|CPU telemetry|at the GPU'
     # What collect.py and Telegraf on Linux write, and a pause.
-    $script:Measurements = 'wtf_sensor', 'wtf_collector_health', 'wtf_collection_pause', 'system', 'mem', 'internal_agent', 'internal_write'
+    $script:Measurements = 'wtf_sensor', 'wtf_collector_health', 'wtf_collection_pause', 'wtf_benchmark', 'wtf_benchmark_span', 'system', 'mem', 'internal_agent', 'internal_write'
 }
 
 Describe 'The made-up Linux PC in examples/' {
@@ -193,8 +193,11 @@ Describe 'The dashboards of a Linux PC' {
         if ($Kind -ne 'Preview') { $read | Should -Contain 'wtf_sensor' }
         @($read | Where-Object { $script:Measurements -cnotcontains $_ }) | Should -BeNullOrEmpty
         $queries -join "`n" | Should -Not -Match 'win_|hwinfo|nvidia_smi|System_Up_Time|sensorName'
-        @($d.annotations.list).Count | Should -Be 1 -Because 'Grafana''s own, and no empty entry'
+        # Grafana's own, no empty entry, and the benchmarks: of all markers only these are written on Linux.
+        $marks = @(if ($Kind -in 'Full', 'Canvas', 'Phone') { 'Benchmark sessions', 'Benchmark start and stop' })
+        @($d.annotations.list).Count | Should -Be (1 + $marks.Count)
         $d.annotations.list[0].builtIn | Should -Be 1
+        @($d.annotations.list | Select-Object -Skip 1 | ForEach-Object name) | Should -Be $marks
     }
     It '<Kind>, <Pc>: says nothing that is only true on Windows' -TestCases $script:Each {
         @(Get-VisibleText (Get-Made $Pc $Kind) | Where-Object { $_ -match $script:NotOnLinux } | Select-Object -Unique) | Should -BeNullOrEmpty
@@ -203,8 +206,8 @@ Describe 'The dashboards of a Linux PC' {
         $d = Get-Made $_ 'Full'
         $panels = @(Get-Panel $d)
         @($panels | Where-Object { $_.type -notin 'row', 'text' -and -not @($_.targets).Count } | ForEach-Object title) | Should -BeNullOrEmpty
-        # GPU faults, crashes, NVIDIA's link, link speed, event log, changes, benchmarks: nothing on Linux writes these.
-        @($panels | Where-Object { $_.id -in 103, 105, 107, 1103, 801, 802, 803 } | ForEach-Object id) | Should -BeNullOrEmpty
+        # GPU faults, crashes, NVIDIA's link, link speed, event log, changes: nothing on Linux writes these.
+        @($panels | Where-Object { $_.id -in 103, 105, 107, 1103, 801, 802 } | ForEach-Object id) | Should -BeNullOrEmpty
         for ($i = 0; $i -lt $d.panels.Count; $i++) {
             if ($d.panels[$i].type -ne 'row' -or @($d.panels[$i].panels).Count) { continue }
             $i + 1 | Should -BeLessThan $d.panels.Count -Because "row '$($d.panels[$i].title)' needs a panel"
@@ -270,7 +273,30 @@ Describe 'Panels with another source on Linux' {
         $q.Count | Should -Be 1
         $q[0].query | Should -BeExactly (Get-Target 104)[0].query.Replace(' GROUP BY "gpuIndex"', '')
         # "None recorded" needs an answer: without one it is "Not known".
-        @($canvas.targets | Where-Object refId -in 'EVENTS_READ', 'BENCHMARKS', 'BENCHMARK_NOW', 'RECORDED') | Should -BeNullOrEmpty
+        @($canvas.targets | Where-Object refId -eq 'EVENTS_READ') | Should -BeNullOrEmpty
+    }
+    It 'shows benchmarks as on Windows, always with the values of every frame: ltfa-frames records them' {
+        $windows = Join-Path $TestDrive 'benchmarks.json'
+        & (Join-Path $script:Scripts 'New-SensorDashboard.ps1') -ProfilePath $script:Lhm -OutFile $windows -HostName $script:HostName -FrameCapture 6>$null | Out-Null
+        $windows = [IO.File]::ReadAllText($windows) | ConvertFrom-Json
+        $there = Get-OnePanel $windows 803; $here = Get-OnePanel $script:Full 803
+        foreach ($k in 'title', 'targets', 'fieldConfig', 'transformations') { ($here.$k | ConvertTo-Json -Depth 20) | Should -BeExactly ($there.$k | ConvertTo-Json -Depth 20) -Because $k }
+        $here.targets[0].query | Should -Match '"fps_avg" AS .* FROM "wtf_benchmark" WHERE '
+        $marks = { param($d) $d.annotations.list | Where-Object name -like 'Benchmark*' | ConvertTo-Json -Depth 20 }
+        (& $marks $script:Full) | Should -BeExactly (& $marks $windows)
+        $here.description | Should -Match 'ltfa benchmark compare'
+        (Get-OnePanel $script:Full 1201).options.content | Should -Match '\*\*Benchmark sessions\*\*'
+    }
+    It 'the Canvas overview says whether a benchmark runs, with the queries of a Windows PC' {
+        foreach ($kind in @('Canvas', @{}), @('Phone', @{ Phone = $true })) {
+            $file = Join-Path $TestDrive 'benchmarks.json'; $options = $kind[1]
+            & (Join-Path $script:Scripts 'New-CanvasDashboard.ps1') -ProfilePath $script:Lhm -OutFile $file -HostName $script:HostName @options 6>$null | Out-Null
+            $asked = { param($d) @((Get-OnePanel $d 1).targets | Where-Object refId -in 'BENCHMARK_NOW', 'BENCHMARKS', 'RECORDED' | ForEach-Object { "$($_.refId) $($_.query)" }) }
+            $here = @(& $asked (Get-Made 'the example' $kind[0]))
+            $here.Count | Should -Be $(if ($kind[0] -eq 'Canvas') { 3 } else { 0 }) -Because 'the phone overview has no such line'
+            $here | Should -Be @(& $asked ([IO.File]::ReadAllText($file) | ConvertFrom-Json))
+        }
+        Get-Text 'the example' 'Canvas' | Should -Match 'viewPanel=803\b'
     }
     It 'leaves the count out where the kernel has no such counter' {
         Get-OnePanel (Get-Made 'integrated graphics only' 'Full') 104 | Should -BeNullOrEmpty
@@ -324,9 +350,9 @@ Describe 'All dashboards of a Linux PC at once (New-WtfDashboardSet)' {
         @((Get-OnePanel $o 4).targets | Where-Object { $_.query -match 'cpu_total_usage' }).Count | Should -Be 1
         foreach ($id in 4, 16) { @((Get-OnePanel $o $id).targets | Where-Object { $_.query -match 'framerate_presented_avg' -and $_.query.Contains('("source" = ''kernel'' OR (') }).Count | Should -Be 1 }
     }
-    It 'a Windows PC''s overview stays as it was' {
+    It 'a Windows PC sends the same overview, so it shows Linux PCs whoever sent it last' {
         $dir = Join-Path $TestDrive 'windows-set'; $null = New-Item -ItemType Directory -Path $dir
         $w = New-WtfDashboardSet -ProfilePath $script:Lhm -OutputDir $dir -HostName $script:HostName -CaseDisplay None 6>$null
-        [IO.File]::ReadAllText($w.Overview) | Should -Not -MatchExactly '''kernel''|cpu_total_usage'
+        [IO.File]::ReadAllText($w.Overview) | Should -BeExactly ([IO.File]::ReadAllText($script:Set.Overview))
     }
 }

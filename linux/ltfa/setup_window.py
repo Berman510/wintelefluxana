@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -30,7 +30,7 @@ if __name__ == "__main__":              # python3 -IB <folder>/ltfa/setup_window
     from ltfa.setup_window import _work, main
     sys.exit(_work() if sys.argv[1:] == ["--work"] else main())
 
-from . import dashboards, localstack, paths, pcidentity, program, rootpart, setup, tray
+from . import dashboards, localstack, paths, pcidentity, program, rootpart, setup, sidemenu, tray
 from . import http as web
 from . import settings as store
 from .influx import Influx
@@ -72,16 +72,22 @@ class Install:
     name: str = ""                          # its data is stored under
     tray: bool = True                       # the icon starts with the desktop
     version: str = ""
+    side_menu: bool = False                 # LTFA's entry in Steam's menu
 
 
 def installed() -> Install | None:
-    """None before the first install. Raises SettingsError for settings that cannot be used."""
+    """None before the first install. Raises SettingsError for settings that cannot be used. Of a setup that was cut off it has what was
+    chosen, as that counts when it is finished."""
     settings = store.load_settings()
     if settings is None:
         return None
-    pc = store.load_pc()
-    return Install(settings, store.load_secrets(), pc.name if pc else socket.gethostname(),
-                   any(f.exists() for f in tray.files() if f.parent == paths.autostart_dir()), program.current() or settings.version)
+    pc, chosen = store.load_pc(), setup.unfinished()
+    if settings.mode == LOCAL and settings.days is None and not data_from_before():
+        settings = replace(settings, days=chosen.get("days", localstack.DAYS))
+    there = [f.parent for f in tray.files() if f.exists()]
+    starts = not there or paths.autostart_dir() in there        # a first install, which has none of them yet, makes it start
+    return Install(settings, store.load_secrets(), chosen.get("pc_name") or chosen.get("continue_pc") or (pc.name if pc else socket.gethostname()),
+                   chosen.get("tray", starts), program.current() or settings.version, chosen.get("side_menu", sidemenu.is_on()))
 
 
 Problem = tuple[str, str]                   # the field, and what is wrong with it
@@ -106,6 +112,7 @@ class Answers:
     naming: str = KEEP
     name: str = ""
     tray: bool = True
+    side_menu: bool = False
     dashboards: set[str] = field(default_factory=lambda: {"Canvas", "Full", "AllPCs"})
     typed: dict[str, str] = field(default_factory=dict, repr=False)
 
@@ -117,7 +124,7 @@ class Answers:
         return cls(was, s.mode, None, s.lan, s.influx_url if existing else "", s.influx_major if existing else 0, s.database, s.org,
                    admin=not existing, send=bool(s.grafana_url),
                    grafana_url=s.grafana_url if existing else "", by_token=not (existing and was.secrets.grafana.user), services=s.system_services,
-                   tray=was.tray, dashboards={*s.dashboards, *(() if existing else ("AllPCs",))}, typed=users)
+                   tray=was.tray, side_menu=was.side_menu, dashboards={*s.dashboards, *(() if existing else ("AllPCs",))}, typed=users)
 
     def get(self, name: str) -> Any:
         if name == "days" and self.days is None:
@@ -245,6 +252,7 @@ class Answers:
             mode=self.mode, **servers, **{kind: self.login(kind) for kind in kinds},
             dashboards=tuple(k for k in dashboards.KINDS if k in self.dashboards and self.offers(k)), system_services=self.services,
             tray=None if was and was.tray == self.tray else self.tray,      # None keeps what was set in the desktop's own settings
+            side_menu=None if self.side_menu == bool(was and was.side_menu) else self.side_menu,
             pc_name=self.name.strip() if self.naming == OWN else "", another_pc=self.naming == OTHER)
 
     def summary(self) -> list[tuple[str, str, Page]]:
@@ -265,6 +273,7 @@ class Answers:
                           "yes" if self.was and self.was.settings.system_services else "yes; the system asks for your password", Page.SERVICES),
                 ("This PC's name", {KEEP: there, OWN: self.name.strip(), OTHER: "that of another PC, which setup asks for"}[self.naming], Page.NAME),
                 ("Tray icon", "yes" if self.tray else "no", Page.OPTIONS),
+                ("Side menu", "yes, through Steam's debugging port" if self.side_menu else "no", Page.OPTIONS),
                 ("Dashboards", ", ".join(made) or "none: readings go to InfluxDB only", Page.OPTIONS)]
 
     def _in_words(self, kind: str) -> str:
@@ -658,12 +667,12 @@ class Window:
             GLib.idle_add(self.show, page, None, f"{name}={value}")         # not while the button is still being pressed
         self.choice(name, options, self.answers.get(name), choose)
 
-    def tick(self, name: str, title: str, text: str, on: bool, set_: Callable[[bool], object]) -> None:
+    def tick(self, name: str, title: str, text: str, on: bool, set_: Callable[[bool], object], within: Any = None) -> None:
         made = Gtk.CheckButton(active=on, receives_default=True)
         made.add(_two_lines(title, text, margin_start=10))
         made.get_accessible().set_name(f"{title}. {text}")
         made.connect("toggled", lambda button: set_(button.get_active()))
-        self.body.add(made)
+        (within or self.body).add(made)
         self.fields[name] = made
 
     def entry(self, name: str, title: str, value: str, set_: Callable[[str], object], hint: str = "", problem: str = "", secret: bool = False) -> None:
@@ -712,7 +721,7 @@ class Window:
         """What can be done with an LTFA that is there."""
         new = program.version()
         older = was and was.version != new
-        options = [("change", "Change the settings of this install", "servers, system services, this PC's name, tray icon, dashboards"),
+        options = [("change", "Change the settings of this install", "servers, system services, this PC's name, tray icon, side menu, dashboards"),
                    ("install", "Upgrade the existing install", f"same settings as last time; version {was.version} is installed, this setup is version {new}") if older else
                    ("install", "Repair the existing install", "reinstall with the recorded settings, also to finish a setup that was cut off"),
                    ("rescan", "Rescan hardware", "after adding or changing a graphics card, a fan controller, a drive...")] if was else []
@@ -735,7 +744,8 @@ class Window:
             if status and any(cut in p for p in status["problems"]) and self.window.get_focus() == self.fields["do"]:
                 self.fields["do=install"].set_active(True)          # nothing was chosen here yet
                 self.fields["do=install"].grab_focus()
-            state = {"working": "is working", "paused": "is paused"}.get(status["state"] if status else "", "needs attention")
+            state = "is being set up" if status and setup.RUNNING in status["problems"] else \
+                {"working": "is working", "paused": "is paused"}.get(status["state"] if status else "", "needs attention")
             lines = [f"LTFA {was.version} {state}. This PC records as {was.name}."] if was else []
             if problems:
                 style.add_class("note")
@@ -937,13 +947,19 @@ class Window:
     def _options(self, page: Page, problem: Problem | None) -> str:
         a = self.answers
         self.tick("tray", "Tray icon", "status, dashboards, pause, benchmarks and exports in the panel of Desktop Mode", a.tray, lambda on: a.put("tray", on))
+        self.tick("side_menu", "Side menu in Game Mode", "an entry in Steam's quick access menu (...): status, pause, benchmarks and exports", a.side_menu,
+                  lambda on: a.put("side_menu", on))
+        self.say(sidemenu.warning(), "soft")
         self.say("Which dashboards do you want?", "strong")
 
         def make(kind: str, on: bool) -> None:
             (a.dashboards.add if on else a.dashboards.discard)(kind)
-        for kind, (title, text) in DASHBOARDS.items():
-            if a.offers(kind):
-                self.tick(kind, title, text, kind in a.dashboards, lambda on, kind=kind: make(kind, on))
+        pair: Any = None                            # two beside each other, so that the page needs no scrolling
+        for number, kind in enumerate(kind for kind in DASHBOARDS if a.offers(kind)):
+            if number % 2 == 0:
+                pair = Gtk.Box(homogeneous=True, spacing=12)
+                self.body.add(pair)
+            self.tick(kind, *DASHBOARDS[kind], kind in a.dashboards, lambda on, kind=kind: make(kind, on), pair)
         self.say("With none ticked, readings still go to InfluxDB, and you can add dashboards later.", "soft")
         return "tray"
 

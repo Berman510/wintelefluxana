@@ -4,9 +4,9 @@ The files, their columns and the resolution are those of the Windows edition (sr
 incident report: LTFA records no system events, and the README in the ZIP says so.
 
 SHAREABLE has only the tags and texts that SCHEMA names, and in those whatever belongs to this PC or its person is replaced: names, the
-home folder, addresses, serial numbers and sign-ins, in every spelling that Check knows. Then the finished ZIP is read again and searched
-for all of it, as a second look at what nobody took it out of. When that finds something, or cannot know what to look for, nothing is
-saved. FULL has every tag and text of these measurements, and is searched for sign-ins only. The registrations of PCs
+home folder, addresses, serial numbers and sign-ins, in every spelling that Check knows. It cannot know all of them, and readme() says
+which not. Then the finished ZIP is read again and searched for all of it, as a second look at what nobody took it out of. When that finds
+something, or cannot know what to look for, nothing is saved. FULL has every tag and text of these measurements, and is searched for sign-ins only. The registrations of PCs
 (wtf_pc, wtf_pc_key) are in neither.
 
 Everything goes row by row, and a file is compressed when it is done: an export needs little memory, and on the disk not much more than
@@ -447,7 +447,7 @@ _V4 = re.compile(r"(?<![0-9])(\d{1,3})([.\-_])(\d{1,3})\2(\d{1,3})\2(\d{1,3})(?!
 @dataclass
 class Identity:
     """What to look for, each with its kind. Only ever compared with, and never shown or written."""
-    names: list[tuple[str, str]] = field(default_factory=list)          # found inside of longer words too, unless they are short
+    names: list[tuple[str, str]] = field(default_factory=list)          # found inside of longer words too, unless they are short: _patterns()
     whole: list[tuple[str, str]] = field(default_factory=list)          # serial numbers and ids: found only on their own
     addresses: set[ipaddress.IPv4Address | ipaddress.IPv6Address] = field(default_factory=set)
     macs: set[str] = field(default_factory=set)                         # 12 digits
@@ -493,7 +493,10 @@ def identify(settings: store.Settings, secrets: store.Secrets, pc: store.Pc) -> 
         found.names += [("the PC's name", part) for part in {name, name.split(".")[0]} if part and part.lower() != "localhost"]
     account = pwd.getpwuid(os.getuid()) if pwd else None
     found.name("the user's name", account.pw_name if account else getpass.getuser())
-    found.name("the user's name", account.pw_gecos.split(",")[0] if account else "")
+    full_name = account.pw_gecos.split(",")[0] if account else ""
+    # A program can have only one word of it in its name. One of two letters is in too many others.
+    for name in (full_name, *(word for word in NO_LETTERS.split(full_name) if _weight(word) > 2)):
+        found.name("the user's name", name)
     for home in {paths.home().as_posix(), account.pw_dir if account else ""} - {"", "/"}:
         found.name("the home folder", home.strip("/"))
 
@@ -544,10 +547,12 @@ LIKE = str.maketrans({"æ": "ae", "œ": "oe", "ø": "o", "ł": "l", "đ": "d", "
 AS_TWO = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ø": "oe", "å": "aa", "đ": "dj"})
 TWO = re.compile("a[ae]+|oe+|ue+|dj+|ss|th")         # the same, and after another letter that is written so
 MISSING = re.compile("[acdegilnorstuyz\x80-\U0010ffff]{1,2}|dj|th")       # what can be left out: letters that are common with an accent
-ESCAPED = re.compile(r"(?:%[0-9a-f]{2})+|(?:\\u[0-9a-f]{4})+", re.IGNORECASE)
+ESCAPED = re.compile(r"(?:%[0-9a-f]{2})+|(?:\\u[0-9a-f]{4})+|[^\x00-\x7f]{2,}", re.IGNORECASE)     # or UTF-8 that was read as something else
+NO_LETTERS = re.compile(r"[\s!-@\[-`{-~\u2019]+")       # between the words of a person's name
 GONE = "\0"                         # stands for REMOVED, letter by letter, while a text is searched: no name goes across it
 ASCII = str.maketrans({c: " " for c in map(chr, range(1, 128)) if not c.isalnum()})
-DROPPED, LEFT_OUT = 0, 2            # places in _forms()
+DROPPED, LEFT_OUT, WORDS = 0, 2, 3  # the first two are places in _forms()
+SHORT_END = r"s?(?!\w)"             # of a short name: Tims Game
 
 
 @lru_cache(maxsize=10_000)
@@ -565,13 +570,31 @@ def _forms(characters: Iterable[str]) -> tuple[list[str], list[str], list[str]]:
     return dropped, [_letters(c.casefold().translate(AS_TWO)) for c in characters], [found if c.isascii() else " " for c, found in zip(characters, dropped)]
 
 
-def _characters(text: str, runs: Iterable[re.Match] = ()) -> list[tuple[str, int, int]]:
-    """Each character, composed, and the place in the text it is from. runs: where something is escaped."""
-    meant = {}                                              # where such a run begins: its end and what it means
-    for run in runs:
+def _meaning(run: str) -> str:
+    """What a run of ESCAPED stands for. Raises ValueError when it is only itself."""
+    if run[0] == "\\":
+        return json.loads(f'"{run}"')
+    if run[0] != "%":
+        return b"".join(bytes([ord(c)]) if ord(c) < 256 else c.encode("cp1252") for c in run).decode()
+    data = bytes.fromhex(run.replace("%", ""))
+    try:
+        return data.decode()
+    except UnicodeDecodeError:
+        return data.decode("cp1252", "replace")             # Latin-1 and more
+
+
+def _escapes(text: str) -> dict[int, tuple[int, str]]:
+    """Where something may be escaped: its end and what it means, by its beginning."""
+    found = {}
+    for run in ESCAPED.finditer(text):
         with contextlib.suppress(ValueError):
-            meant[run.start()] = run.end(), (bytes.fromhex(run[0].replace("%", "")).decode() if run[0][0] == "%" else json.loads(f'"{run[0]}"'))
-    found, at = [], 0
+            found[run.start()] = run.end(), _meaning(run[0])
+    return found
+
+
+def _characters(text: str, meant: dict[int, tuple[int, str]] | None = None) -> list[tuple[str, int, int]]:
+    """Each character, composed, and the place in the text it is from. meant: _escapes(), to read them as what they mean."""
+    found, at, meant = [], 0, meant or {}
     while at < len(text):
         end, part = meant.get(at, (at + 1, text[at]))
         for c in part:
@@ -583,26 +606,45 @@ def _characters(text: str, runs: Iterable[re.Match] = ()) -> list[tuple[str, int
     return found
 
 
-def _readings(text: str) -> Iterator[tuple[int, str, list[tuple[int, int]] | None]]:
+def _apart(characters: list[tuple[str, int, int]]) -> list[tuple[str, int, int]]:
+    """With a space before each word that only a capital letter begins: TimLauncher is "Tim Launcher"."""
+    found = []
+    for i, (c, begin, end) in enumerate(characters):
+        before, after = characters[i - 1][0] if i else "", characters[i + 1][0] if i + 1 < len(characters) else ""
+        if c.isupper() and (before.islower() or before.isupper() and after.islower()):
+            found.append((" ", begin, begin))
+        found.append((c, begin, end))
+    return found
+
+
+def _readings(text: str, words: bool = False) -> Iterator[tuple[int, str, list[tuple[int, int]] | None]]:
     """The forms of a text, each with the place in the text that its letters are from (None: the same). Twice when something in it may be
-    escaped: in "100%declan" it is not, although "%de" looks like it."""
-    if text.isascii():
-        yield DROPPED, text.lower().translate(ASCII), None
-    escaped = [*ESCAPED.finditer(text)]
-    for runs in ([] if text.isascii() else [[]]) + ([escaped] if escaped else []):
-        characters, seen = _characters(text, runs), set()
+    escaped: in "100%declan" it is not, although "%de" looks like it. words: also as WORDS, with those apart that only capitals divide."""
+    def read(characters: list[tuple[str, int, int]]) -> Iterator[tuple[int, str, list[tuple[int, int]]]]:
+        seen = set()
         for form, letters in enumerate(_forms(c for c, _, _ in characters)):
             if (joined := "".join(letters)) not in seen:
                 seen.add(joined)
                 yield form, joined, [(begin, end) for (_, begin, end), found in zip(characters, letters) for _ in found]
+    words = words and text != text.lower()
+    if text.isascii():
+        yield DROPPED, text.lower().translate(ASCII), None
+    for meant in ({}, _escapes(text)):
+        new = bool(meant) or not text.isascii()             # else it was read above
+        if new or words and not meant:
+            characters = _characters(text, meant)
+            if new:
+                yield from read(characters)
+            if words and len(apart := _apart(characters)) > len(characters):
+                yield from ((WORDS, letters, places) for form, letters, places in read(apart) if form != LEFT_OUT)
 
 
 def _patterns(value: str, whole: bool = False) -> set[str]:
     """
     For a name, in a text as _readings() gives it. Its parts may have anything that is no letter between them, or nothing, and from 6
     letters on so may all its letters: a PC called annasdeck is found in "Annas Deck". whole, and a name of less than 4 letters: only on
-    its own, because it is a part of many words. Letters without capitals count twice: of Chinese, Japanese and Korean two are a name, and
-    the next word follows without a space.
+    its own, because it is a part of many words; the name may have an s then, from 2 letters on. Letters without capitals count twice: of
+    Chinese, Japanese and Korean two are a name, and the next word follows without a space.
     A name of digits only counts on its own too, and with less than 4 of them not at all: every export is full of such numbers.
     """
     found = set()
@@ -612,9 +654,17 @@ def _patterns(value: str, whole: bool = False) -> set[str]:
         if len(name) < (4 if name.isdecimal() else 3 if form == LEFT_OUT and not value.isascii() else 1):
             continue
         pattern = " *".join(parts if len(name) < 6 or name.isdecimal() else name)
-        weight = sum(2 if unicodedata.category(c) == "Lo" else 1 for c in unicodedata.normalize("NFC", name))
-        found.add(rf"(?<!\w){pattern}(?!\w)" if whole or weight < 4 or name.isdecimal() else pattern)
+        if whole or name.isdecimal() or len(name) == 1:
+            pattern = rf"(?<!\w){pattern}(?!\w)"
+        elif _weight(name) < 4:
+            pattern = rf"(?<!\w){pattern}{SHORT_END}"
+        found.add(pattern)
     return found
+
+
+def _weight(name: str) -> int:
+    """How many letters it has, where those without capitals count twice."""
+    return sum(2 if unicodedata.category(c) == "Lo" else 1 for c in unicodedata.normalize("NFC", name))
 
 
 def _one(text: str) -> str:
@@ -678,6 +728,7 @@ class Check:
                  for pattern in _patterns(value, whole)} | {" *".join(mac): "a MAC address" for mac in identity.macs}
         self._names = [(kind, re.compile(pattern)) for pattern, kind in found.items()]
         self._any = re.compile("|".join(found) or r"(?!)")
+        self._short = any(pattern.endswith(SHORT_END) for pattern in found)
         self._loose = [(kind, loose) for value, kind in {value: kind for kind, value in identity.names}.items()
                        for loose in {loose.name: loose for loose in (_Loose(value, str), _Loose(value, _one))}.values()
                        if not loose.name.isdecimal()]
@@ -691,7 +742,7 @@ class Check:
 
     def _called(self, text: str) -> Iterator[tuple[int, int, str]]:
         """Where a name is in a text, from, to and its kind."""
-        for form, letters, places in _readings(text.replace(REMOVED, GONE * len(REMOVED))):
+        for form, letters, places in _readings(text.replace(REMOVED, GONE * len(REMOVED)), self._short):
             found = []
             if self._any.search(letters):
                 # A gap is there for a letter: without one in it, "mon" is no name in "Pokémon".
@@ -831,9 +882,19 @@ def readme(plan: Plan, results: list[Result], full: bool, version: str) -> str:
     else:
         lines += ["Privacy: SHAREABLE. Kept: hardware telemetry (sensor and reading names, drive models, versions, counters), memory and uptime,",
                   "  the kinds and times of markers, the time and results of benchmarks, and the names of the games' programs.",
-                  "  Left out: the names of the PC and the user, notes and the text of markers, the names of benchmarks, serial numbers, and the",
-                  "  names of network adapters, which are numbered. The finished file was checked for this PC's names, home folder, addresses and",
-                  "  serial numbers, and for the install's passwords and tokens, before it was saved."]
+                  "  Left out: notes and the text of markers, the names of benchmarks, and the names of network adapters, which are numbered.",
+                  f"  In what is kept, {REMOVED} stands for what a check found of this PC: its name and its network addresses, and those of",
+                  "  its servers; the account's name, home folder and full name, and each word of the full name with at least 3 letters; the",
+                  "  serial numbers of its parts that the account can read; and the passwords and tokens of this install. Capitals, spaces,",
+                  "  punctuation and the usual ways to write a letter with an accent make no difference. E-mail addresses, private network",
+                  "  addresses, MAC addresses and home folders of anybody are replaced too. The finished file was searched for all of it once",
+                  "  more before it was saved.",
+                  "  What the check cannot find: nicknames, and the names of other people; a part of the PC's or the account's name by itself; a",
+                  "  name that is shortened, misspelled or in another alphabet, or that lost letters; a name of 2 or 3 letters inside a longer",
+                  "  word, unless an s or a capital letter shows its end; a name or a password of 1 to 3 digits; very short serial numbers, and",
+                  "  those that only an administrator can read. An account's name that many have, such as user, stays. A word that happens to be",
+                  "  spelled like one of the names is replaced as well.",
+                  "  So look through the names of the programs (the column process) before you publish this file."]
     lines += ["", "Files",
               "  metrics/<name>.csv  One file per measurement: time (UTC), then tags, then fields.",
               "                      wtf_sensor: one row per sensor reading: value, with component, sensor, reading, unit and the tags that",

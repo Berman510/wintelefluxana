@@ -7,7 +7,7 @@ from its 2.0 hardware profile (hardware-profile.json with SchemaVersion 2, Senso
 The 2.0 counterpart of New-Dashboard.ps1, with the same rows and look. It reads the measurement wtf_sensor
 (docs/data-model.md), which the 2.0 collector writes from LibreHardwareMonitor or HWiNFO alike, so a PC needs
 only one of them. A Linux PC's collector writes the same measurement (source "kernel"). What only Windows records (the event log,
-changes, benchmarks, nvidia-smi) is left out for it, and the texts fit Linux. The profile's source decides, not where this runs.
+changes, nvidia-smi) is left out for it, and the texts fit Linux. The profile's source decides, not where this runs.
 
 The panels come from the readings the profile lists, and only from those:
 - A panel is made when at least one of its readings had a value when the PC's sensors were scanned
@@ -148,7 +148,7 @@ StatP 101 'Game FPS (sampled)' (T 'Average of the framerate samples (PresentMon)
     if ($hasFps) { GameQ 'other' 'fps' $FPS 'SELECT mean("value") AS "fps", count("value") AS "samples" FROM "wtf_sensor" WHERE {where} GROUP BY "process"' '' 'table' }
 ) 'suffix: FPS' 'red:0,orange:30,green:60' 'lastNotNull' 'no game'
 Set-TopGameStat 101
-StatP 102 '1% low FPS (sampled)' ('Average of the sampled 1%-low framerate (each sample covers the last few seconds), for the game played longest in the range. It approximates, but is NOT, the true 1% low of the whole range (that needs every frame' + (T ': a benchmark session with frame capture gives exact session values' '') + '). A big gap to the average FPS means stutter.') @(
+StatP 102 '1% low FPS (sampled)' ('Average of the sampled 1%-low framerate (each sample covers the last few seconds), for the game played longest in the range. It approximates, but is NOT, the true 1% low of the whole range (that needs every frame' + (T ': a benchmark session with frame capture gives exact session values' ': a benchmark gives the exact value') + '). A big gap to the average FPS means stutter.') @(
     if ($hasLow) {
         foreach ($r in @($FPS) + @(if ($countLow) { $LOW })) { Limit (GameQ 'other' 'fps' $r 'SELECT count("value") AS "samples" FROM "wtf_sensor" WHERE {where} GROUP BY "process"' '' 'table') }
         GameQ 'other' 'fps' $LOW 'SELECT mean("value") AS "fps" FROM "wtf_sensor" WHERE {where} GROUP BY "process"' '' 'table'
@@ -475,7 +475,7 @@ StatP 703 'SSD health (SMART)' 'Latest SMART values per drive. Remaining life an
 
 # ======================================================================== 7b. NETWORK, 8. EVENT LOG + CHANGES
 if ($KERNEL) {
-    # The collector's own readings, physical adapters only. Link speed, the event log, changes and benchmarks are not collected yet.
+    # The collector's own readings, physical adapters only. Link speed, the event log and changes are not collected yet.
     TS 1101 'Network throughput per adapter' 'Bits per second per network adapter: received above the line, sent below it (negative). A game stuttering while the line spikes points at downloads or streaming competing with the game; lag with a quiet line points at the network or the server, not the PC.' @(
         SQ 'mean' (SR 'network' 'bytes_per_second' 'nic_rate' @{ op = 'download' }) 'In $tag_nicName' '*8'
         SQ 'mean' (SR 'network' 'bytes_per_second' 'nic_rate' @{ op = 'upload' }) 'Out $tag_nicName' '*8'
@@ -491,8 +491,8 @@ if ($KERNEL) {
 } else {
     Add-NetworkPanel -TimeFilter $TF
     Add-EventLogPanel -TimeFilter $TF
-    Add-BenchmarkPanel -TimeFilter $TF -FrameCapture:$FrameCapture -SampledSource '"sampled" values come from the PC''s sensors; a PC whose sensors report no frame rates has none.'
 }
+Add-BenchmarkPanel -TimeFilter $TF -FrameCapture:$FrameCapture -Kernel:$KERNEL -SampledSource '"sampled" values come from the PC''s sensors; a PC whose sensors report no frame rates has none.'
 # A PC with HWiNFO as its source has HWiNFO's own reasons for a gap.
 if (@($Profiles | Where-Object { $_.Source -ceq 'hwinfo' }).Count) { Add-HelpPanel } else { Add-HelpPanel -SensorGap 'the sensors gave no values' -Kernel:$KERNEL }
 
@@ -601,7 +601,7 @@ $variables = @(
     $(if ($HostName) { New-ConstantVariable 'host' $HostName } else { New-QueryVariable 'host' 'Host' 'SHOW TAG VALUES FROM "wtf_sensor" WITH KEY = "host"' })
     Get-GpuVariable $Profiles
 )
-$dash = New-DashboardModel -Title $Title -Uid $Uid -Panels $panels -Variables $variables -Annotations @(if (-not $KERNEL) { Get-DashboardAnnotation -TimeFilter $TF }) -Tags $tags -Links $links `
+$dash = New-DashboardModel -Title $Title -Uid $Uid -Panels $panels -Variables $variables -Annotations @(Get-DashboardAnnotation -TimeFilter $TF -Kernel:$KERNEL) -Tags $tags -Links $links `
     -Description ('Gaming PC health, performance and troubleshooting (wintelefluxana 2.0 sensor collector + Telegraf + InfluxDB). Panels selected from profiles of: ' + (($Profiles | ForEach-Object { $_.ComputerName }) -join ', '))
 Set-StableOrder $dash
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent ([IO.Path]::GetFullPath($OutFile))) | Out-Null

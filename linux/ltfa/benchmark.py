@@ -47,6 +47,7 @@ KEPT = 10                       # benchmarks whose frames are kept, to choose an
 LONGEST = 10000                 # ms: a longer frame is a loading screen or a pause. It is counted, and left out of the frame rates
 IDLE = 10                       # seconds without a frame that count as a gap in the drawing
 LAST_REPORT = 5                 # seconds to wait for the report with the last frames: one comes every 2
+LAST_VALUES = 15                # seconds to wait for the last sensor values: the collector sends what it has every 10
 INTERVAL = 10                   # seconds between two sensor values: Telegraf's (collector.telegraf_conf)
 NOISE = 2.0                     # percent: a smaller difference is none
 # Results that are whole numbers in InfluxDB. Every other number is a float: it refuses a field that changes its type.
@@ -64,6 +65,7 @@ BETTER = {"fps_avg": 1, "fps_1pct_low": 1, "fps_01pct_low": 1, "sampled_fps_avg"
           **dict.fromkeys(("frametime_avg_ms", "frametime_p99_ms", "frametime_max_ms", "stutters", "gpu_temp_avg_c", "gpu_temp_max_c",
                            "gpu_hotspot_max_c", "cpu_temp_avg_c", "cpu_temp_max_c", "gpu_power_avg_w", "gpu_power_max_w", "cpu_power_avg_w",
                            "ram_used_max_pct"), -1)}
+SENSORS = ("cpu_", "ram_", "gpu_temp", "gpu_hotspot", "gpu_power", "gpu_clock", "gpu_load")     # how the results from sensor values begin
 Reader = Callable[[str], list[dict]]
 
 
@@ -389,20 +391,25 @@ def select_gpu(loads: dict[int, float], requested: int = -1) -> tuple[int, str, 
 def telemetry(ask: Reader, pc: str, start: datetime, end: datetime, *, game: str = "", gpu: int = -1) -> dict[str, Any]:
     """
     The summary of a PC's sensor values: Get-BenchmarkTelemetry, with its queries for wtf_sensor. A reading the PC does not have is left
-    out; a query that failed is named in telemetry_failed, so that it does not look like one. Unlike on Windows a game need not end in .exe.
+    out; a query that failed is named in telemetry_failed, so that it does not look like one. After one that got no answer, which takes 15
+    seconds, the rest is not asked and named too. Unlike on Windows a game need not end in .exe.
     """
     where = f"\"host\" = {quote_string(pc)} AND time >= '{_time(start)}' AND time <= '{_time(end)}'"
     out: dict[str, Any] = {}
     failed: list[str] = []
+    answers = True
 
     def rows(name: str, query: str) -> list[dict]:
-        try:
-            # A second reading with the same name is a series of its own (docs/data-model.md): each reading counts once.
-            return [row for row in ask(query) if not row.get("hwinfoReading")]
-        except web.ClientError:
-            if name not in failed:
-                failed.append(name)
-            return []
+        nonlocal answers
+        if answers:
+            try:
+                # A second reading with the same name is a series of its own (docs/data-model.md): each reading counts once.
+                return [row for row in ask(query) if not row.get("hwinfoReading")]
+            except web.ClientError as error:
+                answers = error.status != 0
+        if name not in failed:
+            failed.append(name)
+        return []
 
     def of(component: str, reading: str, unit: str, more: str = "") -> str:
         return (f"{where} AND \"component\" = '{component}' AND \"reading\" =~ /^({reading})$/ AND \"unit\" = '{unit}'"
@@ -420,6 +427,8 @@ def telemetry(ask: Reader, pc: str, start: datetime, end: datetime, *, game: str
             index = int(row["gpuIndex"])
             loads[index] = max(row["mean"], loads.get(index, row["mean"]))
     index, how, note = select_gpu(loads, gpu)
+    if note and "gpu_selection" in failed:
+        note = f"which GPU was busy is not known; assumed GPU {index}"
     out |= {"gpu_index": index, "gpu_selection": how, **({"gpu_note": note} if note else {})}
     card, cpu, power = f"\"gpuIndex\" = '{index}'", "\"cpuIndex\" = '0'", "gpu_power|total_board_power_tbp_power|gpu_asic_power"
     for name, function, which in (
@@ -491,12 +500,13 @@ def work_out(session: dict, measured: Measured | None, ask: Reader | None, start
         results |= got
         if not name and "sampled_fps_app" in got:
             name, source = got["sampled_fps_app"], "sampled"
-        elif name and not {"sampled_fps_app", "sampled_fps_note"} & got.keys():
+        failed = got.get("telemetry_failed", "").split(",")
+        if name and "sampled_fps" not in failed and not {"sampled_fps_app", "sampled_fps_note"} & got.keys():
             notes.append(f"the PC's sensors sampled no FPS for {name}")
         notes += [got[k] for k in ("sampled_fps_note", "gpu_note") if k in got]
         if "telemetry_failed" in got:
             notes.append(f"telemetry queries failed: {got['telemetry_failed']} (those values are unknown, not zero)")
-        if "coverage_pct" not in got:
+        if not any(k.startswith(SENSORS) or k == "coverage_pct" for k in got) and not any(f.startswith("coverage_") for f in failed):
             notes.append(f"no telemetry found for the {round(seconds)} s {name} was drawing" if drawing
                          else "no telemetry found for the session window")
         if drawing and seconds < 0.9 * whole:
@@ -680,11 +690,15 @@ def sessions() -> list[dict]:
 
 
 def find(benchmark: str) -> dict:
-    """By its id, the beginning of it, or 'latest'."""
+    """By its id, the beginning of it, its name when no other has it, or 'latest'."""
     every = sessions()
-    got = every[:1] if benchmark == "latest" else [s for s in every if s["id"] == benchmark] or [s for s in every if s["id"].startswith(benchmark)]
-    if len(got) != 1:
-        raise Error(f"'{benchmark}' matches {len(got)} benchmarks: give more of the id." if got else f"There is no benchmark '{benchmark}'.")
+    got = every[:1] if benchmark == "latest" else [s for s in every if s["id"] == benchmark] or [
+        s for s in every if s["id"].startswith(benchmark) or s["name"].lower() == benchmark.lower()]
+    if not got:
+        raise Error(f"There is no benchmark '{benchmark}'.")
+    if len(got) > 1:
+        ids = ", ".join(s["id"] for s in got[:10]) + (f" and {len(got) - 10} more" if len(got) > 10 else "")
+        raise Error(f"'{benchmark}' matches {len(got)} benchmarks. Give the id of one: {ids}.")
     return got[0]
 
 
@@ -720,8 +734,9 @@ def _is_recorded() -> bool:
 
 def state() -> dict:
     """
-    Quick, from files. running: None, or {id, name, started, interrupted, open_because}: started in seconds since 1970, later than now
-    while it waits; interrupted when nothing records it any more and finish() can close it, and then why it is still open: "restart" (of
+    Quick, from files. running: None, or {id, name, started, ending, interrupted, open_because}: started in seconds since 1970, later
+    than now while it waits; ending when its recording is over and its result is being worked out, so that it can be neither stopped nor
+    cancelled; interrupted when nothing records it any more and finish() can close it, and then why it is still open: "restart" (of
     the PC, or the program that recorded it ended), "influxdb" (its result could not be worked out without it) or "not begun" (it was
     cut short while it waited for its start: nothing was recorded, and finish() removes it).
     last: None, or {id, name, programs}: those that can be chosen, each {name, frames, seconds, fps, used}.
@@ -732,7 +747,7 @@ def state() -> dict:
     interrupted = bool(running) and not _is_recorded()
     why = (running.get("openBecause") or ("restart" if _frames(running).exists() else "not begun")) if interrupted else ""
     return {"running": running and {"id": running["id"], "name": running["name"], "started": _parse(running["start"]).timestamp(),
-                                    "interrupted": interrupted, "open_because": why},
+                                    "ending": not interrupted and "stopRequestedAt" in running, "interrupted": interrupted, "open_because": why},
             "last": last and {"id": last["id"], "name": last["name"], "programs": [
                 {"name": c["app"], "frames": c["frames"], "seconds": c["seconds"], "fps": c["fps"], "used": c["app"] == last["results"].get("app")}
                 for c in last.get("candidates", []) if _frames(last).exists()]}}
@@ -897,6 +912,9 @@ def run(request: dict, stop: threading.Event | None = None, report: Callable[[st
         session |= {"startSent": marked.is_set(), "stopRequestedAt": _iso(_at(end)), "captureStopped": recorder.problem,
                     "stopStatus": "aborted" if _cancelled(stop, place) else "completed"}
         _save(session)
+        if session["stopStatus"] != "aborted" and _cancelled(stop, place):      # just now: stop() refuses it only when it sees the end
+            session["stopStatus"] = "aborted"
+            _save(session)
         report("working out the result")
         waits = time.monotonic() + LAST_REPORT
         while recorder.until and not recorder.problem and recorder.until < min(end, start + MOST) and time.monotonic() < waits:
@@ -954,12 +972,16 @@ def _forget_frames(new: dict) -> None:
 
 def stop(cancel: bool = False) -> bool:
     """Tell the process that records a benchmark to end it: for the command, when another process runs it. cancel: keep it, marked aborted.
-    False when none records one; one that was cut short is closed with finish()."""
+    False when none records one; one that was cut short is closed with finish(). Raises Error when it has ended already."""
     there = _open()
     if not there or not _is_recorded():
         return False
-    store.write_file(folder() / there["id"] / "stop", "cancel" if cancel else "stop")
-    return True
+    if "stopRequestedAt" not in there:
+        store.write_file(folder() / there["id"] / "stop", "cancel" if cancel else "stop")
+        # It can have ended by itself meanwhile, and then nobody reads this any more.
+        if not cancel or (_open() or {}).get("stopStatus", "aborted") == "aborted":
+            return True
+    raise Error(f"The benchmark {there['name']} has ended already, and its result is being worked out. Wait until it is done.")
 
 
 def finish(cancel: bool = False) -> str:
@@ -992,20 +1014,41 @@ def _close(session: dict) -> str:
     """Work out, save and send the result of a benchmark whose end is known."""
     status = session["stopStatus"]
     database, why = None, ""
+
+    def stays_open(problem: str) -> Error:
+        _save(session | {"openBecause": "influxdb"})
+        return Error(f"{problem} The benchmark stays open and its end is kept: finish it later, or cancel it to close it without them.")
     try:
         database = _Database()
+        if status != "aborted":
+            _wait_for_values(session, database)
     except web.ClientError as error:
         if status != "aborted":
-            _save(session | {"openBecause": "influxdb"})
-            raise Error(f"InfluxDB cannot be reached for the sensor values of the benchmark: {error} The benchmark stays open and its end is "
-                        "kept: finish it later, or cancel it to close it without them.") from None
+            raise stays_open(f"InfluxDB cannot be reached for the sensor values of the benchmark: {error}") from None
         why = "InfluxDB could not be reached: there are no sensor values"
     done = {k: v for k, v in session.items() if k not in ("stopRequestedAt", "stopStatus", "openBecause")} | {"status": status, "end": session["stopRequestedAt"]}
     done |= _result(done, database, notes=[why] if why else [])
+    if "telemetry_failed" in done["results"] and status != "aborted":
+        raise stays_open("InfluxDB did not answer every question about the sensor values of the benchmark.")
     _save(done)                                          # before it is sent: what is on this PC counts
     with contextlib.suppress(OSError):
         (folder() / done["id"] / "stop").unlink(missing_ok=True)
     return _sent(done, database)
+
+
+def _wait_for_values(session: dict, database: "_Database") -> None:
+    """
+    Until InfluxDB has what this PC's collector read last before the end, and with it all from before that: the collector sends what it
+    has every 10 seconds, in order, and what it kept while InfluxDB did not answer. Not when there is no collector to send it.
+    """
+    if not database.ask or collector.state() != "active":
+        return
+    # After the clock was set forward the values have later times, as in work_out().
+    last = _parse(session["stopRequestedAt"]) + timedelta(seconds=max(0, session.get("clockSetBy", 0)) - INTERVAL)
+    until = time.monotonic() + LAST_VALUES
+    while not database.ask(f'SELECT last("readings") FROM "wtf_collector_health" WHERE "host" = {quote_string(session["host"])} '
+                           f"AND time > '{_time(last)}'") and time.monotonic() < until:
+        time.sleep(1)
 
 
 def _result(session: dict, database: _Database | None, app: str = "", notes: Iterable[str] = ()) -> dict:
@@ -1105,6 +1148,10 @@ def summary(session: dict) -> str:
         text += f" {got['app']}: about {_n(got['sampled_fps_avg'])} FPS on average, from samples: the frames were not recorded."
     else:
         text += " No game was measured."
+    if not any(k.startswith(SENSORS) for k in got):
+        text += " There are no sensor values, see its notes."
+    elif got.get("coverage_pct", 100) < 90:
+        text += f" Sensor values cover {_n(got['coverage_pct'])}% of the time."
     return text
 
 

@@ -314,8 +314,8 @@ class Database:
             raise web.ClientError("The answer is not InfluxDB's.")           # an empty one, after it was deleted
 
 
-class Runs(unittest.TestCase):
-    """Whole benchmarks, with a stand-in for ltfa-frames that writes a report every 0.3 seconds."""
+class Home(unittest.TestCase):
+    """A made-up PC for whole benchmarks, with a stand-in for ltfa-frames that writes a report every 0.3 seconds."""
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -327,10 +327,11 @@ class Runs(unittest.TestCase):
         for patch in (mock.patch.dict(os.environ, {"HOME": str(self.root), "XDG_DATA_HOME": str(self.root / "data"), "XDG_CONFIG_HOME":
                                                    str(self.root / "config"), "LTFA_TEST_ROOT": str(self.root / "root")}),
                       mock.patch("ltfa.collector.paused", lambda: self.paused), mock.patch("ltfa.benchmark._Database", self.connect),
-                      mock.patch("ltfa.benchmark._boot", lambda: self.boot), mock.patch("ltfa.benchmark.LAST_REPORT", 1.5)):
+                      mock.patch("ltfa.benchmark._boot", lambda: self.boot), mock.patch("ltfa.benchmark.LAST_REPORT", 1.5),
+                      mock.patch("ltfa.collector.state", lambda: self.collector)):
             patch.start()
             self.addCleanup(patch.stop)
-        self.paused, self.boot, self.offline = False, "boot-1", False
+        self.paused, self.boot, self.offline, self.collector = False, "boot-1", False, "inactive"
         settings.save_settings(settings.Settings(influx_url="http://127.0.0.1:1"))
         settings.save_pc(settings.Pc("id", "made-up"))
         self.stop, self.writes, self.number, self.kept = threading.Event(), True, 0, 10 ** 6
@@ -366,6 +367,19 @@ class Runs(unittest.TestCase):
         threading.Timer(seconds, self.stop.set).start()
         return benchmark.run({"name": "A run", **request}, self.stop)
 
+    def clock(self, set_by: float = 0.0, after: float = 0.0) -> None:
+        """The time of day, which is set once. Without that it is steady, also where the machine that runs the tests corrects its own."""
+        wall, began = time.time(), time.monotonic()
+
+        def now() -> float:
+            passed = time.monotonic() - began
+            return wall + passed + (set_by if passed > after else 0)
+        patch = mock.patch("time.time", now)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+
+class Runs(Home):
     def test_start_to_result(self):
         said = []
         threading.Timer(6.5, self.stop.set).start()
@@ -397,17 +411,6 @@ class Runs(unittest.TestCase):
         with self.assertRaisesRegex(Error, "was not changed"):
             benchmark.choose(session["id"], "Game")
         self.assertEqual(benchmark.find(session["id"]), again)
-
-    def clock(self, set_by: float = 0.0, after: float = 0.0) -> None:
-        """The time of day, which is set once. Without that it is steady, also where the machine that runs the tests corrects its own."""
-        wall, began = time.time(), time.monotonic()
-
-        def now() -> float:
-            passed = time.monotonic() - began
-            return wall + passed + (set_by if passed > after else 0)
-        patch = mock.patch("time.time", now)
-        patch.start()
-        self.addCleanup(patch.stop)
 
     def test_a_look_at_the_reports_that_takes_long(self):
         """The disk is busy while a game loads: nobody has set the clock."""
@@ -714,6 +717,163 @@ class Runs(unittest.TestCase):
                 benchmark.run({"name": "x", **more})
 
 
+class Values(Home):
+    """The sensor values of a result, and what is said while it is worked out."""
+
+    def test_influxdb_that_answers_only_the_first_question(self):
+        """It hangs from then on: the benchmark stays open as with one that is off, and not after 15 questions of 15 seconds each."""
+        asked = []
+
+        def hangs(query: str) -> list[dict]:
+            asked.append(query)
+            raise web.ClientError("InfluxDB did not answer within 15 seconds.")
+        self.database.ask = hangs
+        for close in (lambda: self.run_for(1), benchmark.finish):
+            del asked[:]
+            with self.assertRaisesRegex(Error, "InfluxDB did not answer every question .* stays open and its end is kept"):
+                close()
+            self.assertEqual(len(asked), 1)
+            running = benchmark.state()["running"]
+            self.assertEqual((running["interrupted"], running["open_because"], benchmark.state()["last"]), (True, "influxdb", None))
+        self.assertEqual(len(self.database.lines), 1, "the marker of the start")
+
+        # Cancelling needs no InfluxDB, and the result says only what is known.
+        line = benchmark.finish(cancel=True)
+        self.assertRegex(line, r"^A run: aborted\. Game\.exe: .* There are no sensor values, see its notes\.$")
+        notes = benchmark.find("latest")["results"]["notes"]
+        self.assertIn("telemetry queries failed: gpu_selection,gpu_temp_avg_c,", notes)
+        self.assertIn("coverage_cpu_temp,coverage_memory_load", notes)
+        self.assertNotRegex(notes, "sampled no FPS|no telemetry found|no GPU load readings")
+
+    def sensors(self, query: str) -> list[dict]:
+        """One sensor, whose values cover all of a benchmark."""
+        if "wtf_collector_health" in query:
+            return [{"time": "2026-12-08T20:00:00Z", "last": 120}]
+        if "cpu_package_temperature" not in query:
+            return []
+        first, last = (benchmark._parse(x) for x in re.findall(r"time >= '([^']+)' AND time <= '([^']+)'", query)[0])
+        if query.startswith('SELECT "value"'):
+            return [{"time": benchmark._iso(at), "value": 61.0} for at in (first, last)]
+        return [{"mean": 61.0, "max": 62.0}]
+
+    def test_values_that_come_after_the_end(self):
+        """The collector sends what it has every 10 seconds, and what it kept while InfluxDB was away."""
+        self.collector, self.offline = "active", True
+        with self.assertRaises(Error):
+            self.run_for(1)
+        end = benchmark._parse(benchmark._open()["stopRequestedAt"])
+        self.offline, began, asked = False, time.monotonic(), []
+
+        def ask(query: str) -> list[dict]:
+            asked.append(query)
+            return self.sensors(query) if time.monotonic() > began + 3 else []
+        self.database.ask = ask
+        line = benchmark.finish()
+        self.assertTrue(3 <= time.monotonic() - began < 6, time.monotonic() - began)
+        results = benchmark.find("latest")["results"]
+        self.assertEqual(results["cpu_temp_avg_c"], 61)
+        self.assertNotIn("sensor values", line)
+        self.assertNotIn("no telemetry found", results["notes"], "it was too short to say how much of it has values")
+        waited = [q for q in asked if "wtf_collector_health" in q]
+        self.assertTrue(3 <= len(waited) <= 5, len(waited))
+        self.assertIn('"host" = \'made-up\'', waited[0])
+        self.assertEqual(re.search("time > '(.+)'", waited[0])[1], benchmark._time(end - timedelta(seconds=10)), "what was read last before the end")
+
+    def test_values_that_never_come(self):
+        self.collector, began = "active", time.monotonic()
+        with mock.patch("ltfa.benchmark.LAST_VALUES", 1.5):
+            line = self.run_for(1)
+        self.assertTrue(2.4 < time.monotonic() - began < 9)
+        self.assertRegex(line, r"^A run: completed\. Game\.exe: .* There are no sensor values, see its notes\.$")
+
+    def test_influxdb_that_goes_while_the_values_are_awaited(self):
+        self.collector = "active"
+        self.database.ask = mock.Mock(side_effect=web.ClientError("Cannot reach InfluxDB."))
+        with self.assertRaisesRegex(Error, "stays open and its end is kept"):
+            self.run_for(1)
+        self.assertEqual(self.database.ask.call_count, 1)
+
+    def test_no_values_are_awaited_that_nobody_sends(self):
+        self.database.ask = mock.Mock(return_value=[])
+        for self.collector, cancel in (("inactive", False), ("active", True)):
+            self.stop = threading.Event()
+            self.stop.cancelled = cancel
+            self.run_for(1)
+            self.assertEqual([c for c in self.database.ask.call_args_list if "wtf_collector_health" in c[0][0]], [])
+        self.collector, self.database.ask, self.stop = "active", None, threading.Event()     # no sign-in can read
+        began = time.monotonic()
+        self.assertIn("There are no sensor values", self.run_for(1))
+        self.assertLess(time.monotonic() - began, 6)
+
+    def test_values_after_the_clock_was_set_forward(self):
+        """Those of its end have later times, and those from before that are not it."""
+        asked = []
+        session = {"host": "pc", "stopRequestedAt": "2026-12-08T20:05:00Z", "stopStatus": "completed"}
+        self.collector, self.database.ask = "active", lambda query: asked.append(query) or [{"last": 1}]
+        for set_by, want in ((0, "20:04:50"), (60.0, "20:05:50"), (-60.0, "20:04:50")):
+            benchmark._wait_for_values(session | {"clockSetBy": set_by}, self.database)
+            self.assertIn(f"time > '2026-12-08T{want}.000Z'", asked.pop())
+
+    @unittest.skipUnless(benchmark.fcntl, "the lock needs Linux")
+    def test_one_whose_result_is_worked_out(self):
+        """As the menu sees one that the command runs: it has ended, and cannot be cancelled without an error any more."""
+        answers, lines = threading.Event(), []
+        with mock.patch("ltfa.benchmark._Database", lambda: answers.wait(20) and self.database):
+            thread = threading.Thread(target=lambda: lines.append(benchmark.run({"name": "A run"}, self.stop)))
+            self.addCleanup(thread.join)
+            self.addCleanup(answers.set)
+            thread.start()
+            time.sleep(1.5)
+            self.assertFalse(benchmark.state()["running"]["ending"])
+            self.assertTrue(benchmark.stop())
+            end = time.monotonic() + 5
+            while not benchmark.state()["running"]["ending"]:
+                self.assertLess(time.monotonic(), end)
+                time.sleep(0.05)
+            self.assertFalse(benchmark.state()["running"]["interrupted"])
+            for cancel in (False, True):
+                with self.assertRaisesRegex(Error, "^The benchmark A run has ended already, and its result is being worked out. Wait until it is done.$"):
+                    benchmark.stop(cancel)
+            answers.set()
+            thread.join()
+        self.assertIn("A run: completed.", lines[0])
+
+    @unittest.skipUnless(benchmark.fcntl, "the lock needs Linux")
+    def test_cancelled_at_the_moment_of_its_end(self):
+        """Just before and just after the end is saved: it either counts or is refused."""
+        real, said = benchmark._save, []
+
+        def save(session: dict) -> None:
+            if session.get("stopRequestedAt") and not said:
+                said.append(self.when)
+                if self.when == "before":                    # it was looked for already
+                    benchmark.stop(cancel=True)
+            real(session)
+        with mock.patch("ltfa.benchmark._save", save):
+            self.when = "before"
+            self.assertIn("A run: aborted.", self.run_for(1))
+        write = settings.write_file
+        ended = threading.Event()
+
+        def late(path: Path, text: str, *more) -> None:
+            if path.name == "stop":                          # and it ends before this is there
+                self.stop.set()
+                self.assertTrue(ended.wait(10))
+            write(path, text, *more)
+        self.stop, answers = threading.Event(), threading.Event()
+        with mock.patch("ltfa.settings.write_file", late), mock.patch("ltfa.benchmark._Database", lambda: answers.wait(20) and self.database):
+            thread = threading.Thread(target=benchmark.run, args=({"name": "Late"}, self.stop, lambda text: ended.set() if "working" in text else None))
+            self.addCleanup(thread.join)
+            self.addCleanup(answers.set)
+            thread.start()
+            time.sleep(1)
+            with self.assertRaisesRegex(Error, "has ended already"):
+                benchmark.stop(cancel=True)
+            answers.set()
+            thread.join()
+        self.assertEqual(benchmark.find("latest")["status"], "completed")
+
+
 class Sessions(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -732,6 +892,27 @@ class Sessions(unittest.TestCase):
         for text, why in (("20261208", "matches 4"), ("nothing", "There is no")):
             with self.assertRaisesRegex(Error, why):
                 benchmark.find(text)
+
+    def test_find_by_name(self):
+        """As the guide shows it: compare before after."""
+        session = WINDOWS["sessions"][0]["session"]
+        for id_, name in (("20270101-100000-before", "before"), ("20270101-110000-after", "After"), ("20270101-120000-twice", "twice"),
+                          ("20270101-130000-twice", "twice"), ("20270101-140000-2026", "2026")):
+            benchmark._save({**session, "id": id_, "name": name})
+        self.assertEqual(benchmark.find("before")["id"], "20270101-100000-before")
+        self.assertEqual(benchmark.find("after")["id"], "20270101-110000-after")
+        self.assertEqual([benchmark.compare("before", "after")[k]["name"] for k in ("baseline", "candidate")], ["before", "After"])
+        self.assertEqual(benchmark.find("20270101-12")["name"], "twice")
+        with self.assertRaises(Error) as caught:
+            benchmark.find("twice")
+        self.assertEqual(str(caught.exception), "'twice' matches 2 benchmarks. Give the id of one: 20270101-130000-twice, 20270101-120000-twice.")
+        with self.assertRaisesRegex(Error, "'2026' matches 5 benchmarks"):        # a name, and the beginning of four ids: nothing is guessed
+            benchmark.find("2026")
+        for number in range(10, 30):
+            benchmark._save({**session, "id": f"20270102-1000{number}-many", "name": "many"})
+        with self.assertRaises(Error) as caught:
+            benchmark.find("many")
+        self.assertRegex(str(caught.exception), r"^'many' matches 20 benchmarks\. Give the id of one: 20270102-100029-many, .*, 20270102-100020-many and 10 more\.$")
 
     def test_what_is_no_benchmark_is_passed_over(self):
         good = WINDOWS["sessions"][0]["session"]
@@ -785,10 +966,35 @@ class Telemetry(unittest.TestCase):
     def test_a_failed_query_is_no_missing_reading(self):
         def ask(query):
             if "gpu_power" in query:
-                raise web.ClientError("timeout")
+                raise web.ClientError("refused", 400)
             return []
         got = benchmark.telemetry(ask, "pc", T0, T0 + timedelta(seconds=60))
         self.assertEqual(got["telemetry_failed"], "gpu_power_avg_w,gpu_power_max_w")
+
+    def test_no_answer_to_one_is_none_to_the_rest(self):
+        """Each of them takes 15 seconds not to answer. One that it refuses says nothing about the next one."""
+        asked = []
+
+        def ask(query):
+            asked.append(query)
+            if len(asked) > 3:
+                raise web.ClientError("It did not answer.", self.status)
+            return []
+        every = ("gpu_temp_max_c,gpu_hotspot_max_c,gpu_power_avg_w,gpu_power_max_w,gpu_clock_avg_mhz,gpu_load_avg_pct,cpu_temp_avg_c,"
+                 "cpu_temp_max_c,cpu_power_avg_w,ram_used_max_pct,sampled_fps,coverage_cpu_temp,coverage_memory_load")
+        for self.status, count in ((0, 4), (400, 15)):
+            del asked[:]
+            got = benchmark.telemetry(ask, "pc", T0, T0 + timedelta(seconds=60))
+            self.assertEqual(len(asked), count)
+            self.assertEqual(got["telemetry_failed"], every.partition(",")[2])
+
+    def test_what_is_said_of_a_part_of_the_values(self):
+        session = {"name": "Run", "status": "completed", "results": {"exact": True, "app": "Game", "fps_avg": 99.5, "fps_1pct_low": 60.0, "frames": 5, "stutters": 0,
+                                                                     "cpu_temp_avg_c": 61.0}}
+        for covered, said in ((62.5, " Sensor values cover 62.5% of the time."), (90.0, ""), (None, "")):       # None: too short for one value every 10 seconds
+            session["results"] |= {} if covered is None else {"coverage_pct": covered}
+            self.assertEqual(benchmark.summary(session), "Run: completed. Game: 99.5 FPS on average, 1% low 60 FPS, 5 frames." + said)
+            session["results"].pop("coverage_pct", 0)
 
     def test_a_native_game_has_samples(self):
         def ask(query):

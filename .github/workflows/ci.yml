@@ -701,13 +701,21 @@ jobs:
           python -c 'import sys; print(sys.version, sys.prefix); assert not sys.prefix.startswith("/opt/")'
           # A skipped test is one that nobody would miss. Only those that need PyGObject may be: the part "desktop" runs them.
           python -B linux/tests/run.py --may-skip 'PyGObject (python3-gi)'
-      - name: Tests of the tray, its service and the setup window
+      - name: Tests of the tray, its service, the side menu and the setup window
         if: matrix.name == 'desktop'
         run: |
           set -euo pipefail
           sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends python3-gi gir1.2-gtk-3.0 dbus-daemon xvfb
-          /usr/bin/python3 -B linux/tests/run.py --may-skip '' test_control test_tray test_updates test_setup_window
+          sudo apt-get install -qy --no-install-recommends python3-gi gir1.2-gtk-3.0 dbus-daemon dbus-bin xvfb
+          # The side menu is tested in the Chrome that is on this machine, and with React from npm: the versions and hashes are in the file.
+          export LTFA_TEST_BROWSER=/opt/google/chrome/chrome LTFA_TEST_REACT="$RUNNER_TEMP/react"
+          "$LTFA_TEST_BROWSER" --version || { echo "::error::No Chrome at $LTFA_TEST_BROWSER. Where is it now on this runner image?"; exit 1; }
+          mkdir "$LTFA_TEST_REACT"
+          jq -r '.files | to_entries[] | "\(.key) \(.value)"' linux/tests/fixtures/sidemenu-react.json | while read -r file hash; do
+            curl -fsSL --retry 3 -o "$LTFA_TEST_REACT/$file" "https://registry.npmjs.org/${file%-*}/-/$file"
+            [ "sha512-$(openssl dgst -sha512 -binary "$LTFA_TEST_REACT/$file" | base64 -w0)" = "$hash" ] || { echo "::error::$file is not the pinned one"; exit 1; }
+          done
+          /usr/bin/python3 -B linux/tests/run.py --may-skip '' test_control test_tray test_updates test_setup_window test_sidemenu
       - name: Install Pester (pinned)
         if: matrix.generator != ''
         shell: pwsh

@@ -8,7 +8,8 @@
 // Steam's own. When the two are not there as expected it changes nothing and says why.
 //
 // AN ERROR HERE MUST NOT REACH STEAM'S MENU. What is done before Steam's function is called cannot throw; our panel stands in a boundary that draws
-// a simpler one instead; and a tab that did not come to the screen the first time Steam drew it is left out the next time.
+// a simpler one instead; and a tab that did not come to the screen the first time Steam drew it, or the first time it was the open one, is left
+// out the next time.
 //
 // This file is one expression: the object that the service keeps.
 (() => {
@@ -31,7 +32,11 @@
   const parts = new Map();                    // Steam's function -> ours around it
   const steams = new Map();                   // and back
   const panels = new Set();                   // ours that are drawn
-  const failures = { icon: 0, title: 0 };     // how often Steam drew its part and ours was not there then
+  const failures = { icon: 0, title: 0, open: 0 };          // how often Steam drew its part and ours was not there then; open: when ours was the open one
+  const opening = new Map();                  // "icon" or "title" -> what was on the screen when it was drawn with ours open. Only until the end of that drawing
+  let worked = false;                         // our page was on the screen once
+  let shut = false;                           // Steam failed with ours as the open one: it is left out until another one is open
+  let plain = false;                          // our page has buttons without Steam's component, because that failed in it
   const nodes = { icon: new Set(), title: new Set() };      // of our tab, in Steam's windows
 
   const tell = (message) => { try { window.ltfaSidemenu?.(JSON.stringify(message)); } catch { /* the service is gone */ } };
@@ -53,7 +58,7 @@
     later(() => {
       for (const old of nodes[part]) if (!old.isConnected) nodes[part].delete(old);
       // Steam took the menu down, and may build another one that knows nothing of us.
-      if (part === "icon" && !nodes.icon.size && !removed) tell({ do: "gone" });
+      if (part === "icon" && !nodes.icon.size && !removed) tell({ do: "look" });
     });
   };
   const keepIcon = keep("icon"), keepTitle = keep("title");
@@ -62,11 +67,17 @@
   function Component(props) { this.props = props; this.state = { failed: false }; }
   Component.prototype.isReactComponent = {};  // by this React knows a class, and gives it its updater
   class Guard extends Component {
-    static getDerivedStateFromError() { return { failed: true }; }
+    static getDerivedStateFromError() { opening.clear(); return { failed: true }; }       // ours, and not Steam's
     render() { return this.state.failed ? this.props.instead : this.props.children; }
   }
   class Panel extends Component {
-    componentDidMount() { panels.add(this); later(check); }
+    componentDidMount() {
+      panels.add(this);
+      worked = true;
+      failures.open = 0;
+      if (plain !== Boolean(this.props.plain)) { plain = !plain; tell({ do: "look" }); }
+      later(check);
+    }
     componentWillUnmount() { panels.delete(this); later(check); }
     redraw() { this.updater.enqueueForceUpdate(this); }
     render() { return draw(this.props.plain ? null : Focus); }
@@ -138,6 +149,7 @@ font:inherit;line-height:20px;text-align:left;cursor:pointer}
   const isMenu = (p) => Array.isArray(p?.tabs) && "activeTab" in p && p.tabs.every(isTab) && p.tabs.filter((t) => Number.isInteger(t.key) && t.key < 100).length >= 3;
   const store = () => { try { return window.SteamUIStore.WindowStore.GamepadUIMainWindowInstance.MenuStore; } catch { return undefined; } };
   const steamsChoice = () => { const s = store(); return s?.GetQuickAccessTab?.() ?? s?.m_eQuickAccessTab; };
+  const isOpen = (props) => steamsChoice() === KEY || props.activeTab === KEY;
 
   function withOurs(props) {
     tab ??= makeTab(props.tabs);
@@ -151,6 +163,28 @@ font:inherit;line-height:20px;text-align:left;cursor:pointer}
     return tabs === props.tabs && activeTab === props.activeTab ? props : { ...props, tabs, activeTab };
   }
 
+  function withoutOurs(props) {
+    takeOut(props.tabs);
+    return isOpen(props) ? { ...props, activeTab: (props.tabs.find((t) => t.key === OPEN_FIRST) ?? props.tabs[0]).key } : props;
+  }
+  /** Drawn with ours open for the first time: when React draws that again at once, with nothing new on the screen, Steam failed in it. */
+  function failsOpen(part) {
+    if (opening.get(part) === top()) return true;
+    opening.set(part, top());
+    later(() => opening.clear());
+    return false;
+  }
+  function shutOurs() {
+    shut = true;
+    failures.open += 1;
+    later(() => {
+      shut = false;
+      if (failures.open >= 3) broken = "Steam did not draw the open entry";
+      if (steamsChoice() === KEY) store()?.SetQuickAccessTab?.(OPEN_FIRST);
+      tell({ do: "look" });
+    });
+  }
+
   function around(steam, part) {
     let tried = false;
     const ours = function (props, second) {
@@ -161,7 +195,11 @@ font:inherit;line-height:20px;text-align:left;cursor:pointer}
         if (!removed && !broken) {
           const there = drawn(part).length > 0;
           if (there) { tried = false; failures[part] = 0; }
-          if (tried) {                        // drawn once, and it did not come to the screen: most likely Steam cannot draw it
+          if (!worked && !shut && isOpen(props) && failsOpen(part)) shutOurs();
+          if (shut) {
+            tried = false;
+            given = withoutOurs(props);
+          } else if (tried) {                 // drawn once, and it did not come to the screen: most likely Steam cannot draw it
             tried = false;
             takeOut(props.tabs);
             if ((failures[part] += 1) >= 3) broken = "Steam did not draw the entry";
@@ -234,10 +272,11 @@ font:inherit;line-height:20px;text-align:left;cursor:pointer}
   const both = (fiber) => [fiber, fiber.alternate].filter(Boolean);
   function takeOut(tabs) { const at = tabs.findIndex((t) => t?.key === KEY); if (at >= 0 && Object.isExtensible(tabs)) tabs.splice(at, 1); }
 
-  /** Put the entry in where it is missing. state: 'in'; 'none', there is no such menu now; 'unfit', there is one and it is not as expected. */
+  /** Put the entry in where it is missing. state: 'in'; 'none', there is no such menu now; 'unfit', there is one and it is not as expected;
+      'deaf', it is in, and the service would not hear of a press. controller: whether that reaches our buttons. */
   function look() {
     const gameMode = Boolean(store()) || Boolean(window.SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance);
-    const answer = (state, why = "") => ({ state, why, game_mode: gameMode, controller: Focus !== null, drawn: drawn("icon").length > 0, shown });
+    const answer = (state, why = "") => ({ state, why, game_mode: gameMode, controller: Focus !== null && !plain, drawn: drawn("icon").length > 0, shown });
     if (removed || broken) return answer("unfit", broken || "it was taken out");
     const found = menus();
     if (!found.length) return answer("none", top() ? "no list of tabs" : "no interface");
@@ -254,7 +293,8 @@ font:inherit;line-height:20px;text-align:left;cursor:pointer}
       const ours = parts.get(steam) ?? around(steam, bars.includes(fiber) ? "icon" : "title");
       for (const one of both(fiber)) if (one.type === steam) one.type = ours;
     }
-    return failures.icon || failures.title ? answer("unfit", "Steam did not draw the entry") : answer("in");
+    if (failures.icon || failures.title || failures.open) return answer("unfit", "Steam did not draw the entry");
+    return typeof window.ltfaSidemenu === "function" ? answer("in") : answer("deaf", "the page cannot call LTFA");
   }
 
   function remove() {
@@ -274,7 +314,7 @@ font:inherit;line-height:20px;text-align:left;cursor:pointer}
     if (steamsChoice() === KEY) store()?.SetQuickAccessTab?.(OPEN_FIRST);
     return true;
   }
-  const leaving = () => tell({ do: "gone" });
+  const leaving = () => tell({ do: "look" });
 
   const keeper = {
     look, remove,

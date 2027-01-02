@@ -3,7 +3,7 @@
 **Goal:** the Linux edition of [DESIGN.md](DESIGN.md), in five parts that each work on their own.
 
 **Parts:** 1. package, setup and uninstall (below, in full). 2. Control service and tray. 3. Side menu, starting with its two proofs.
-4. Benchmarks, then exports. 5. Docs, README, website. Each later part gets its tasks here when the one before it works on SteamOS.
+4. Benchmarks, then exports. 5. Docs, README, website. [Where the later parts are](#parts-2-to-5).
 
 **Stack:** Python 3.11+ with the standard library only (GTK 3 through `gi` for windows), POSIX tools of SteamOS, systemd, PowerShell 7.7.1 for
 the dashboard generator, Telegraf 1.40.4, InfluxDB 1.13.2, Grafana 13.4.1.
@@ -66,8 +66,31 @@ On the PC: program `~/.local/share/ltfa/app/<version>` with the link `current`, 
   Tests: two builds are equal, a file outside the list fails the build, no Linux file in the Windows package.
 - [ ] **8. Setup window.** The same steps in GTK 3, opened by `LTFA Setup.desktop` and by `ltfa settings`.
   Checked by hand on SteamOS: first install local, then remote, then uninstall.
+  Built and tested on a screen of its own, without SteamOS. Each page fits the window of 980x680 or scrolls in it, and a controller's
+  arrow keys reach everything. **Open: the check by hand.**
 
 Tasks 1, 2, 3 and 4 do not depend on each other. 5 needs 2 and 3; 6 needs 1 to 5; 7 needs 6; 8 needs 6.
+
+## Parts 2 to 5
+
+They were built before the first install on SteamOS, not one after another as planned, and tested with stand-ins for Steam, games and the
+desktop. **Open for each: the check by hand on SteamOS** ([DESIGN.md](DESIGN.md), Tests).
+
+- [ ] **2. Control service and tray.** Setup installs both as its last step. When they fail, the install stays and the reason is named.
+- [ ] **3. Side menu.** `ltfa/sidemenu.py`, connected to setup: off until somebody ticks it on the page Options or gives `--side-menu`. Its warning
+  is beside the tick, and the command shows it and asks, with No as the answer of Enter. Like the tray it is part of the last step, so a
+  setup that fails before changes neither it nor Steam's switch file. An uninstall takes it along. Its two proofs are open.
+- [ ] **4. Benchmarks and exports.** `ltfa/benchmark.py` and `ltfa/export.py`, in the command, the tray and the side menu.
+- [ ] **5. Docs, README, website.** The guide is [docs/linux.md](../docs/linux.md).
+
+Decided in the last round before the first install:
+
+- **A first install that was cut off is finished as it was chosen**, unless something else is chosen then. The choices that no settings hold
+  (days of history, folder for the data, name, tray icon, side menu) are in the note for going back, `setup-undo.json`. Before, the next run
+  made the database with 30 days, which deletes what is older, and in the home folder. The days only count for a database that is made now.
+- **A folder that holds a database counts as recorded data**, also when this home folder does not know it yet: fewer days are asked about.
+- **While setup works, `ltfa status` says so**, and not that it was cut off. It works on when its window is gone.
+- **The package's README says "Made for SteamOS with AMD graphics"** until it was tested there.
 
 ## Open before the first install on a real PC
 

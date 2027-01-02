@@ -283,7 +283,7 @@ $peak = @(
     if ($gpu -and $gpu.Power) { , @('gpuPeak', "Peak GPU $($gpu.PowerName.ToLowerInvariant())", (Peak $gpu.Power 'watt'), 302) })
 SideRows 'range' 'In the selected range' '' (@(
     foreach ($k in $events.Keys) { , @(($k -replace ' ', '-'), $events[$k][1], (Set-CanvasField $k 'events' 'Not known'), $(if ($KERNEL) { $events[$k][0] } else { 801 })) }
-    if (-not $KERNEL) { , @('benchmark', 'Benchmarks', (Set-CanvasField 'benchmark' 'benchmark' 'Not known'), 803) }
+    , @('benchmark', 'Benchmarks', (Set-CanvasField 'benchmark' 'benchmark' 'Not known'), 803)
     , @('coverage', 'Collection coverage', (Set-CanvasField 'coverage' 'coverage' 'No data'), 1003)) + $peak)
 $system = if ($view.Drives.Count) { $view.Drives[0] }
 $activity = @(
@@ -742,7 +742,7 @@ foreach ($x in @(@('NET_DOWN', 'net down', 'download', $view.Down), @('NET_UP', 
 if (-not $KERNEL) { Add-CrashStatPanel -TimeFilter $RANGE }
 Add-CollectorPanel -TimeFilter $RANGE -CollectionIntervalSeconds $CollectionIntervalSeconds -Kernel:$KERNEL
 $kit = Get-DashboardPanels
-if ($KERNEL) {      # the kernel's counters answer 0 themselves, and Linux has no benchmarks yet
+if ($KERNEL) {      # the kernel's counters answer 0 themselves
     if ($linkErrors.Need) { Ask 'EVENT_PCIE_ERRORS' $linkErrors.Target.query.Replace($NOW, $RANGE) 'pcie errors' }
 } else {
     foreach ($k in $events.Keys) { Ask ('EVENT_' + ($k -replace ' ', '_').ToUpperInvariant()) $kit["p$($events[$k][0])"].targets[0].query $k }
@@ -750,14 +750,12 @@ if ($KERNEL) {      # the kernel's counters answer 0 themselves, and Linux has n
     Ask 'EVENTS_READ' "SELECT $zero FROM ""internal_gather"" WHERE $RANGE AND ""input"" = 'win_eventlog'" '' 'table'
 }
 Ask 'COVERAGE' $kit['p1003'].targets[0].query 'coverage'
-if (-not $KERNEL) {
-    # A session writes "started", and one more row when it ends. One without an end in six hours was cut off.
-    $session = { param($Test) "FROM ""wtf_benchmark"" WHERE time > `${__to}ms - 6h AND time <= `${__to}ms + 5s AND $HOSTF AND ""status"" $Test" }
-    Ask 'BENCHMARK_NOW' "SELECT ""r"" * 0 - 1 FROM (SELECT sum(""s"") AS ""r"" FROM (SELECT count(""text"") AS ""s"" $(& $session '= ''started''')), (SELECT count(""text"") * -1 AS ""s"" $(& $session '!= ''started'''))) WHERE ""r"" > 0" 'benchmark'
-    Ask 'BENCHMARKS' "SELECT count(""text"") FROM ""wtf_benchmark"" WHERE $RANGE AND ""status"" = 'completed'" 'benchmark'
-    # None is known only for a range in which something was recorded.
-    Ask 'RECORDED' "SELECT last(""written"") * 0 AS ""benchmark"" FROM ""wtf_collector_health"" WHERE $RANGE" '' 'table'
-}
+# A session writes "started", and one more row when it ends. One without an end in six hours was cut off.
+$session = { param($Test) "FROM ""wtf_benchmark"" WHERE time > `${__to}ms - 6h AND time <= `${__to}ms + 5s AND $HOSTF AND ""status"" $Test" }
+Ask 'BENCHMARK_NOW' "SELECT ""r"" * 0 - 1 FROM (SELECT sum(""s"") AS ""r"" FROM (SELECT count(""text"") AS ""s"" $(& $session '= ''started''')), (SELECT count(""text"") * -1 AS ""s"" $(& $session '!= ''started'''))) WHERE ""r"" > 0" 'benchmark'
+Ask 'BENCHMARKS' "SELECT count(""text"") FROM ""wtf_benchmark"" WHERE $RANGE AND ""status"" = 'completed'" 'benchmark'
+# None is known only for a range in which something was recorded.
+Ask 'RECORDED' "SELECT last(""written"") * 0 AS ""benchmark"" FROM ""wtf_collector_health"" WHERE $RANGE" '' 'table'
 $GAMES = Get-GameFilter $pc
 if ($hasFps -and $setting.Hidden -cnotcontains 'game') {
     $game = { param($Ref, $Select, $Unit, $Reading, $Time) Ask $Ref "SELECT $Select FROM ""wtf_sensor"" WHERE $Time AND ""component"" = 'other' AND ""reading"" = '$Reading' AND ""unit"" = '$Unit' AND $GAMES GROUP BY ""process""" '' 'table' }
@@ -844,7 +842,7 @@ $variables[0].hide = 2
 $full = [ordered]@{ title = 'Full dashboard'; type = 'link'; url = "/d/$MainUid"; icon = 'dashboard'; keepTime = $true; includeVars = $false; asDropdown = $false; targetBlank = $false; tags = @(); tooltip = 'Every reading and its history' }
 $phoneLink = [ordered]@{ title = 'Phone view'; type = 'link'; url = "/d/$OtherUid"; icon = 'external link'; keepTime = $true; includeVars = $false; asDropdown = $false; targetBlank = $false; tags = @(); tooltip = 'The same values in one column, for a small screen' }
 $top = @(if (-not $Phone) { if (-not $NoFullDashboard) { $full }; if ($OtherUid) { $phoneLink } })      # the phone overview has buttons at its end
-$marks = if ($KERNEL) { , @() } elseif (-not $Preview) { Get-DashboardAnnotation -TimeFilter $RANGE }
+$marks = if (-not $Preview) { Get-DashboardAnnotation -TimeFilter $RANGE -Kernel:$KERNEL } elseif ($KERNEL) { , @() }      # no empty entry in the list
 $dash = New-DashboardModel -Title "${Title}: $HostName" -Uid $Uid -Panels $panels -Variables $variables -From 'now-1h' -Links $top -Tags @('wintelefluxana', $(if ($Phone) { 'phone' } else { 'canvas' })) `
     -Annotations $marks -Description "$(if ($Preview) { "$banner " })$(if ($Phone) { 'This PC at a glance, in one column for a phone.' } else { 'A schematic of this PC with live values, next to the full dashboard.' }) Generated by wintelefluxana."
 if (-not $Preview) { $dash.tags += Get-PcDashboardTag }      # listed in the full dashboard's "All PCs" menu: the way back

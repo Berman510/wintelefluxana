@@ -79,9 +79,8 @@ function New-WtfDashboardSet {
     $collect = ConvertFrom-IntervalText $Interval
     $out = [ordered]@{ Dashboard = (Join-Path $OutputDir 'dashboard.json'); Overview = $null; Case = $null; Canvas = $null; Phone = $null; Catalog = $null }
     $pcArg = if ($HostName) { @{ HostName = $HostName } } else { @{} }
-    $caseArg = @{}; $overviewArg = @{}
+    $caseArg = @{}
     if ((Get-ProfileSchemaVersion -Path $ProfilePath[0]) -ge 2) {
-        if (Test-KernelProfile (Read-SensorProfile -Path $ProfilePath[0])) { $overviewArg.IncludeLinux = $true }
         if ($ChoicesPath) { $pcArg.ChoicesPath = $caseArg.ChoicesPath = $ChoicesPath }
         if ($CatalogPath) { $pcArg.CatalogPath = $out.Catalog = $CatalogPath }
         if ($CaseUid) { $caseArg.Uid = $CaseUid }; if ($CaseHostName) { $caseArg.HostName = $CaseHostName }
@@ -94,7 +93,7 @@ function New-WtfDashboardSet {
     if ($NoFull) { Remove-Item -LiteralPath $out.Dashboard -Force; $out.Dashboard = $null }
     if ($DashboardOnly) { return [pscustomobject]$out }
     $overview = Join-Path $OutputDir 'overview.json'
-    if ($HostName -and -not $NoOverview) { & (Join-Path $scripts 'New-OverviewDashboard.ps1') -OutFile $overview -Datasource $Datasource -IntervalSeconds $collect, (ConvertFrom-IntervalText $HwinfoInterval) @overviewArg; $out.Overview = $overview }
+    if ($HostName -and -not $NoOverview) { & (Join-Path $scripts 'New-OverviewDashboard.ps1') -OutFile $overview -Datasource $Datasource -IntervalSeconds $collect, (ConvertFrom-IntervalText $HwinfoInterval); $out.Overview = $overview }
     elseif (Test-Path -LiteralPath $overview) { Remove-Item -LiteralPath $overview -Force }
     $case = Join-Path $OutputDir 'case-display.json'
     if ($CaseDisplay -and $CaseDisplay -ne 'None') {

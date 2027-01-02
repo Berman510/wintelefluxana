@@ -118,12 +118,12 @@
     },
     {
       "id": "linux",
-      "name": "Linux",
-      "status": "planned",
-      "text": "Planned for 2.x, on the 2.0 collector.",
+      "name": "Linux (beta)",
+      "status": "supported",
+      "text": "LTFA, the Linux edition, is a beta and a download of its own: for SteamOS with AMD graphics (x86-64). CachyOS and Bazzite are planned and not tested yet.",
       "source": {
-        "file": "docs/roadmap.md",
-        "quote": "**Linux in 2.x**, on the 2.0 collector and data model."
+        "file": "docs/operations.md",
+        "quote": "| Linux ([LTFA](linux.md), beta) | SteamOS with AMD graphics, x86-64 | A separate package;"
       }
     }
   ],
@@ -843,10 +843,10 @@
         }
       },
       {
-        "text": "**Linux in 2.x**, on the 2.0 collector.",
+        "text": "**More Linux systems** for LTFA, the Linux edition: CachyOS and Bazzite are planned and not tested yet.",
         "source": {
-          "file": "docs/roadmap.md",
-          "quote": "**Linux in 2.x**, on the 2.0 collector and data model."
+          "file": "docs/linux.md",
+          "quote": "| CachyOS, Bazzite | Planned, **not tested yet**. |"
         }
       },
       {
@@ -1060,6 +1060,26 @@
         "source": {
           "file": "docs/operations.md",
           "quote": "No test with another Telegraf service installed"
+        }
+      },
+      {
+        "item": "SteamOS with AMD graphics (beta)",
+        "level": "partial",
+        "label": "Beta, partly on real hardware",
+        "notes": "An early prototype ran on one SteamOS desktop PC. The installer, the setup window, the tray icon, benchmarks and exports are tested automatically on other Linux systems with made-up hardware. A Steam Deck has not been tried yet.",
+        "source": {
+          "file": "docs/linux.md",
+          "quote": "An early prototype ran on one SteamOS desktop PC with an AMD processor and an AMD graphics card"
+        }
+      },
+      {
+        "item": "CachyOS and Bazzite",
+        "level": "none",
+        "label": "Planned, untested",
+        "notes": "Planned for the Linux edition. Nothing was tested on them.",
+        "source": {
+          "file": "docs/linux.md",
+          "quote": "| CachyOS, Bazzite | Planned, **not tested yet**. |"
         }
       }
     ],
@@ -1889,6 +1909,8 @@
     { "path": "LICENSE", "title": "License" },
     { "path": "docs/installation.md", "title": "Installation",
       "site": { "group": "Set up", "description": "Install, upgrade, change or remove WTFA, with every installer option." } },
+    { "path": "docs/linux.md", "title": "LTFA on Linux (beta)",
+      "site": { "group": "Set up", "description": "Install and use the Linux edition on SteamOS, and what has been tested." } },
     { "path": "docs/sensor-choices.md", "title": "Choosing sensors",
       "site": { "group": "Set up", "description": "Choose which sensors are collected and which ones the dashboard shows." } },
     { "path": "docs/operations.md", "title": "Operations",

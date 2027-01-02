@@ -28,7 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from ltfa import collector, control, dashboards, downloads, localstack, paths, pcidentity, program, rootpart, setup, tray
+from ltfa import collector, control, dashboards, downloads, localstack, paths, pcidentity, program, rootpart, setup, setup_window, sidemenu, tray
 from ltfa import http as web
 from ltfa import settings as store
 from ltfa.localstack import GRAFANA
@@ -955,6 +955,154 @@ class RecordedValuesStay(Back):
         self.assertTrue(setup.deletes_older(Choices(days=90, database="games"), was))       # whose length is not in the settings
         self.assertEqual(setup.deletes_older(Choices(), None), "")
 
+    def test_data_on_a_drive_that_this_home_folder_does_not_know_yet_counts_too(self):
+        """The system was reset, and somebody installs again with the drive that holds the old database."""
+        self.as_new("")
+        drive = self.home.parent / "drive"
+        drive.mkdir()
+        chosen = dict(mode=LOCAL, data_folder=drive, days=7)
+        self.assertEqual(setup.deletes_older(Choices(**chosen), None), "")
+        (drive / "ltfa-influxdb").mkdir()
+        self.assertEqual(setup.deletes_older(Choices(**chosen), None), "")              # of a setup that was cut off: nothing is in it
+        (drive / "ltfa-influxdb/meta").mkdir()
+        self.assertIn("older than 7 days is deleted", setup.deletes_older(Choices(**chosen), None))
+        for harmless in (chosen | dict(days=0), chosen | dict(days=None), chosen | dict(data_folder=self.home)):
+            self.assertEqual(setup.deletes_older(Choices(**harmless), None), "")
+        with mock.patch.object(Path, "iterdir", side_effect=PermissionError):           # what nobody can look at may be recorded data
+            self.assertTrue(setup.deletes_older(Choices(**chosen), None))
+        self.fails("download", chosen | dict(days=None), Killed())                      # the next setup goes on with that drive
+        self.assertTrue(setup.deletes_older(Choices(days=7), store.load_settings()))
+
+
+class CutOffFirstInstall(Back):
+    """What was chosen for a first install that is cut off counts when it is finished, as far as nothing else is chosen then."""
+    BEFORE_ITS_DATABASE = ("download", "program")
+
+    def began(self, step: str, **choices: object) -> None:
+        self.as_new("")
+        self.fails(step, dict(mode=LOCAL, **choices), Killed())
+
+    def test_the_days_of_history(self):
+        for step in (*self.BEFORE_ITS_DATABASE, "servers", "pc", "collector"):
+            for chosen, now, want in ((0, None, "0s"), (400, None, "9600h0m0s"), (None, None, "720h0m0s"), (0, 7, "168h0m0s"), (7, 0, "0s")):
+                with self.subTest(step, chosen=chosen, now=now):
+                    self.began(step, days=chosen)
+                    self.assertEqual(setup.status()["problems"][:1], [CUT_OFF])
+                    setup.run(Choices(days=now))
+                    self.assertEqual((self.world.here.databases, store.load_settings().days), ({"pcmetrics": want}, int(want.split("h")[0].rstrip("s")) // 24))
+                    if now is None:
+                        self.assertEqual(self.world.here.shortened, [], "it was made with another length first")
+
+    def test_status_names_no_address_that_is_missing(self):
+        self.began("download")
+        got = setup.status()
+        self.assertEqual((got["influxdb"]["error"], got["problems"]), ("not set up yet", [CUT_OFF, "The collector is not running. To see why: journalctl --user -u ltfa-telegraf"]))
+
+    def test_cut_off_again_and_again(self):
+        self.began("download", days=0)
+        self.fails("program", {}, Killed())
+        self.fails("download", dict(lan=True), Killed())
+        setup.run(Choices())
+        self.assertEqual((self.world.here.databases, store.load_settings().lan), ({"pcmetrics": "0s"}, True))
+
+    def test_the_length_belongs_to_its_database(self):
+        """Also of a new one beside one that is there, which keeps its own."""
+        setup.run(Choices(mode=LOCAL, days=90))
+        self.fails("download", dict(database="games", days=0), Killed())
+        setup.run(Choices())
+        self.assertEqual(self.world.here.databases, {"pcmetrics": "2160h0m0s", "games": "0s"})
+        self.began("download", days=0)
+        setup.run(Choices(database="games"))
+        self.assertEqual(self.world.here.databases, {"games": "720h0m0s"})
+
+    def test_the_folder_for_the_data(self):
+        """Or the database would be in the home folder, and nothing moves it later."""
+        self.as_new("")
+        drive, other = self.home.parent / "drive", self.home.parent / "other"
+        for step in (*self.BEFORE_ITS_DATABASE, "servers"):
+            with self.subTest(step):
+                for folder in (drive, other):
+                    shutil.rmtree(folder, ignore_errors=True)
+                self.as_new("")
+                drive.mkdir()
+                self.fails(step, dict(mode=LOCAL, data_folder=drive), Killed())
+                setup.run(Choices())
+                self.assertEqual(paths.influxdb_data_dir().resolve(), drive.resolve() / "ltfa-influxdb")
+                self.works_again({})
+        self.as_new("")
+        drive.mkdir(exist_ok=True)
+        other.mkdir()
+        self.fails("download", dict(mode=LOCAL, data_folder=drive), Killed())
+        setup.run(Choices(data_folder=other))                                           # another choice counts
+        self.assertEqual(paths.influxdb_data_dir().resolve(), other.resolve() / "ltfa-influxdb")
+
+    def test_a_drive_that_is_away_by_then_is_named(self):
+        self.as_new("")
+        before, drive = self.picture(), self.home.parent / "drive"
+        drive.mkdir()
+        self.fails("download", dict(mode=LOCAL, data_folder=drive), Killed())
+        drive.rmdir()
+        with self.assertRaisesRegex(SetupError, "drive, is not there"):
+            setup.run(Choices())
+        self.assert_same(before, self.picture(), "")
+        self.assert_rules()
+
+    def test_the_name_and_what_starts_with_the_desktop(self):
+        for step in (*self.BEFORE_ITS_DATABASE, "servers"):
+            with self.subTest(step):
+                self.began(step, pc_name="deck-oled", tray=False)
+                self.assertEqual(setup.run(Choices()).pc, "deck-oled")
+                self.assertFalse(tray._autostart().exists())
+        self.began("publish", tray=False)                                               # it worked by then
+        self.fails("verify", dict(tray=True), SetupError("made up"))                    # which does not count either
+        setup.run(Choices())
+        self.assertFalse(tray._autostart().exists())
+        self.began("download", pc_name="deck-oled")
+        self.assertEqual(setup.run(Choices(pc_name="other")).pc, "other")
+        self.as_new(EXISTING)
+        self.fails("download", dict(continue_pc="server"), Killed())
+        self.assertEqual((setup.run(Choices()).pc, store.load_pc().id), ("server", X_ID))
+
+    def test_on_servers_that_are_there_the_choices_for_this_pc_do_not_count(self):
+        self.as_new("")
+        drive = self.home.parent / "drive"
+        drive.mkdir()
+        self.fails("download", dict(mode=LOCAL, days=5, data_folder=drive), Killed())
+        setup.run(Choices(**self.elsewhere(database="games")))
+        self.assertEqual(self.world.influx[SERVER].databases["games"], "0s")
+        self.assertEqual(list(drive.iterdir()), [])
+
+    def test_the_window_shows_what_will_count(self):
+        """Its summary is what somebody agreed to, and not what an install had that was never finished."""
+        for chosen, want in (({}, ("30", HOST, True, False)), (dict(days=7, pc_name="deck-oled", tray=False, side_menu=True), ("7", "deck-oled", False, True))):
+            for step in (*self.BEFORE_ITS_DATABASE, "servers", "verify"):
+                for other in ({}, dict(side_menu=not want[3], tray=not want[2], days="90")):
+                    with self.subTest(step, chosen=chosen, other=other):
+                        self.as_new("")
+                        (self.home / ".steam/steam").mkdir(parents=True, exist_ok=True)
+                        self.fails(step, dict(mode=LOCAL, **chosen), Killed())
+                        a = setup_window.Answers.of(setup_window.installed())
+                        self.assertEqual((a.get("days"), a.name_now(), a.tray, a.side_menu), want)
+                        for name, value in other.items():
+                            a.put(name, value)
+                        shown = a.get("days"), a.name_now(), a.tray, a.side_menu
+                        pc = setup.run(a.choices()).pc
+                        self.assertEqual((str(store.load_settings().days), pc, tray._autostart().exists(), sidemenu.is_on()), shown)
+
+    def test_the_window_shows_what_is_when_days_of_a_database_that_is_there_were_not_applied(self):
+        setup.run(Choices(mode=LOCAL, days=90))
+        self.fails("download", dict(days=7), Killed())
+        a = setup_window.Answers.of(setup_window.installed())
+        self.assertEqual(a.get("days"), "90")
+        setup.run(a.choices())
+        self.assertEqual(self.world.here.databases, {"pcmetrics": "2160h0m0s"})
+
+    def test_after_it_has_worked_or_failed_nothing_of_it_is_left(self):
+        self.as_new("")
+        self.fails("program", dict(mode=LOCAL, days=0, pc_name="deck-oled"), SetupError("made up"))
+        self.assertEqual(setup.run(Choices()).pc, HOST)
+        self.assertEqual(self.world.here.databases, {"pcmetrics": "720h0m0s"})
+
 
 class TheNameStays(Back):
     def test_an_id_that_the_database_does_not_know_keeps_its_name(self):
@@ -968,6 +1116,135 @@ class TheNameStays(Back):
         self.assertEqual(setup.run(Choices(mode=LOCAL)).pc, "deck-oled")
         setup.uninstall()
         self.assertEqual(setup.run(Choices(mode=LOCAL, pc_name=HOST)).pc, HOST)         # as it says: another name
+
+
+class SideMenu(Back):
+    """Its entry, and Steam's switch file, with which Steam opens its debugging port: only as somebody chose it."""
+
+    def steam(self) -> Path:
+        folder = self.home / ".steam/steam"
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder / ".cef-enable-remote-debugging"
+
+    def test_it_is_turned_on_and_off_only_when_asked_for(self):
+        switch = self.steam()
+        for asked, on in ((None, False), (False, False), (True, True), (None, True), (True, True), (False, False), (None, False)):
+            with self.subTest(asked=asked, on=on):
+                setup.run(Choices(side_menu=asked))
+                self.assertEqual((sidemenu.is_on(), switch.exists(), sidemenu.UNIT in self.world.active), (on, on, on))
+        notes = setup.run(Choices(side_menu=True)).notes
+        self.assertIn("Restart Steam once", " ".join(notes))
+        self.assertIn("debugging port closes at Steam's next start", " ".join(setup.run(Choices(side_menu=False)).notes))
+
+    def test_a_switch_that_was_there_stays(self):
+        self.steam().touch()
+        setup.run(Choices(side_menu=True))
+        self.assertIn("was not made by LTFA", " ".join(setup.run(Choices(side_menu=False)).notes))
+        self.assertTrue(self.steam().exists())
+
+    def test_a_setup_that_fails_changes_nothing_of_it(self):
+        """Turning it on, off, and an upgrade while it is on, which runs again with the old program."""
+        for there, choice, upgrade in ((False, True, False), (True, False, False), (True, None, True)):
+            self.as_new(LOCAL)
+            for step in setup.STEPS:
+                with self.subTest(there=there, choice=choice, step=step):
+                    self.as_new(LOCAL)
+                    switch = self.steam()
+                    setup.run(Choices(side_menu=there))
+                    before = self.picture()
+                    self.use_version("2.1.0" if upgrade else "2.0.0")
+                    self.world.restarts.clear()
+                    self.assert_same(before, self.picture(), self.fails(step, dict(side_menu=choice), SetupError("made up")))
+                    self.assertEqual((sidemenu.is_on(), switch.exists()), (there, there))
+                    if upgrade:
+                        self.assertEqual(sidemenu.UNIT in self.world.restarts, step not in ("check", "download"))
+
+    def test_a_run_that_was_cut_off_is_finished_as_chosen(self):
+        for there in (True, False):
+            for step in ("download", "servers", "publish"):
+                with self.subTest(step, there=there):
+                    self.as_new(LOCAL)
+                    switch = self.steam()
+                    setup.run(Choices(side_menu=there))
+                    self.fails(step, dict(side_menu=not there), Killed())
+                    self.assertEqual((sidemenu.is_on(), switch.exists()), (there, there))
+                    setup.run(Choices())
+                    self.assertEqual((sidemenu.is_on(), switch.exists()), (not there, not there))
+
+    def test_an_upgrade_has_the_new_program(self):
+        self.steam()
+        setup.run(Choices(mode=LOCAL, side_menu=True))
+        self.world.restarts.clear()
+        self.use_version("2.1.0")
+        setup.run(Choices())
+        self.assertIn(sidemenu.UNIT, self.world.restarts)
+        self.assertTrue(sidemenu.is_on())
+
+    def test_turning_it_on_that_fails_leaves_it_off_and_names_why(self):
+        said = []
+        for what, patch in (("no Steam", contextlib.nullcontext()),
+                            ("the service", mock.patch.object(collector, "systemctl", self.refusing("enable"))),
+                            ("its file", mock.patch.object(sidemenu, "write_file", mock.Mock(side_effect=FULL)))):
+            with self.subTest(what), patch:
+                notes = [n for n in setup.run(Choices(side_menu=True)).notes if "side menu" in n.lower()]
+                self.assertRegex(notes[0], "^The side menu could not be set up, and everything else works. To try it again, run ~/.local/bin/ltfa setup --side-menu. The reason: ")
+                said.append(notes[0].partition("The reason: ")[2])
+            self.assertFalse(sidemenu.is_on() or (self.home / ".steam/steam/.cef-enable-remote-debugging").exists(), what)
+            self.assertEqual(setup.status()["state"], "working")
+            self.steam()
+        self.assertEqual(said, ["Steam's folder was not found in this account. Start Steam once, then turn the side menu on.", "Made up.", store.DISK_FULL])
+        setup.run(Choices(side_menu=True))
+        self.assertTrue(sidemenu.is_on() and self.steam().exists())
+
+    def refusing(self, verb: str) -> Callable:
+        real = collector.systemctl
+
+        def systemctl(*arguments, check=True):
+            if arguments[0] == verb and arguments[-1] == sidemenu.UNIT and check:
+                raise collector.CollectorError("Made up.")
+            return real(*arguments, check=check)
+        return systemctl
+
+    def stuck(self) -> object:
+        """Steam's switch file cannot be deleted for now."""
+        real = Path.unlink
+
+        def unlink(path, missing_ok=False):
+            if path.name == ".cef-enable-remote-debugging":
+                raise PermissionError(errno.EACCES, "Permission denied", str(path))
+            return real(path, missing_ok=missing_ok)
+        return mock.patch.object(Path, "unlink", unlink)
+
+    def test_a_switch_that_cannot_be_deleted_is_named_and_deleted_the_next_time(self):
+        """Or Steam's port would stay open without a word."""
+        for what in ("turned off", "uninstalled"):
+            with self.subTest(what):
+                self.as_new(LOCAL)
+                switch = self.steam()
+                setup.run(Choices(side_menu=True))
+                if what == "turned off":
+                    with self.stuck():
+                        notes = " ".join(setup.run(Choices(side_menu=False)).notes)
+                    self.assertRegex(notes, r"side menu could not be removed, .* setup --no-side-menu. The reason: .*cef-enable-remote-debugging \(Permission denied")
+                    self.assertTrue(switch.exists())
+                    setup.run(Choices(side_menu=False))
+                else:
+                    with self.stuck(), self.assertRaisesRegex(SetupError, "cef-enable-remote-debugging.*uninstall again"):
+                        setup.uninstall()
+                    self.assertTrue(switch.exists())
+                    setup.uninstall()
+                self.assertFalse(switch.exists())
+
+    def test_an_uninstall_takes_it_along_and_says_what_becomes_of_the_port(self):
+        switch = self.steam()
+        setup.run(Choices(side_menu=True))
+        self.assertIn("debugging port closes at Steam's next start", " ".join(setup.uninstall()))
+        self.assertFalse(switch.exists() or [f for f in sidemenu.files() if f.exists()] or paths.state_dir().exists())
+        switch.touch()
+        setup.run(Choices(side_menu=True))
+        with mock.patch.object(tray, "remove", return_value=["a file (made up)"]), self.assertRaisesRegex(SetupError, "a file .*stays open: its switch file was not made by LTFA"):
+            setup.uninstall()                       # also when something else is in the way
+        self.assertTrue(switch.exists())
 
 
 class TrayAndControl(Back):

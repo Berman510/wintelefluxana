@@ -16,7 +16,8 @@ InfluxDB and Grafana server.
 
 **On Linux:** [LTFA](docs/linux.md) (beta) is the Linux edition, made for SteamOS with AMD graphics. It records sensors and game
 frame rates into the same kind of database and dashboards. It records less than the Windows edition: no system events, crash reports
-or change tracking.
+or change tracking. The Linux package comes with the next release.
+<!-- check-before-publishing: remove the last sentence once the latest release carries the Linux package. -->
 
 [Download latest release](https://github.com/Berman510/wintelefluxana/releases/latest) ·
 [Installation guide](docs/installation.md) · [Full feature list](docs/features.md)
@@ -69,13 +70,13 @@ installation options, security, customization and compatibility details.
 | | Windows | Linux (LTFA, beta) |
 |---|---|---|
 | Runs on | Windows 10/11 x64 | SteamOS with AMD graphics; [what has been tested](docs/linux.md#what-has-been-tested) |
-| Download | [`wintelefluxana.zip`](https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip) or the MSI | [`wintelefluxana-linux-x64.tar.gz`](https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana-linux-x64.tar.gz) |
+| Download | [`wintelefluxana.zip`](https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip) or the MSI | [`wintelefluxana-linux-x64.tar.gz`](https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana-linux-x64.tar.gz), which comes with the next release |
 | Install | the [one-line command](#quick-start) or the MSI, then the setup window | extract it, then double-click **LTFA Setup** |
 | Needs | administrator rights for setup | your account's password, for frame rates and some sensors |
 | Guide | [Installation](docs/installation.md) | [LTFA on Linux](docs/linux.md) |
 
-<!-- check-before-publishing: the Linux download link works only once a release carries the Linux package. The release workflow
-does not add it yet. -->
+<!-- check-before-publishing: the Linux download link in the table works only once a release carries the Linux package. Then remove
+"which comes with the next release" from the table. -->
 
 Linux is described [below](#linux-ltfa-beta); what follows first is Windows.
 
@@ -191,12 +192,14 @@ LTFA is made for SteamOS on a PC with AMD graphics. CachyOS and Bazzite are plan
 tried yet.
 
 1. In Desktop Mode, download `wintelefluxana-linux-x64.tar.gz` from the [latest release](https://github.com/Berman510/wintelefluxana/releases/latest).
+   The package comes with the next release.
+   <!-- check-before-publishing: the release behind this link must carry the Linux package; then remove the sentence above. -->
 2. Right-click the file and choose **Extract**, then **Extract here**.
 3. Open the new folder and double-click **LTFA Setup**.
 
 Set a password first (`passwd` in Konsole): without one, game frame rates, processor power, motherboard sensors and drive health are
-missing. [The LTFA guide](docs/linux.md) covers checking the download, installing by command, the tray icon, benchmarks, updates,
-uninstalling and what runs as root.
+missing. [The LTFA guide](docs/linux.md) covers checking the download, installing by command, the tray icon, the optional
+[entry in Steam's side menu](docs/linux.md#in-steams-side-menu), benchmarks, updates, uninstalling and what runs as root.
 
 ## Architecture
 

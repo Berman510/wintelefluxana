@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ltfa import benchmark, cli, control, export, pcidentity, setup
+from ltfa import benchmark, cli, control, export, pcidentity, setup, sidemenu
 from ltfa.collector import Missing
 from ltfa.settings import EXISTING, LOCAL, Login, Settings
 from ltfa.setup import Result, SetupError
@@ -201,7 +201,8 @@ sys.exit(cli.main(["setup"]))
                 (Settings(days=0), True, ("--days", "90"), True), (Settings(), True, ("--days", "90"), True), (local, True, ("--days", "90", "--database", "games"), True),
                 (None, True, ("--days", "7", "--local"), True), (None, False, ("--days", "7", "--local"), False), (local, True, (), False),
                 (Settings(mode=EXISTING), True, ("--days", "7"), False), (Settings(mode=EXISTING), True, ("--days", "7", "--local"), True),
-                (local, True, ("--days", "7", "--influx-url", "http://db:8086"), False)):
+                (local, True, ("--days", "7", "--influx-url", "http://db:8086"), False),
+                (None, False, ("--days", "7", "--local", "--data-folder", self.old_drive()), True)):        # a new home folder, and the drive of before
             there = self.folder / "data"
             there.mkdir(exist_ok=True) if data else there.exists() and there.rmdir()
             with self.subTest(was=was and (was.mode, was.days), data=data, arguments=arguments), mock.patch.object(cli.store, "load_settings", lambda: was), \
@@ -219,6 +220,10 @@ sys.exit(cli.main(["setup"]))
             cli._parser().parse_args(["setup", "--help"])
         self.assertIn("what is older is deleted", " ".join(said.getvalue().split()))
 
+    def old_drive(self) -> Path:
+        (self.folder / "drive/ltfa-influxdb/meta").mkdir(parents=True)
+        return self.folder / "drive"
+
     def test_the_others(self):
         for name, where in (("pause", control), ("resume", setup)):
             with mock.patch.object(where, name) as action:
@@ -234,6 +239,22 @@ sys.exit(cli.main(["setup"]))
         for arguments, want in (((), None), (("--tray",), True), (("--no-tray",), False)):
             self.ltfa("setup", *arguments)
             self.assertIs(self.chosen().tray, want)
+
+    def test_the_side_menu_is_turned_on_after_its_warning(self):
+        """Nobody gets it without having read what the open port means, and nobody by pressing Enter."""
+        with mock.patch.object(sidemenu, "warning", lambda: "What the port means."), mock.patch.object(sidemenu, "is_on", lambda: on):
+            on, asks = False, "Turn the side menu on (y/N)"
+            for arguments, answers, want, warned in (((), None, None, False), (("--no-side-menu",), [], False, False), (("--side-menu",), ["y"], True, True),
+                                                     (("--side-menu",), [""], False, True), (("--side-menu", "--yes"), [], True, True), (("--side-menu",), None, True, True)):
+                with self.subTest(arguments, answers=answers):
+                    self.run.reset_mock()
+                    code, out, _ = self.ltfa("setup", *arguments, answers=answers)
+                    self.assertEqual((code, self.chosen().side_menu, "What the port means." in out, asks in out), (0, want, warned, bool(answers)))
+                    if answers:
+                        self.assertLess(out.index("What the port means."), out.index(asks))
+            on = True
+            _, out, _ = self.ltfa("setup", "--side-menu", answers=[])
+            self.assertEqual((self.chosen().side_menu, "What the port means." in out), (True, False))
 
     def test_it_ends_with_the_command_for_later(self):
         with mock.patch.object(cli.paths, "command_name", lambda: "~/the/ltfa"):

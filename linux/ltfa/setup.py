@@ -37,17 +37,20 @@ publish     dashboards                               as they were, new ones dele
 commit      the name of a PC that is continued       its registration from before, again        named
             a shorter or longer history, last        the old length, at once: InfluxDB deletes  named
                                                      within the hour
-(finish)    the control service and the tray icon: a failed run never touches their files, and restarts them when they may run its program
+(finish)    the control service, the tray icon and the side menu, with Steam's switch file: a failed run never touches their files, and
+            restarts them when they may run its program
             what was kept for going back, older programs, a prototype, local servers that are not used any more
             last, the part that runs as root, when it was chosen to go without it. Nothing fails here: what did not work is a note
 
 What was there is noted on disk before the first change (_Before), also what the run made elsewhere. A run that was cut off
 leaves that note. The next run finishes it, and if it fails goes back to before the first. Unless values have arrived since:
-then that install works, and what is there now is what a later run goes back to.
+then that install works, and what is there now is what a later run goes back to. The note also has the choices that no settings hold (UNSAVED),
+and the next run goes on with those: _Run._go_on_as_chosen.
 
 RECORDED DATA. Nothing that was recorded on this PC is deleted, and its history is not shortened, unless this very run was told to: by
-Choices.days, or by uninstall(remove_data). What asked for it has said before what is lost (deletes_older). So a number that is only in the
-settings is never applied: Settings.days says how long the database keeps its data, as the database itself says it.
+Choices.days, or by uninstall(remove_data). What asked for it has said before what is lost (deletes_older). So a number from before, in the
+settings or in the note of a run that was cut off, only counts for a database that is made now. Settings.days says how long the database keeps
+its data, as the database itself says it.
 
 Two rules, which tests/test_goback.py checks after every run:
 - No account is deleted while the settings on this PC, its collector or a datasource in Grafana name it. So this PC goes back first, then
@@ -92,7 +95,7 @@ except ImportError:      # not Linux: only the tests run here
     fcntl = None
 
 __all__ = ["Choices", "Step", "Result", "SetupError", "STEPS", "run", "rescan", "uninstall", "status", "pause", "resume",
-           "space_needed", "installed", "deletes_older", "busy", "ERRORS"]
+           "space_needed", "installed", "deletes_older", "busy", "cut_off", "unfinished", "ERRORS"]
 
 STEPS = {
     "check": "Check this PC",
@@ -113,6 +116,8 @@ UNPACKED = 4                            # a program takes at most this many time
 ROOM = 300_000_000                      # bytes for LTFA itself, the dashboards and the first days of data
 ARRIVE = 60                             # seconds until the first values have to be in the database: an interval and a flush are 20
 FRESH = 60                              # seconds after which the newest value counts as old
+RUNNING = "Setup of LTFA is running. Wait until it is done."
+UNSAVED = ("days", "data_folder", "pc_name", "continue_pc", "tray", "side_menu")        # Choices that neither settings nor secrets hold
 AHEAD = 60                              # seconds: a value from further ahead was stamped by a clock that was wrong
 # A user service manager, and what these folders' names go into, cannot hold these.
 _BAD_IN_A_PATH = re.compile(r'["\\$%`{}\x00-\x1f\x7f]')
@@ -144,6 +149,7 @@ class Choices:
     system_services: bool | None = None     # False: without the part that runs as root
     package: Path | None = None             # the downloaded package, with its .sha256 beside it
     tray: bool | None = None                # the tray icon starts with the desktop; None: as it was, and in a first install it does
+    side_menu: bool | None = None           # the entry in Steam's menu; None: as it was. Show sidemenu.warning() before it is True
 
 
 @dataclass(frozen=True)
@@ -242,7 +248,7 @@ class _Before:
                 "data": _has_data(), "root": rootpart.installed_version(), "versions": localstack.versions(),
                 "newer": [str(place) for place in localstack.newer()],
                 "unfinished": bool(old),        # what is there now is of a run that was cut off: status goes on saying so
-                "servers": False,
+                "servers": False, "choices": old.get("choices", {}), "choices before": old.get("choices", {}),
                 # What was made elsewhere, or stays: accounts, datasources, dashboards, the names registered, where values went, and words.
                 "logins": [one for one in old.get("logins", []) if one["name"] not in used],
                 "datasources": [one for one in old.get("datasources", []) if (one["influx"], one["database"]) != place],
@@ -315,8 +321,8 @@ class _Before:
         for unit, (enabled, active) in units.items():
             attempt(unit, lambda: _set_unit(unit, enabled, active))
         if other_program:                           # the tray calls the control service every minute, which then starts with the files it finds
-            from . import control, tray
-            for unit in (control.UNIT, tray.UNIT):
+            from . import control, sidemenu, tray
+            for unit in (control.UNIT, tray.UNIT, sidemenu.UNIT):
                 collector.systemctl("try-restart", unit, check=False)
         if problems:
             raise SetupError("; ".join(dict.fromkeys(problems)))
@@ -350,7 +356,7 @@ class _Before:
             self.forget()
             return
         with contextlib.suppress(OSError):          # a full disk: then the next run takes its way back from here, which is the same
-            self.save(published=[], registered=[], unregister=[], recorded=[], stays=[])
+            self.save(published=[], registered=[], unregister=[], recorded=[], stays=[], choices=self.data["choices before"])
             self.sent(0, arrived=True)
 
     @staticmethod
@@ -459,6 +465,7 @@ class _Run:
         self.new_name = False                                   # nobody had this PC's name: registered before the collector starts
         self.published: dashboards.Before | None = None         # what publish and commit changed, to take it back
         self.old_days: Callable[[], None] | None = None
+        self.new_days: int | None = None                        # of history in a database that is made now, when somebody chose them
 
     def report(self, state: str, detail: str = "", done: int = 0, size: int = 0) -> None:
         _tell(self.tell, Step(self.step, STEPS[self.step], state, detail, done, size))
@@ -666,7 +673,7 @@ class _Run:
             raise SetupError(f"LTFA {there} is installed, which is newer than this one ({program.version()}). Nothing was changed.")
         self._merge(was)
         if _system_id() != "steamos":
-            self.note("LTFA is tested on SteamOS only. On this system some parts may not work.")
+            self.note("LTFA is made for SteamOS. On this system some parts may not work.")
         details = [self._space()]
         if self.settings.mode == EXISTING:
             self._check_servers()
@@ -766,14 +773,8 @@ class _Run:
         if free < need:
             raise SetupError(f"Not enough free space: {_size(need)} are needed for {place}, and {_size(free)} are free."
                              + (" With servers on another PC it is less." if self.settings.mode == LOCAL else ""))
-        folder = self.choices.data_folder
-        if folder:
-            if not folder.is_absolute() or not folder.is_dir():
-                raise SetupError(f"The folder for the data, {folder}, is not there. Give the full path of one that is.")
-            if _BAD_IN_A_PATH.search(str(folder)):
-                raise SetupError(f"The folder {str(folder)!r} has a character in its name that InfluxDB cannot use here.")
-            if shutil.disk_usage(folder).free < ROOM:
-                raise SetupError(f"Not enough free space in {folder}: {_size(ROOM)} are needed to begin with.")
+        if self.choices.data_folder:
+            _check_folder(self.choices.data_folder)
         return f"{_size(free)} free, {_size(need)} needed"
 
     def _ports(self) -> str:
@@ -844,11 +845,33 @@ class _Run:
     def _download(self) -> str:
         # The first change: from here on the next run can finish this one, and a failure goes back.
         self.before = _Before.note()
+        self._go_on_as_chosen()
         store.save_settings(self.settings)
         store.save_secrets(self.secrets)
         for name in ("telegraf", "powershell"):
             downloads.fetch(name, paths.tools_dir(), lambda done, size, name=name: self.report("running", name, done, size))
         return "Telegraf and PowerShell are in place"
+
+    def _go_on_as_chosen(self) -> None:
+        """What was chosen for a run that was cut off, and nothing on this PC shows yet, counts as long as nothing else is chosen."""
+        c, place, then = self.choices, [self.settings.mode, self.settings.database], dict(self.before.data.get("choices", {}))
+        other = set()
+        if not self.before.older or c.pc_name or c.continue_pc or c.another_pc:
+            other |= {"pc_name", "continue_pc"}
+        if not self.before.older or place[0] != LOCAL:
+            other |= {"days", "data_folder"}
+        elif then.get("place") != place:            # another database
+            other.add("days")
+        given = {name: value for name in UNSAVED if (value := getattr(c, name)) not in (None, "")}
+        if c.data_folder:
+            given["data_folder"] = str(c.data_folder)
+        now = {name: value for name, value in then.items() if name not in other} | given
+        self.before.save(choices=now | {"place": place})
+        self.new_days, folder = now.get("days"), now.get("data_folder")
+        if folder and not c.data_folder:
+            _check_folder(Path(folder))
+        # The days are not among them: they would shorten the history of a database that is there.
+        self.choices = replace(c, data_folder=Path(folder) if folder else None, **{n: now[n] for n in ("pc_name", "continue_pc", "tray", "side_menu") if n in now})
 
     def _program(self) -> str:
         self.program, self.restart = program.install()
@@ -866,7 +889,7 @@ class _Run:
         def made(database: str) -> None:
             if self.before.data["data"]:            # a first install's data is named as a whole
                 self.before.add("stays", f"the new database {database} in InfluxDB on this PC")
-        stack = localstack.install(s.lan, database=s.database, days=s.days if c.days is None else c.days, undoable=True, made=made,
+        stack = localstack.install(s.lan, database=s.database, days=s.days if self.new_days is None else self.new_days, undoable=True, made=made,
                                    progress=lambda name, done, size: self.report("running", name, done, size))
         kept = Path(paths.influxdb_data_dir() / "secrets")
         login = {name: Login(name, (kept / name).read_text(encoding="utf-8").strip()) for name in (localstack.ADMIN, localstack.READER)}
@@ -1184,12 +1207,12 @@ class _Run:
 
     def _finish(self) -> Result:
         """Everything works: nothing of this may turn that into a failure."""
-        from . import control, tray
+        from . import control, sidemenu, tray
 
         def attempt(action: Callable[[], object], what: str = "Clearing up") -> None:
             try:
                 action()
-            except (OSError, *ERRORS) as error:
+            except (OSError, SetupError, sidemenu.SideMenuError, *ERRORS) as error:
                 self.note(f"{what}: {store.problem(error) if isinstance(error, OSError) else error}")
 
         if not self.rescan:
@@ -1203,8 +1226,11 @@ class _Run:
                 self.note(f"InfluxDB and Grafana on this PC were removed. What they recorded stays in {paths.data_dir()}.")
             # Before the older program goes, which those that run now came from.
             again = f"could not be set up, and everything else works. To try it again, run {paths.command_name()} setup. The reason"
+            menu = {True: again.replace(" setup. ", " setup --side-menu. "), None: again,
+                    False: f"could not be removed, and everything else works. To try it again, run {paths.command_name()} setup --no-side-menu. The reason"}
             attempt(control.install, f"The control service, which the tray icon and the side menu use, {again}")
             attempt(lambda: tray.install(self.choices.tray), f"The tray icon {again}")
+            attempt(self._side_menu, f"The side menu {menu[self.choices.side_menu]}")
             attempt(program.finish)
             attempt(_remove_old_tools)
             attempt(self._remove_prototype)
@@ -1213,6 +1239,14 @@ class _Run:
         elif not self.services and self.settings.system_services:
             self.note(f"The system services are not installed. Run {paths.command_name()} setup to add them.")
         return Result(self.settings, self.pc.name if self.pc else self.system_name, self.settings.link, tuple(self.missing), tuple(self.notes))
+
+    def _side_menu(self) -> None:
+        from . import sidemenu
+        if self.choices.side_menu is False:         # also when it is off: a switch file of ours can be left that could not be deleted
+            if left := sidemenu.remove(self.note):
+                raise SetupError("; ".join(left))
+        elif text := sidemenu.install(self.choices.side_menu):
+            self.note(text)
 
     def _remove_services(self) -> None:
         """Last of all: it waits for a password, and only with another one could it be taken back."""
@@ -1338,6 +1372,17 @@ def _has_data() -> bool:
     return any(os.path.lexists(p) for p in (paths.influxdb_data_dir(), paths.grafana_data_dir()))
 
 
+def _recorded(c: Choices) -> bool:
+    """Whether a database is on this PC, also one that only the chosen folder has: this home folder may be new."""
+    folder = c.data_folder or _Before.read().get("choices", {}).get("data_folder")
+    try:
+        return os.path.lexists(paths.influxdb_data_dir()) or bool(folder) and any(_database_in(Path(folder)).iterdir())
+    except FileNotFoundError:
+        return False
+    except OSError:                                 # nobody can look at it now
+        return True
+
+
 def _mode(c: Choices, was: Settings | None) -> str:
     """Where the servers are: what is chosen, else as it is, else as a prototype had them."""
     return c.mode or (EXISTING if c.influx_url or c.grafana_url else was.mode if was else EXISTING if collector.prototype() else LOCAL)
@@ -1347,7 +1392,7 @@ def deletes_older(c: Choices, was: Settings | None) -> str:
     """What these choices delete of the history on this PC, in words: to be said before run(). '' when nothing is lost: nothing was recorded
     here, or it is known that the database keeps no more days now. was: the settings of the install."""
     known = was.days if was and was.mode == LOCAL and c.database in ("", was.database) else None
-    if not c.days or _mode(c, was) != LOCAL or known and known <= c.days or not os.path.lexists(paths.influxdb_data_dir()):
+    if not c.days or _mode(c, was) != LOCAL or known and known <= c.days or not _recorded(c):
         return ""
     return f"What is older than {c.days} day{'' if c.days == 1 else 's'} is deleted from this PC for good, soon after setup."
 
@@ -1481,11 +1526,26 @@ def _last_value(reader: identity.Reader, major: int, host: str) -> float | None:
     return at.timestamp() if at else None
 
 
+def _check_folder(folder: Path) -> None:
+    """Whether the local database can be kept in it."""
+    if not folder.is_absolute() or not folder.is_dir():
+        raise SetupError(f"The folder for the data, {folder}, is not there. Give the full path of one that is.")
+    if _BAD_IN_A_PATH.search(str(folder)):
+        raise SetupError(f"The folder {str(folder)!r} has a character in its name that InfluxDB cannot use here.")
+    if shutil.disk_usage(folder).free < ROOM:
+        raise SetupError(f"Not enough free space in {folder}: {_size(ROOM)} are needed to begin with.")
+
+
+def _database_in(folder: Path) -> Path:
+    return folder / "ltfa-influxdb"
+
+
 def _link_data(folder: Path) -> None:
     """Keep the local database in this folder, through a link. Recorded data is never moved."""
-    link, target = paths.influxdb_data_dir(), folder / "ltfa-influxdb"
+    link, target = paths.influxdb_data_dir(), _database_in(folder)
     if link.exists() and link.resolve() == target.resolve():
         return
+    _unlink_data()                                  # of a run that was cut off, when nothing was recorded there
     if link.is_symlink() or (link.is_dir() and any(link.iterdir())):
         raise SetupError(f"The database is in {link.resolve()} already, and setup does not move it. Leave --data-folder out.")
     target.mkdir(mode=0o700, exist_ok=True)
@@ -1596,6 +1656,16 @@ def _installed_settings() -> Settings:
     return settings
 
 
+def cut_off() -> bool:
+    """Whether a setup did not get to its end, and is not one that works now."""
+    return _note_file().exists() and not busy() and _note_file().exists()
+
+
+def unfinished() -> dict:
+    """What was chosen for a setup that was cut off, by the names in UNSAVED: the next one goes on with it, see _go_on_as_chosen."""
+    return dict(_Before.read().get("choices", {})) if cut_off() else {}
+
+
 def pause() -> None:
     """Stop the collection, and the servers on this PC, until resume(), also after a restart. The system services then idle."""
     _not_as_root()
@@ -1626,15 +1696,15 @@ def status() -> dict:
     if settings is None:
         return {"state": "not installed", "problems": [_not_installed()]}
     secrets, pc, paused, state = store.load_secrets(), store.load_pc(), collector.paused(), collector.state()
-    problems = []
-    if _note_file().exists():
+    problems, at_work = [], busy()
+    if cut_off():
         problems.append(f"The last setup was cut off. Run {paths.command_name()} setup to finish it.")
     if not paused and state != "active":
         problems.append("The collector is not running. To see why: journalctl --user -u ltfa-telegraf")
     version = rootpart.installed_version()
     services = {"version": version, "states": rootpart.service_states() if version else {}}
-    age, influx_error, grafana_error = None, "", ""
-    if not (paused and settings.mode == LOCAL):
+    age, influx_error, grafana_error = None, "" if settings.influx_url else "not set up yet", ""
+    if settings.influx_url and not (paused and settings.mode == LOCAL):
         try:
             Influx(settings.influx_url, major=settings.influx_major, timeout=10)._send("GET", "/ping", {})
             reader = _reader(settings, secrets)
@@ -1655,6 +1725,8 @@ def status() -> dict:
                 grafana_error = str(error)
                 problems.append(grafana_error)
     missing = [] if paused else collector.missing(version is not None)
+    if at_work:                                     # what it has stopped meanwhile is no problem of its own
+        problems = [RUNNING]
     return {"state": "paused" if paused else "problem" if problems else "working", "problems": problems,
             "version": program.current() or settings.version,
             "mode": settings.mode, "pc": pc.name if pc else "", "collector": state, "system_services": services,
@@ -1668,7 +1740,7 @@ def uninstall(remove_data: bool = False, report: Report = lambda step: None) -> 
     Remove LTFA, also when parts of it are gone. Recorded data stays unless remove_data, and then only what is on this PC goes:
     nothing is deleted on other servers. Returns notes; raises SetupError, at the end, with what could not be removed.
     """
-    from . import control, tray
+    from . import control, sidemenu, tray
     _not_as_root(" Nothing was deleted.")
     with _locked():
         problems: list[str] = []
@@ -1697,8 +1769,9 @@ def uninstall(remove_data: bool = False, report: Report = lambda step: None) -> 
             problems.extend(found)
             _tell(report, Step(name, title, "failed" if found else "done", "; ".join(found)))
 
-        # The tray first: it calls the control service, and the desktop starts that one for every call.
-        step("tray", "Tray icon and control service", lambda: tray.remove() + control.remove())
+        # The first two call the control service, and the desktop starts that one for every call.
+        port: list[str] = []                                # what there is to know about Steam's debugging port
+        step("tray", "Side menu, tray icon and control service", lambda: sidemenu.remove(port.append) + tray.remove() + control.remove())
         step("collector", "Collector", collector.remove)
         root_there = rootpart.installed_version() is not None or Path(paths.ROOT_DIR).exists() or any(
             Path(paths.SYSTEM_UNITS_DIR / f"{name}.service").exists() for name in rootpart.SERVICES)
@@ -1715,8 +1788,8 @@ def uninstall(remove_data: bool = False, report: Report = lambda step: None) -> 
         step("files", "Settings and programs", lambda: _remove_files(remove_data, keep_program=bool(problems)))
         if problems:
             raise SetupError(" ".join(["Could not remove everything: " + "; ".join(problems) + f". Run {paths.command_name()} uninstall again for the rest.",
-                                       *elsewhere]))
-        notes = elsewhere
+                                       *elsewhere, *port]))
+        notes = elsewhere + port
         if not remove_data and (has_data or results):
             what = "What was recorded" if has_data else "What you have measured and exported"
             notes.append(f"{what} stays in {places}. To delete it too: {paths.command_name()} uninstall --remove-data, after another setup, "

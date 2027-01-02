@@ -6,19 +6,23 @@
                                                         or in Desktop Mode, and then switch to Game Mode: it waits for 15 minutes.
                                                         What it found is then shown by: journalctl --user -u ltfa-live -o cat
 
-It puts an entry with a heartbeat line into the "..." menu, by sidemenu.py and sidemenu.js as they are here. Its panel says what to press, and each
-answer of Steam is written down with the kind of event that came, so that a press with A is told from a click. Then it opens a window of GTK 3
-twice while a game runs, and asks what was to be seen. That decides whether the settings window can be used in Game Mode.
+First it says what the check of Steam's port sees, and why when it says no. Then it puts an entry with a heartbeat line into the "..." menu, by
+sidemenu.py and sidemenu.js as they are here. Its panel says what to press, and each answer of Steam is written down with the kind of event that
+came, so that a press with A is told from a click. Then it opens a window of GTK 3 twice while a game runs, and asks what was to be seen. That
+decides whether the settings window can be used in Game Mode. To tell the person with the controller before it begins: "Press the ... button and go
+down to the heartbeat line. The page there says what to do."
 
 It works without an install of LTFA, calls none of its services, writes no file, and does not touch Steam's switch file: without the port it only says
 so. At the end, also after Ctrl+C, it takes its entry and its window away and looks whether they are gone. What it prints holds no name of this
-PC or its account; names of games are not read.
+PC or its account; names of games are not read. The block "For the report" at its end has everything that is worth passing on.
 """
 import argparse
+import contextlib
 import ctypes
 import ctypes.util
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -32,11 +36,20 @@ from ltfa import paths, sidemenu
 from ltfa.sidemenu import Broken
 
 STEP = 180              # seconds for one step
+PRESS = 60              # the same for one press with the controller, which may not get there at all
 WINDOW = 25             # seconds that the window stays when nobody closes it
 
 
+def clean(text: str) -> str:
+    """Without the home folder and the name of the account. Steam's container can show a path that begins with that name."""
+    import pwd
+    for folder in {os.path.realpath(paths.home()), str(paths.home())}:
+        text = text.replace(folder, "~")
+    return re.sub(rf"(?<![\w.-]){re.escape(pwd.getpwuid(os.getuid()).pw_name)}(?![\w.-])", "<account>", text)
+
+
 def say(text: str) -> None:
-    print(f"{time.strftime('%H:%M:%S')}  {text.replace(str(paths.home()), '~')}", flush=True)
+    print(f"{time.strftime('%H:%M:%S')}  {clean(text)}", flush=True)
 
 
 # ---------------------------------------------------------------------- the window, in a process of its own
@@ -83,8 +96,7 @@ def window(as_game: bool) -> int:
     top = Gtk.Window(title="LTFA test", default_width=900, default_height=520, window_position=Gtk.WindowPosition.CENTER)
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, margin=32)
     top.add(box)
-    box.add(Gtk.Label(label="This is a window of LTFA.\nWith the controller: go from button to button, press A on one of them.\nB or the last button closes it. "
-                      f"It closes by itself after {WINDOW} seconds."))
+    box.add(Gtk.Label(label=f"LTFA test window\nTry the controller: go to a button and press A.\nThis closes by itself after {WINDOW} seconds."))
     for name in ("one", "two", "close"):
         button = Gtk.Button(label=name)
         button.connect("clicked", lambda _, name=name: (seen["pressed"].append(name), name == "close" and Gtk.main_quit()))
@@ -142,19 +154,20 @@ class Steam(sidemenu.Steam):
 
 class Live:
     """Each step: its name, what the panel says, its buttons, and what has to come: 'open', 'close', or 'press' of a button."""
+    SEEN = {"yes-moved": "Yes, and the controller worked", "yes": "Yes, but not the controller", "no": "No"}
     STEPS = (
         ("open", "", {}, ("open", "")),
-        ("A", "1. With the controller: go right into this page, then down to the SECOND button, and press A.", {"first": "Not this one", "second": "This one: press A"}, ("press", "second")),
-        ("B", "2. Press B. Something is unfolded, so the menu has to stay open.", {"first": "An unfolded part"}, ("press", "back")),
-        ("leave", "3. Go to another tab of the menu, for instance the gear.", {}, ("close", "")),
+        ("A", "1. Go right, then down to \"Press me\". Press A. If you cannot get there, wait a minute.", {"first": "Not me", "second": "Press me"}, ("press", "second")),
+        ("B", "2. Press B. This menu should stay open.", {"first": "Stay here and press B"}, ("press", "back")),
+        ("leave", "3. Go to another tab, then come back here.", {}, ("close", "")),
         ("return", "", {}, ("open", "")),
-        ("game", "4. Start a game now, or go on with one that runs. In the game open this menu again, come to this page, and press the button.", {"game": "A game is running"}, ("press", "game")),
-        ("window", "5. Press the button, then press ... or B so that the menu closes, and look for 20 seconds whether a window comes over the game. Then come back to this page.",
+        ("game", "4. Start a game. In the game, open this page again and press the button.", {"game": "I am in the game"}, ("press", "game")),
+        ("window", "5. Press the button and close this menu. Does a window come? Try the controller in it, then come back here.",
          {"open": "Open the window"}, ("press", "open")),
-        ("window seen", "6. Did a window of LTFA come over the game?", {"yes-moved": "Yes, and the controller worked in it", "yes": "Yes, but the controller did nothing in it", "no": "No"}, None),
-        ("second", "7. The same again with another kind of window. Press the button, close the menu, look, and come back.", {"open": "Open the second window"}, ("press", "open")),
-        ("second seen", "8. And this time?", {"yes-moved": "Yes, and the controller worked in it", "yes": "Yes, but the controller did nothing in it", "no": "No"}, None),
-        ("thanks", "That was all. The entry goes away by itself now.", {}, None),
+        ("window seen", "6. Did the window come?", SEEN, None),
+        ("second", "7. Once more, with another kind of window.", {"open": "Open the window"}, ("press", "open")),
+        ("second seen", "8. Did it come this time?", SEEN, None),
+        ("thanks", "Done, thank you! This page goes away by itself.", {}, None),
     )
 
     def __init__(self, GLib, port: int, step: int):
@@ -184,9 +197,9 @@ class Live:
         self.at += 1
         if self.timer:
             self.GLib.source_remove(self.timer)
-        self.timer = self.GLib.timeout_add_seconds(self.limit, self.late)
-        if self.STEPS[self.at][0] == "thanks":
-            self.GLib.timeout_add_seconds(min(8, self.limit), self.end, "")
+        name = self.STEPS[self.at][0]
+        self.timer = self.GLib.timeout_add_seconds(8, self.end, "") if name == "thanks" else \
+            self.GLib.timeout_add_seconds(min(self.limit, PRESS) if name in ("A", "B") else self.limit, self.late)
         self.show()
 
     def late(self) -> bool:
@@ -202,10 +215,10 @@ class Live:
 
     def show(self) -> None:
         name, text, buttons, _ = self.STEPS[self.at]
-        listed = [{"place": "about", "text": text}] + [{"id": id_, "place": f"{name}-{id_}", "text": label, "off": False, "in": False} for id_, label in buttons.items()]
-        listed += [{"id": "skip", "place": "skip", "text": "This does not work: go on", "off": False, "in": False}] if text and name != "thanks" else []
-        self.steam.show({"head": "LTFA: a test of this menu", "values": [["now", time.strftime("%H:%M:%S")]], "notes": [], "lines": [], "buttons": listed,
-                         "back": name == "B", "foot": "The time above has to go on every 2 seconds."}, lambda seen: None)
+        listed = [{"id": id_, "place": f"{name}-{id_}", "text": label, "off": False, "in": False} for id_, label in buttons.items()]
+        listed += [{"id": "skip", "place": "skip", "text": "That does not work", "off": False, "in": False}] if text and name != "thanks" else []
+        self.steam.show({"head": text or "LTFA test", "values": [["now", time.strftime("%H:%M:%S")]], "notes": [], "lines": [], "buttons": listed,
+                         "back": name == "B", "foot": "The clock above has to run."}, lambda seen: None)
 
     def tick(self) -> bool:
         if 0 <= self.at:
@@ -223,6 +236,8 @@ class Live:
             self.note({"open": "our page is on the screen", "close": "our page left the screen"}.get(what, f"'{name}' by {by}"))
             if name == "open":
                 self.open_window(step)
+        elif (step, what) == ("B", "close"):
+            self.note("NO: the menu closed")
         else:
             if what == "press" or step in ("A", "B"):
                 say(f"  ({what} {name}{f' by {by}' if what == 'press' else ''}, which is not what this step waits for)")
@@ -251,6 +266,8 @@ class Live:
             say(f"It ends: {why}")
         if self.child and self.child.poll() is None:
             self.child.terminate()
+        self.found["controller"] = ("Steam's component was NOT FOUND or did not take our buttons: a controller cannot reach them" if self.steam.without_controller()
+                                    else "Steam's component has our buttons" if self.steam.looked.get("state") == "in" else "not known")
         self.at = -1
         self.steam.stop(self.loop.quit)
         return False
@@ -271,6 +288,50 @@ def entries(port: int) -> list[str]:
                     return list(map(str, message["result"]["result"]["value"]))
     finally:
         connection.close()
+
+
+def address(written: str) -> str:
+    """Where a listener listens, without the address when it is one of this PC's network."""
+    own, every = sidemenu.FOR_BOTH[2], sidemenu.FOR_BOTH[:2]
+    return {sidemenu.LOCAL: "127.0.0.1", sidemenu.ALL: "every address", own: "127.0.0.1, by IPv6", every[0]: "every address, by IPv6", every[1]: "every address, by IPv6",
+            sidemenu._written(bytes(15) + b"\1"): "::1"}.get(written, "another address")
+
+
+def port_check(port: int) -> dict[str, str]:
+    """What owner() decides by, and why it says no. For the report."""
+    found, numbers = {}, []
+    for table in ("tcp", "tcp6"):
+        try:
+            there = [(s[0].split(":")[0], s[3], s[4]) for s in sidemenu._sockets(table) if s[2] == sidemenu.LISTENS and s[0].endswith(f":{port:04X}")]
+        except OSError as error:
+            found[f"port, {table}"] = f"cannot be read: {type(error).__name__}"
+            continue
+        found[f"port, {table}"] = "; ".join(f"{address(a)}, {'this account' if account == os.getuid() else 'ANOTHER ACCOUNT'}" for a, account, _ in there) or "nobody listens"
+        if table == "tcp":
+            numbers = [number for _, _, number in there]
+    folders = [os.path.realpath(folder) for folder in (sidemenu._steam_folder(), paths.home() / ".local/share/Steam")]
+    count = 0
+    for p in Path("/proc").iterdir():
+        try:
+            if not p.name.isdecimal() or not (p / "comm").read_text().startswith("steamwebhelper") or b"--type=" in (p / "cmdline").read_bytes():
+                continue
+            count += 1
+            what = [f"called {(p / 'comm').read_text().strip()}", "this account" if p.stat().st_uid == os.getuid() else "ANOTHER ACCOUNT"]
+            try:
+                program = os.readlink(p / "exe")
+                what.append(f"program {program}, {'in' if program.startswith(tuple(f'{f}/' for f in folders)) else 'NOT IN'} Steam's folder")
+                what.append("the same file as there" if any(os.path.samefile(p / "exe", file) for f in folders for file in Path(f).glob("ubuntu12_*/steamwebhelper")) else "NOT A FILE THERE")
+            except OSError as error:
+                what.append(f"program CANNOT BE READ: {type(error).__name__}")
+            try:
+                os.listdir(p / "fd")
+                what.append("has the port" if numbers and all(sidemenu._has(p, n) for n in numbers) else "DOES NOT HAVE THE PORT")
+            except OSError as error:
+                what.append(f"open files CANNOT BE LISTED: {type(error).__name__}")
+            found[f"Steam's process {count}"] = "; ".join(what)
+        except OSError:                             # it has ended
+            continue
+    return found if count else found | {"Steam's process": "NO PROCESS steamwebhelper"}
 
 
 def main() -> int:
@@ -294,19 +355,18 @@ def main() -> int:
     who, process = sidemenu.owner(options.port)
     say(f"Steam's folder: {'there' if sidemenu._steam_folder().is_dir() else 'NOT FOUND'}; its switch file: {'there' if sidemenu._switch().exists() else 'missing'}; "
         f"Decky Loader: {'installed' if sidemenu._has_decky() else 'not installed'}; Steam's process by steam.pid: {'found' if sidemenu._steam_runs() else 'not found'}")
-    say(f"Port {options.port} belongs to: {who}")
-    for p in Path("/proc").iterdir():           # what owner() decides by, also when it says no
-        try:
-            if p.name.isdecimal() and (p / "comm").read_text().startswith("steamwebhelper") and b"--type=" not in (p / "cmdline").read_bytes():
-                say(f"  a main process steamwebhelper, program: {os.readlink(p / 'exe')}, its files can be listed: {bool(os.listdir(p / 'fd'))}")
-        except OSError as error:
-            say(f"  a process could not be looked at: {type(error).__name__}")
+    port = {"port belongs to": who} | port_check(options.port)
+    for name, text in port.items():
+        say(f"  {name}: {text}")
     if who != "steam":
         say("So nothing was sent to it. If Steam runs and its switch file is missing, turn the side menu on in LTFA's setup. "
             "Or create the empty file ~/.steam/steam/.cef-enable-remote-debugging yourself, restart Steam, and delete it after this test.")
         return 1
     try:
-        say(f"Steam's pages: {', '.join(sorted(p['title'][:40] for p in sidemenu.pages(options.port)))}")
+        say(f"Steam's pages: {', '.join(sorted(p['title'][:40] if re.fullmatch(r'[A-Za-z]+(_uid[0-9]+)?', p['title']) else 'another' for p in sidemenu.pages(options.port)))}")
+        with contextlib.closing(sidemenu.WebSocket(options.port, sidemenu._shared_page(options.port))) as connection:
+            port["other end of our connection"] = "Steam's" if sidemenu._speaks_to(connection.socket, process) else "NOT KNOWN AS STEAM'S"
+        say(f"  other end of our connection: {port['other end of our connection']}")
         before = entries(options.port)
         say(f"The menu's entries before: {' '.join(before) or 'no menu yet'}")
     except (Broken, LookupError, TypeError) as error:
@@ -322,8 +382,10 @@ def main() -> int:
     except (Broken, LookupError, TypeError) as error:
         say(f"The menu could not be looked at afterwards: {error}")
     say("Look once more: does the menu work as before, with Decky's entry if it is installed?")
-    print("\nFor the report:\n" + "\n".join(f"  {name}: {text}" for name, text in [*live.found.items(), *((f"{step}, what reached it", text) for step, text in live.windows.items())]), flush=True)
-    return 0 if len(live.found) == len(live.STEPS) - 1 and not any("SKIPPED" in t or "nothing came" in t for t in live.found.values()) else 1
+    lines = port | live.found | {f"{step}, what reached it": text for step, text in live.windows.items()}
+    print("\nFor the report:\n" + "\n".join(f"  {name}: {clean(text)}" for name, text in lines.items()), flush=True)
+    steps = [live.found.get(name, "nothing came") for name, *_ in live.STEPS[:-1]]
+    return 1 if live.steam.without_controller() or any(bad in text for text in steps for bad in ("SKIPPED", "nothing came", "NO: ")) else 0
 
 
 if __name__ == "__main__":

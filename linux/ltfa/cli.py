@@ -9,9 +9,10 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 
-from . import benchmark, control, dashboards, export, paths, pcidentity, program, setup
+from . import benchmark, control, dashboards, export, paths, pcidentity, program, setup, sidemenu
 from . import settings as store
 from .settings import EXISTING, LOCAL, Login
 
@@ -71,6 +72,8 @@ def _parser() -> argparse.ArgumentParser:
     this.add_argument("--system-services", action=argparse.BooleanOptionalAction, default=None,
                       help="the services for frame rates, CPU power, motherboard sensors and drive health, which need your password")
     this.add_argument("--tray", action=argparse.BooleanOptionalAction, default=None, help="show the tray icon when the desktop starts")
+    this.add_argument("--side-menu", action=argparse.BooleanOptionalAction, default=None,
+                      help="an entry in Steam's quick access menu (...) in Game Mode; it uses Steam's debugging port, and setup says what that means")
     this.add_argument("--package", type=Path, metavar="FILE", help="the downloaded package, with its .sha256 beside it")
     s.add_argument("--yes", action="store_true", help="ask nothing: stop where an answer is needed")
     st = command("status", "Show whether everything works, and what is not measured.", "status")
@@ -257,7 +260,7 @@ def _choices(o: argparse.Namespace, asks: bool) -> setup.Choices:
         mode=mode, lan=share, days=o.days, data_folder=o.data_folder, influx_url=url, database=o.database, org=o.org, grafana_url=grafana_url,
         dashboards=None if o.dashboards is None else tuple(k for k in o.dashboards.split(",") if k), pc_name=o.pc_name,
         continue_pc="" if o.continue_pc == "?" else o.continue_pc, another_pc=o.continue_pc == "?", system_services=o.system_services,
-        package=o.package, tray=o.tray, **got)
+        package=o.package, tray=o.tray, side_menu=o.side_menu, **got)
 
 
 # ---------------------------------------------------------------------- the commands
@@ -267,6 +270,10 @@ def _setup(o: argparse.Namespace) -> int:
     choices = _choices(o, asks)
     if asks and (lost := setup.deletes_older(choices, store.load_settings())) and not _yes(f"{lost} Go on", False):
         raise pcidentity.Cancelled("Nothing was changed.")
+    if choices.side_menu and not sidemenu.is_on():
+        _say(sidemenu.warning())
+        if asks and not _yes("Turn the side menu on", False):
+            choices = replace(choices, side_menu=False)     # None would be what was chosen for a setup that was cut off
     _say(f"LTFA {program.version()} (beta)")
     code, ltfa = _result(setup.run(choices, _Progress(), ask=_which_pc if asks else None)), paths.command_name()
     _say(f"\nLater, in a terminal: {ltfa} status shows how it is doing, and {ltfa} --help what else there is.")

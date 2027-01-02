@@ -160,6 +160,15 @@ BeforeAll {
         $files = @($y | Where-Object { $_.Path -match '\.with\.name$' -and $_.Value -ceq 'release-files' -and $_.Path -like 'jobs.prepare.*' } | ForEach-Object { Get-Value $y ($_.Path -replace '\.with\.name$', '.if') })
         Compare-Design $p 'when prepare hands over the release files' $files "steps.prepare.outputs.action != 'skip' && steps.prepare.outputs.msi != 'sign'"
         Compare-Design $p 'the list of the published files' @($y | Where-Object { $_.Path -match '^jobs\.publish\..*\.env\.FILES$' } | ForEach-Object Value) '${{ needs.prepare.outputs.msi == ''sign'' && needs.msi.outputs.files-sha256 || needs.prepare.outputs.files-sha256 }}'
+        # The Linux package needs no signature: prepare hands it over whenever it made one, and it is published as that list says.
+        # A version that has one is not published without it (Publish-Release.ps1).
+        $made = "steps.prepare.outputs.action != 'skip' && steps.prepare.outputs.linux-sha256 != ''"
+        foreach ($j in @('prepare', $made, 'handoff/linux'), @('publish', "needs.prepare.outputs.linux-sha256 != ''", 'in/linux')) {
+            $step = @($y | Where-Object { $_.Path -match '\.with\.name$' -and $_.Value -ceq 'linux-files' -and $_.Path -like "jobs.$($j[0]).*" } | ForEach-Object { $_.Path -replace '\.with\.name$' })
+            Compare-Design $p "the Linux package in $($j[0])" @(foreach ($s in $step) { Get-Value $y "$s.if"; Get-Value $y "$s.with.path" }) $j[1, 2]
+        }
+        Compare-Design $p 'the list of the Linux package' @($y | Where-Object { $_.Path -match '^jobs\.publish\..*\.env\.LINUX$' } | ForEach-Object Value) '${{ needs.prepare.outputs.linux-sha256 }}'
+        if ($run.Count -ne 1 -or -not $run[0].Contains("if (`$env:LINUX) { `$o.LinuxDir = 'in\linux'; `$o.LinuxSha256 = `$env:LINUX }")) { $p.Add('the publish job does not publish exactly the prepared Linux package') }
         if ("$(Get-Value $y 'jobs.prepare.if')" -cnotmatch "github\.event_name == 'workflow_dispatch' && github\.ref == 'refs/heads/master'") { $p.Add('it can be started from another branch') }
         $p.ToArray()
     }
@@ -256,6 +265,9 @@ Describe 'The Release workflow signs and publishes only what it should' {
         @{ Name = 'publishing what was built before the signing'; From = "needs.prepare.outputs.msi == 'sign' && needs.msi.outputs.files-sha256 || needs.prepare.outputs.files-sha256"; To = 'needs.prepare.outputs.files-sha256' }
         @{ Name = 'an identity for the prepare job'; From = "    permissions:`n      contents: write          # only"; To = "    permissions:`n      id-token: write`n      contents: write          # only" }
         @{ Name = 'publishing without handing over the package'; From = "if (`$env:MSI -ne 'none') { "; To = "if (`$false) { " }
+        @{ Name = 'a Linux package nobody hands over'; From = "          name: linux-files`n          path: handoff/linux"; To = "          name: linux-files`n          path: dist" }
+        @{ Name = 'publishing without the Linux package'; From = "if (`$env:LINUX) { "; To = "if (`$false) { " }
+        @{ Name = 'a Linux package with a list of its own'; From = 'LINUX: ${{ needs.prepare.outputs.linux-sha256 }}'; To = 'LINUX: ${{ github.sha }}' }
         @{ Name = 'the signing environment on another job'; From = "    name: Publish`n"; To = "    name: Publish`n    environment: release-signing`n" }
         @{ Name = 'a start by hand from any branch'; From = "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master')"; To = "github.event_name == 'workflow_dispatch'" }
         @{ Name = 'a pull request trigger'; From = "on:`n  push:"; To = "on:`n  pull_request:`n  push:" }
@@ -265,6 +277,10 @@ Describe 'The Release workflow signs and publishes only what it should' {
         @(Get-ReleaseWorkflowProblem $changed).Count | Should -BeGreaterThan 0
     }
     It 'attests the package with the other files' { $script:Text['release'] | Should -Match "(?s)subject-path: \|.*dist/wintelefluxana-\*\.msi.*README quick start" }
+    It 'attests the Linux package and its SBOM too' {
+        $script:Text['release'] | Should -Match "(?s)subject-path: \|.*dist/wintelefluxana-linux-x64\.tar\.gz.*README quick start"
+        'dist/wintelefluxana-linux-x64.sbom.cdx.json' | Should -BeLike 'dist/wintelefluxana-*.sbom.cdx.json'; $script:Text['release'] | Should -Match '(?m)^\s+dist/wintelefluxana-\*\.sbom\.cdx\.json$'
+    }
     It 'uploads the hidden files a release has, for the package' {
         foreach ($n in 'release', 'signing-pilot') { $script:Text[$n] | Should -Match 'path: handoff/payload\n\s+include-hidden-files: true' }
     }
@@ -584,7 +600,7 @@ function global:Get-AuthenticodeSignature {
         Get-HandoffProblem -Path "$w\done\verified" -ListSha256 (Get-Output 'msi-sha256') | Should -BeNullOrEmpty
         Get-HandoffProblem -Path "$w\done\release" -ListSha256 (Get-Output 'files-sha256') | Should -BeNullOrEmpty
         $names = @(Get-ChildItem "$w\done\release\files", "$w\done\verified\files" -File | ForEach-Object Name | Sort-Object)
-        $names | Should -Be @(@(Get-ReleaseAssetName $v) + "wintelefluxana-$v.notes.md" | Sort-Object)
+        $names | Should -Be @(@(Get-ReleaseAssetName $v | Where-Object { $_ -notin @(Get-ReleaseLinuxName $v) }) + "wintelefluxana-$v.notes.md" | Sort-Object) -Because 'the prepare job hands over the Linux package'
     }
     It 'the ZIP and the package both have the signed <kind>, with every licence, as a package the installer takes as signed' -ForEach @(@{ kind = 'app'; exe = 'wintelefluxana.exe' }, @{ kind = 'collector'; exe = 'Wtf.Collector.exe' }) {
         foreach ($at in "$w\zip\wintelefluxana", "$w\installed") {

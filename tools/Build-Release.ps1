@@ -265,6 +265,19 @@ gh attestation verify .\$name.msi --repo Berman510/wintelefluxana   # built by t
 
 
 "@ }
+$linuxNotes = if (Test-ReleaseHasLinux $Version) { $package = @(Get-ReleaseLinuxName $Version)[0]; @"
+### Linux (beta)
+
+LTFA is the edition for gaming PCs with SteamOS and AMD graphics: download **$package** and ``$package.sha256``, then follow
+the [Linux guide](https://github.com/Berman510/wintelefluxana/blob/v$Version/docs/linux.md). To check the download:
+
+``````bash
+sha256sum -c $package.sha256
+gh attestation verify $package --repo Berman510/wintelefluxana   # built by this repository's release workflow
+``````
+
+
+"@ }
 # Written notes of this version, if it has any: docs/release-notes-<version>.md.
 $written = Get-ReleaseNoteText -Repo $repo -Version $Version
 if ($written) { $written += "`n`n" }
@@ -284,7 +297,7 @@ Or download **wintelefluxana.zip** (or the identical **$name.zip**), check it, t
 gh attestation verify .\wintelefluxana.zip --repo Berman510/wintelefluxana   # built by this repository's release workflow
 ``````
 
-${written}### $(if ($written) { 'All commits' } else { 'Changes' })$(if ($PreviousTag) { " since $PreviousTag" })
+${linuxNotes}${written}### $(if ($written) { 'All commits' } else { 'Changes' })$(if ($PreviousTag) { " since $PreviousTag" })
 
 $($log -join "`n")
 

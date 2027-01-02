@@ -17,6 +17,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import quote
 
@@ -183,12 +184,17 @@ class Names(unittest.TestCase):
                     self.assertIsNone(check.find(got))
                     self.assertFalse(export._patterns(name) & {""})
         for name, texts in {
-                "joerg": ("JÖRG.exe", "Jörgs Spiel", "J\\u00f6rg", "JO\u0308RG", "j_rg", "Jorg"), "jorg": ("Joerg.exe", "j_rg"), "joergs-pc": (
-                    "Jörgs PC Tool.exe", "J%C3%B6rgs PC", "other[presentmon_j_rgs_pc_tool_exe]", "JorgsPC"),
+                "joerg": ("JÖRG.exe", "Jörgs Spiel", "J\\u00f6rg", "JO\u0308RG", "j_rg", "Jorg", "JÃ¶rgs Game.exe", "J%F6rgs Game.exe", "JÃ–RG"), "jorg": ("Joerg.exe", "j_rg"), "joergs-pc": (
+                    "Jörgs PC Tool.exe", "J%C3%B6rgs PC", "other[presentmon_j_rgs_pc_tool_exe]", "JorgsPC", "J%F6rgs PC", "J%f6rgsPC", "JÃ¶rgs PC.exe"),
                 "mueller": ("Müller Save.exe", "m_ller_save", "MÜLLERS", "Muller"), "k.weiss": ("K. Weiß.exe", "k_wei_tool", "kweiß"),
                 "haakon": ("Håkon.exe", "h_kon", "Hakon"), "soeren": ("Søren.exe", "Sören.exe", "s_ren"), "juergen": ("Jürgen Launcher.exe", "j_rgen_launcher"),
                 "djokovic": ("Đoković", "okovic_game"), "aegir": ("Ægir.exe",), "bjorn": ("bj_rn_exe",), "andre": ("andr_exe", "ANDRÉ"), "jose-perez": ("jos_p_rez",),
                 "oezil": ("zil_exe", "ÖZIL"), "j-rgs-pc": ("Jörgs PC.exe", "jörgspc"), "jrgs-pc": ("Jörgs PC.exe",),
+                # A short name ends at an s, or where a capital letter begins the next word.
+                "tim": ("Tims Game.exe", "TIMS", "tim's", "TimLauncher.exe", "TimsLauncher.exe", "MyTim.exe", "TIMLauncher", "myTIM", "getTim%C3%84nderung", "Tim\\u00c4rger"),
+                "jo": ("Jos Game.exe", "JoLauncher"), "zoë": ("Zoës Game.exe", "Zoes Game.exe", "ZoeLauncher", "ZoëLauncher", "Zo%C3%ABLauncher"),
+                # Escaped as Latin-1, or UTF-8 that was read as Latin-1 or as Windows-1252.
+                "goekce": ("GÃ¶kÃ§e", "G%F6k%E7e"), "sperling": ("%8Aperling",), "uenal": ("Ãœnal Tool",),
                 # Writing without spaces between words: the name ends where nothing shows it.
                 "太郎": ("太郎のゲーム.exe", "新太郎"), "李明": ("李明的游戏.exe",), "王小明": ("王小明的存档.exe",), "민수": ("민수의 게임.exe",), "さくら": ("さくらのPC",)}.items():
             check = checks(name)
@@ -199,13 +205,15 @@ class Names(unittest.TestCase):
         self.assertEqual(checks("joergs-pc").clean("Jörgs PC Tool.exe"), "<removed> Tool.exe")
         self.assertEqual(checks("living-room-pc", "room-pc").clean("My Living Room PC Tool.exe"), "My <removed> Tool.exe")
         self.assertEqual(checks("Jörg").clean("a Jo\u0308rg, J%C3%B6rg"), "a <removed>, <removed>")
+        self.assertEqual([checks("tim").clean(t) for t in ("TimLauncher.exe", "Tims Game.exe")], ["<removed>Launcher.exe", "<removed> Game.exe"])
 
     def test_what_is_another_word_stays(self):
-        for name, texts in {"tim": ("time", "Optimum", "tim2"), "a": ("Half-Life", "cat"), "": ("x",), "-": ("a-b",), "ö": ("_", "Cor"), "7": ("7", "gpu[7]"), "127": ("127",),
+        for name, texts in {"tim": ("time", "Optimum", "tim2", "Time.exe", "TIMER", "TimesNow", "RealTime", "OPTIMUM", "timss", "AnTimal"),
+                            "ed": ("Edge", "Used", "editor"), "a": ("Half-Life", "cat", "ATool", "as"), "": ("x",), "-": ("a-b",), "ö": ("_", "Cor"), "7": ("7", "gpu[7]"), "127": ("127",),
                             "1401": ("11401", "1.40.1", "x1401"), "ab-c": ("abcd", "xab c"), "anna": ("an na", "Hanan", "Plan Ahead"),
                             # What is only a guess counts on its own, and with most of the name there.
                             "brauer": ("Library.exe",), "queen": ("frequency",), "claas": ("Class",), "samuel": ("Sam Launcher",), "manuel": ("Human Life",),
-                            "watts": ("watt", "GPU Power"), "daniel": ("d_l", "Dan"), "ross": ("Microsoft", "ro_x"), "mon": ("Pokémon",), "caroline": ("C.O.N",), "maxi": ("max_temp",),
+                            "watts": ("watt", "GPU Power"), "daniel": ("d_l", "Dan"), "ross": ("Microsoft", "ro_x"), "mon": ("Pokémon", "PokémonGo"), "caroline": ("C.O.N",), "maxi": ("max_temp",),
                             "김": ("김치",), "李": ("李小龙",)}.items():
             for text in texts:
                 with self.subTest(name, text=text):
@@ -298,8 +306,8 @@ class Names(unittest.TestCase):
 
     def test_a_long_text(self):
         """A cell can have megabytes. Twice as much takes about twice as long: with four times as long this would take minutes."""
-        check, begun = checks("joergs-pc", "mueller", "anna-maria"), time.process_time()
-        for text in ("a_b c mue_lle ", "a ", "plain words here ", "é ae "):
+        check, begun = checks("joergs-pc", "mueller", "anna-maria", "tim"), time.process_time()
+        for text in ("a_b c mue_lle ", "a ", "plain words here ", "é ae ", "TimeLine aB", "Ã© éè%e9"):
             self.assertIsNone(check.find(text * (400_000 // len(text))))
         self.assertLess(time.process_time() - begun, 30)
 
@@ -542,6 +550,66 @@ class Shareable(Install):
 
     def test_no_registration(self):
         self.assertFalse({"wtf_pc", "wtf_pc_key"} & export.SCHEMA.keys())
+
+
+class Account(Install):
+    """The names of whoever uses the PC, as the system has them."""
+
+    def use(self, login: str, full_name: str, pc: str = "box") -> None:
+        account = SimpleNamespace(pw_name=login, pw_gecos=f"{full_name},room 7,,", pw_dir=f"/home/{login}")
+        for patch in (mock.patch("ltfa.export.pwd", SimpleNamespace(getpwuid=lambda number: account)), mock.patch("os.getuid", lambda: 1000, create=True),
+                      mock.patch.dict(os.environ, {"HOME": f"/home/{login}"})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        settings.save_pc(settings.Pc("0f0f0f0f-1111-4222-8333-444444444444", pc))
+
+    def test_each_word_of_a_full_name(self):
+        for login, full_name, programs in (
+                ("anna", "Anna Kowalski", ("Kowalski Trainer.exe", "KowalskiLauncher.exe", "Anna Kowalski.exe", "Kowalski, Anna")),
+                ("akowalski", "Anna Kowalski", ("Anna Tool.exe", "Anna.exe", "Kowalski.exe", "akowalski.exe")),
+                ("user", "Jean-Luc O'Brien", ("Jean.exe", "Lucs Game.exe", "Brien.exe", "OBrien", "jeanluc")),
+                ("x1", "Mu\u0308ller", ("Müller.exe", "mueller tool")), ("x2", "李 小明", ("小明的游戏.exe",)),
+                ("tim", "", ("Tims Game.exe", "TimLauncher.exe", "Tim Game.exe")), ("zoë", "", ("Zoës Game.exe", "Zoes Game.exe")),
+                ("joerg", "", ("JÃ¶rgs Game.exe", "J%F6rgs Game.exe"))):
+            with self.subTest(login, full_name=full_name):
+                self.use(login, full_name)
+                rows = "".join(f'{n},1.5,,other[presentmon_{re.sub("[^a-z0-9]+", "_", p.lower())}],"{p}"\n' for n, p in enumerate((*programs, "Game.exe")))
+                self.source.answers = {"wtf_sensor": "time,value,host,sensor,process\n" + rows}
+                got = list(csv.DictReader(io.StringIO(self.make()["metrics/wtf_sensor.csv"], newline="")))
+                for row, program in zip(got, programs):
+                    self.assertIn("<removed>", row["process"], program)
+                    self.assertEqual(row["sensor"], "other[presentmon_<removed>]", program)
+                self.assertEqual((got[-1]["process"], got[-1]["sensor"]), ("Game.exe", "other[presentmon_game_exe]"))
+
+    def test_words_that_say_nothing(self):
+        """The account of SteamOS, and parts of names that are in many texts."""
+        self.use("deck", "Steam Deck User")
+        cases = ["Steam Tool.exe", "Deck.exe", "User.exe", "Li Game.exe", "de_dust"]
+        self.give(*cases)
+        self.assertEqual(self.processes(self.make()), cases)
+        self.use("x1", "Li de Example")
+        self.give(*cases, "Example.exe")
+        self.assertEqual(self.processes(self.make()), [*cases, "<removed>.exe"])
+
+    def test_what_the_readme_says_that_it_cannot_find(self):
+        """Each limit that it names, so that nobody believes more of the check than it does. One that is found one day leaves the text too."""
+        self.use("akowalski", "Anna Kowalski", "living-room-pc")
+        text = " ".join(self.readme().split())
+        for said, program in (("nicknames", "Annie.exe"), ("a part of the PC's or the account's name by itself", "Living.exe"), ("shortened", "AK_Kow.exe"),
+                              ("another alphabet", "Анна.exe")):
+            self.assertIn(said, text.partition("What the check cannot find:")[2])
+            self.give(program)
+            self.assertEqual(self.processes(self.make()), [program])
+        self.use("tim", "")
+        self.assertIn("a name of 2 or 3 letters inside a longer word, unless", text)
+        self.give("timtool.exe", "TimTool.exe")
+        self.assertEqual(self.processes(self.make()), ["timtool.exe", "<removed>Tool.exe"])
+        self.assertIn("before you publish", text)
+        self.assertNotIn("Left out: the names of the PC", text)
+
+    def readme(self) -> str:
+        self.give("Game.exe")
+        return self.make()["README.txt"]
 
 
 class Full(Install):

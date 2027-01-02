@@ -116,7 +116,7 @@ README = """LTFA {version} (beta)
 {line}
 
 LTFA records the sensors of a Linux gaming PC and the frame rates of its games, and shows them on dashboards.
-Tested on SteamOS with AMD graphics.
+Made for SteamOS with AMD graphics.
 
 
 Install, in Desktop Mode

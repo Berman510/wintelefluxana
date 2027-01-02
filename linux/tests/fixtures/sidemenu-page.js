@@ -5,7 +5,7 @@
 "use strict";
 window.standIn = (() => {
   const React = load("react"), { createRoot } = load("react-dom/client"), { createPortal, flushSync } = load("react-dom");
-  const { createElement: h, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } = React;
+  const { createElement: h, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } = React;
   const how = new URLSearchParams(location.search);          // what is another in "a newer Steam"
   const Nav = React.createContext(null);
 
@@ -26,6 +26,7 @@ window.standIn = (() => {
       onCancelButton, navEntryPreferPosition, children, ...rest } = props;
     if (useContext(Nav) === null) throw new Error("outside of a navigation tree");
     if (how.has("picky") && focusClassName) throw new Error("focusClassName is now another thing");
+    if (how.has("pickier") && className?.startsWith("ltfa")) throw new Error("already before there is a button");
     const own = useRef(null), ok = onOKButton ?? onActivate, back = onCancelButton ?? onCancel;
     useEffect(() => {
       const element = own.current, all = [["vgp_onok", ok], ["vgp_oncancel", back]].filter(([, action]) => action);
@@ -54,6 +55,7 @@ window.standIn = (() => {
   function BarEntry({ tab, selected }) {
     const open = useCallback(() => { if (!selected) store.OpenQuickAccessMenu(tab.key); }, [selected, tab.key]);
     if (how.has("strict") && !tab.newThing && !(tab.key in NAMES)) throw new Error("a tab of Steam's own has newThing");
+    if (how.has("shy") && selected && !(tab.key in NAMES)) throw new Error("not one that can be open");
     if (how.has("plain")) return h("div", { role: "tab", id: `quickaccess_tab_${tab.key}`, "aria-selected": selected, className: `entry${selected ? " selected" : ""}`, onClick: open }, tab.tab);
     return h(Focusable, { role: "tab", id: `quickaccess_tab_${tab.key}`, "aria-label": tab.strTitle, "aria-controls": `quickaccess_content_${tab.key}`,
       "aria-selected": selected, focusable: true, className: `entry${selected ? " selected" : ""}`, onFocus: open, onActivate: selected ? undefined : open,
@@ -65,6 +67,7 @@ window.standIn = (() => {
       preferredFocus: true }, tabs.map((tab) => h(BarEntry, { key: String(tab.key), tab, selected: activeTab == tab.key })));
   }
   function Page({ tab, active }) {
+    if (how.has("shypage") && active && !(tab.key in NAMES)) throw new Error("not one that can be open");
     const [stays, setStays] = useState(active), drawn = active || stays;
     useEffect(() => { if (active) { setStays(true); return undefined; } const timer = setTimeout(() => setStays(false), 300000); return () => clearTimeout(timer); }, [active]);
     return h("div", { className: `page${active ? " active" : ""}` }, tab.title,
@@ -74,7 +77,9 @@ window.standIn = (() => {
   function Contents({ tabs, activeTab, visible, bMenuVisible = visible }) {
     const [last] = useState(() => ({ key: activeTab }));
     useEffect(() => { last.key = activeTab; }, [activeTab, last]);
-    return h("div", { className: "contents" }, tabs.map((tab) => h(Slot, { key: String(tab.key), tab, activeTab, bMenuVisible })));
+    const [late, setLate] = useState(activeTab);                                        // the page comes with a second drawing, at once after the first
+    useLayoutEffect(() => setLate(activeTab), [activeTab]);
+    return h("div", { className: "contents" }, tabs.map((tab) => h(Slot, { key: String(tab.key), tab, activeTab: how.has("late") ? late : activeTab, bMenuVisible })));
   }
   function Menu() {
     const feature = use(() => store.feature), open = use(() => store.open), wanted = use(() => store.m_eQuickAccessTab);

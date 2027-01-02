@@ -26,7 +26,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ltfa import http as web
-from ltfa import paths, pcidentity, program, rootpart, setup, setup_window, tray
+from ltfa import paths, pcidentity, program, rootpart, setup, setup_window, sidemenu, tray
 from ltfa import settings as store
 from ltfa.collector import Missing
 from ltfa.settings import EXISTING, LOCAL, Login, Pc, Secrets, Settings
@@ -211,6 +211,19 @@ class FilledIn(unittest.TestCase):
         off.put("tray", True)
         self.assertTrue(off.choices().tray)
 
+    def test_the_side_menu_is_off_until_somebody_ticks_it(self):
+        for a, before in ((first(), False), (existing(), False), (Answers.of(HERE), False), (Answers.of(replace(HERE, side_menu=True)), True)):
+            self.assertEqual((a.side_menu, a.choices().side_menu), (before, None))
+            self.assertEqual(dict(row[:2] for row in a.summary())["Side menu"], "yes, through Steam's debugging port" if before else "no")
+            a.put("side_menu", not before)
+            self.assertIs(a.choices().side_menu, not before)
+
+    def test_an_install_says_whether_its_side_menu_is_on(self):
+        store.save_settings(HERE.settings)
+        self.assertFalse(setup_window.installed().side_menu)
+        store.write_file(sidemenu.files()[0], "")
+        self.assertTrue(setup_window.installed().side_menu)
+
     def test_a_setting_has_a_way_of_its_own(self):
         a = Answers.of(HERE)
         self.assertEqual(a.way(Page.NAME), [Page.NAME, Page.SUMMARY])
@@ -263,8 +276,8 @@ from ltfa import pcidentity, setup, setup_window
 from ltfa.settings import Settings
 Q = pcidentity.Question("choose", "Title", "Text", (pcidentity.Option("a", "Continue a", ""),), None, "b")
 def run(choices, report, ask=None):
-    report(setup.Step("check", "Check", "done", choices.database))
-    try:
+    try:                                            # before the first report, as in setup: it can be stopped right after that
+        report(setup.Step("check", "Check", "done", choices.database))
         if choices.database == "asks":
             got = ask(Q)
             if got is None: raise pcidentity.Cancelled("x")
@@ -554,13 +567,14 @@ def ends(how: str, **more: object) -> dict:
 
 DONE = ends("done", pc="deck-oled", link="http://127.0.0.1:3000/d/example/canvas", missing=[
     ["frame rates of games", "the system services are not installed"], ["CPU power", "the system services are not installed"]],
-    notes=["LTFA is tested on SteamOS only. On this system some parts may not work.",
+    notes=["LTFA is made for SteamOS. On this system some parts may not work.",
            "Grafana's user is admin; its password is in /home/deck/.local/share/ltfa/grafana/secrets/admin-password"])
 AT_WORK = [step("check", "done", "52.1 GB free, 2.9 GB needed"), step("download", "done", "Telegraf and PowerShell are in place"), step("program", "done", "version 2.2.0"),
            step("servers", "running", "grafana", 61_000_000, 214_000_000)]
 PASSWORD = [step("servers", "done", "InfluxDB at http://127.0.0.1:8086, Grafana at http://127.0.0.1:3000"), step("services", "running", "The system asks for your password now")]
 UNDONE = {"kind": "step", "name": "check", "title": "", "state": "undone", "detail": "What was there before is back. Still there: what InfluxDB and Grafana on this PC keep in "
           "/home/deck/.local/share/ltfa, for the next setup.", "done": 0, "size": 0}
+BUSY = {"state": "problem", "problems": [setup.RUNNING]}
 CUT = {"state": "problem", "problems": [f"The last setup was cut off. Run {paths.command_name()} setup to finish it."]}
 
 
@@ -582,7 +596,7 @@ def tour() -> list[tuple[str, dict, list]]:
     own = there | dict(admin=False, influx_write__user="ltfa_writer", influx_read__user="ltfa_reader")
     first_, remote, here, kept = {}, {"was": REMOTE, "root": "2.2.0"}, {"was": HERE, "root": "2.2.0"}, {"kept": "deck-oled"}
     removing = [{"kind": "step", "name": n, "title": t, "state": s, "detail": "", "done": 0, "size": 0} for n, t, s in (
-        ("tray", "Tray icon and control service", "done"), ("collector", "Collector", "done"), ("services", "System services (asks for your password)", "running"))]
+        ("tray", "Side menu, tray icon and control service", "done"), ("collector", "Collector", "done"), ("services", "System services (asks for your password)", "running"))]
     return [
         ("01-what-to-do", first_, []),
         ("02-on-this-pc", first_, [page(Page.LOCAL)]),
@@ -623,6 +637,10 @@ def tour() -> list[tuple[str, dict, list]]:
         ("37-name-from-before", kept, [page(Page.NAME)]),
         ("38-summary-fewer-days", kept, [page(Page.SUMMARY, days="7")]),
         ("39-settings-fewer-days", here, [page(Page.SUMMARY, days="7")]),
+        ("40-settings-options", here, [page(Page.OPTIONS, side_menu=True)]),
+        ("41-settings-options-all", remote, [page(Page.OPTIONS, side_menu=True)]),
+        ("42-summary-side-menu", first_, [page(Page.SUMMARY, side_menu=True)]),
+        ("43-installed-setup-at-work", here | {"status": BUSY}, []),
     ]
 
 
@@ -885,6 +903,30 @@ class OnScreen(Shown):
         d.press("Repair")
         self.assertEqual(setup_window.unpack(d.orders[0]["choices"]), setup.Choices())
 
+    def test_a_setup_that_works_on_without_its_window_is_not_repaired(self):
+        d = self.desk(HERE, status=BUSY)
+        d.wait(0.2)
+        self.assertIn("LTFA 2.2.0 is being set up.", d.text())
+        self.assertIn("Setup of LTFA is running. Wait until it is done.", d.text())
+        self.assertNotRegex(d.text(), "needs attention|last setup")
+        self.assertTrue(d.w.fields["do=change"].get_active())
+
+    def test_the_side_menus_warning_is_beside_its_tick(self):
+        """It is read before anything is turned on, and the choice reaches setup."""
+        d = self.desk()
+        d.w.show(Page.OPTIONS)
+        d.wait(0.2)
+        tick, said = d.w.fields["side_menu"], next(x for x in d.widgets(setup_window.Gtk.Label) if x.get_text() == sidemenu.warning())
+        self.assertFalse(tick.get_active())
+        (_, top), (_, under) = (x.translate_coordinates(d.w.window, 0, 0) for x in (tick, said))
+        self.assertTrue(0 <= under - top - tick.get_allocated_height() <= 20, (top, under))
+        d.choose("side_menu")
+        d.press("Next >")
+        self.assertIn("yes, through Steam's debugging port", d.text())
+        d.press("Install")
+        self.assertIs(d.orders[0]["choices"]["side_menu"], True)
+        self.assertIs(setup_window.unpack(d.orders[0]["choices"]).side_menu, True)
+
     def test_settings(self):
         d = self.desk(HERE)
         d.press("Next >")
@@ -949,7 +991,8 @@ class OnScreen(Shown):
         self.assertEqual(got, [])
 
     def test_every_page_fits_and_is_reached_with_arrow_keys_alone(self):
-        """As with a controller: down leads to every field and every button, and the one with the focus can be seen. Targets are large."""
+        """As with a controller: down leads to every field and every button, and right and left to those beside each other. The one with the
+        focus can be seen. Targets are large."""
         Gtk = setup_window.Gtk
         for name, pc, steps in tour():
             with self.subTest(name), Desk(**pc) as d:
@@ -964,7 +1007,7 @@ class OnScreen(Shown):
                 if not targets:
                     continue
                 min(targets, key=lambda x: x.translate_coordinates(d.w.window, 0, 0)[1]).grab_focus()
-                for key in ["Down"] * (len(targets) + 12) + ["Right"] * 5 + ["Left"] * 5:
+                for key in ["Right", "Left", "Down"] * (len(targets) + 12) + ["Right"] * 5 + ["Left"] * 5:
                     d.wait(0.01)
                     focus = d.w.window.get_focus()
                     missed.discard(focus)
@@ -1030,6 +1073,9 @@ class AtItsOwnSize(Shown):
             (width, height), least = d.w.window.get_size(), d.w.window.get_preferred_size()[0]
             self.assertEqual((width, height), (980, 680), name)
             self.assertLessEqual((least.width, least.height), (980, 600), name)
+            if "side_menu" in d.w.fields:            # all of it is seen: the side menu's warning is as long as the choice itself
+                bar = d.w.scroll.get_vadjustment()
+                self.assertLessEqual(bar.get_upper(), bar.get_page_size(), name)
             foot = [d.w.foot, d.w.status, *d.widgets(Gtk.Button, d.w.foot)]
             for one in foot:
                 (x, y), box = one.translate_coordinates(d.w.window, 0, 0), one.get_allocation()

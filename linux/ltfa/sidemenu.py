@@ -12,13 +12,15 @@ and Live(), which hold no address and no secret, and an export is always the sha
 WHO HAS THE PORT. Before anything is sent, the program that listens there has to be Steam's: /proc/net/tcp gives its account, which has to be
 ours, and its socket, which has to be open in a process steamwebhelper whose program is in this account's Steam folder. After connecting the same
 is checked for the other end of our own connection, so nobody can have taken its place in between. What cannot be known counts as no. This finds
-other programs and other accounts; a program of this account can change Steam itself, and no check here could help against that.
+other programs and other accounts; a program of this account can change Steam itself, and no check here could help against that. A program that
+listens for IPv6 can have the port for IPv4 too; it is never Steam's, and gets nothing but a connection that is closed again.
 
-WHAT IT COSTS. Without Steam one file in /proc is read every WAIT seconds. Once the entry is in, a look every CHECK seconds sees whether it
+WHAT IT COSTS. Without Steam two files in /proc are read every WAIT seconds. Once the entry is in, a look every CHECK seconds sees whether it
 still is; Steam's page also says so itself when its menu is built anew. Status and values are asked for only while our tab is on the screen: the
 script learns that from what Steam gives the menu's contents to draw, and every answer to new values says it again.
 
-WHEN STEAM CHANGED and its menu is not as expected, the script touches nothing, and state() says "unsupported".
+WHEN STEAM CHANGED and its menu is not as expected, the script touches nothing, and state() says "unsupported". It says so too when the entry is
+in and only the controller does not reach its buttons; the panel then says it as well.
 """
 import base64
 import contextlib
@@ -43,11 +45,11 @@ if __name__ == "__main__":              # as the service, see unit(): python3 -I
     sys.exit(main())
 
 from . import paths, tray
-from .settings import write_file
+from .settings import problem, write_file
 from .tray import CONTROL, CONTROL_OBJECT, Id
 
 __all__ = ["UNIT", "SideMenuError", "warning", "state", "panel", "Picks", "Broken", "WebSocket", "pages", "owner", "Steam", "install", "remove",
-           "is_on", "files", "unit", "main"]
+           "is_on", "files", "unit", "take_out", "main"]
 
 UNIT = "ltfa-sidemenu.service"
 OWN_NAME = CONTROL + ".SideMenu"
@@ -62,6 +64,8 @@ PATIENCE = 5                # seconds for connecting, and for sending
 ANSWER = 10                 # seconds for an answer
 MOST = 4 << 20              # bytes of one message
 BINDING = "ltfaSidemenu"    # what the page calls
+GOODBYE = 3                 # seconds for taking the entry out of Steam's menu
+NO_CONTROLLER = "the controller does not reach its buttons in this Steam version; touch and a mouse do"
 
 
 class SideMenuError(Exception):
@@ -197,11 +201,11 @@ def _some(connection: socket.socket, end: float) -> bytes:
     return data
 
 
-def _request(port: int, path: str, more: str = "") -> tuple[socket.socket, int, dict[str, str], bytes, float]:
+def _request(port: int, path: str, more: str = "", end: float | None = None) -> tuple[socket.socket, int, dict[str, str], bytes, float]:
     """Send a request to this PC. Returns the connection, the status, the head, what came after it, and until when the rest has to be there."""
-    end = time.monotonic() + PATIENCE
+    end = end or time.monotonic() + PATIENCE
     try:
-        connection = socket.create_connection(("127.0.0.1", port), PATIENCE)
+        connection = socket.create_connection(("127.0.0.1", port), max(0.01, end - time.monotonic()))
     except OSError as error:
         raise Broken(f"no connection ({type(error).__name__})") from None
     try:
@@ -226,9 +230,9 @@ def _request(port: int, path: str, more: str = "") -> tuple[socket.socket, int, 
         raise
 
 
-def pages(port: int = PORT) -> list[dict[str, str]]:
+def pages(port: int = PORT, end: float | None = None) -> list[dict[str, str]]:
     """The pages that can be connected to, each with id, title and url."""
-    connection, status, head, data, end = _request(port, "/json", "Connection: close\r\n")
+    connection, status, head, data, end = _request(port, "/json", "Connection: close\r\n", end)
     with connection:
         length = head.get("content-length", "")
         if status != 200 or not re.fullmatch(r"\d{1,7}", length) or int(length) > MOST:
@@ -244,13 +248,19 @@ def pages(port: int = PORT) -> list[dict[str, str]]:
             and all(isinstance(p.get(name), str) for name in wanted) and re.fullmatch(r"[\w-]{1,64}", p["id"], re.ASCII)]
 
 
+def _shared_page(port: int, end: float | None = None) -> str:
+    """The one that draws the menu, by its id. '' while Steam is starting."""
+    return next((p["id"] for p in pages(port, end) if p["title"] in ("SharedJSContext", "Steam Shared Context presented by Valve™")
+                 and p["url"].startswith("https://steamloopback.host/")), "")
+
+
 class WebSocket:
     """A connection to one page (RFC 6455), for text only. Every error is Broken, and then it is of no more use."""
 
-    def __init__(self, port: int, page: str):
+    def __init__(self, port: int, page: str, end: float | None = None):
         key = base64.b64encode(secrets.token_bytes(16)).decode()
         self.socket, status, head, rest, _ = _request(port, f"/devtools/page/{page}", "Connection: Upgrade\r\nUpgrade: websocket\r\n"
-                                                      f"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n")
+                                                      f"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n", end)
         want = base64.b64encode(hashlib.sha1(f"{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11".encode(), usedforsecurity=False).digest()).decode()
         if status != 101 or head.get("upgrade", "").lower() != "websocket" or head.get("sec-websocket-accept") != want:
             self.socket.close()
@@ -271,9 +281,9 @@ class WebSocket:
         except OSError as error:
             raise Broken(f"nothing could be sent ({type(error).__name__})") from None
 
-    def read(self) -> list[str]:
+    def read(self, end: float | None = None) -> list[str]:
         """Wait for data, and return the messages that are whole now."""
-        self._data += _some(self.socket, time.monotonic() + PATIENCE)
+        self._data += _some(self.socket, end or time.monotonic() + PATIENCE)
         return list(self._messages())
 
     def _messages(self) -> Iterator[str]:
@@ -322,6 +332,18 @@ class WebSocket:
         del data[:begin + size]
         return last, kind, frame
 
+    def ask(self, script: str, end: float) -> Any:
+        """What a script in the page returns. For a connection that is for this question only."""
+        self.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {"expression": script, "returnByValue": True, "silent": True}}))
+        while True:
+            for text in self.read(end):
+                try:
+                    message = json.loads(text)
+                    if message.get("id") == 1:
+                        return message["result"]["result"].get("value")
+                except (ValueError, LookupError, TypeError, AttributeError, RecursionError):
+                    raise Broken("not a message of the protocol") from None
+
     def close(self) -> None:
         self.socket.close()
 
@@ -329,13 +351,22 @@ class WebSocket:
 # ---------------------------------------------------------------------- whose port it is
 
 PROC = Path("/proc")
-LOCAL = f"{int.from_bytes(bytes([127, 0, 0, 1]), sys.byteorder):08X}"       # as /proc/net/tcp writes 127.0.0.1
 LISTENS, CONNECTED = "0A", "01"
 
 
-def _sockets() -> Iterator[tuple[str, str, str, int, str]]:
-    """Every TCP socket for IPv4 on this PC: both ends, its state, its account and its number."""
-    with open(PROC / "net/tcp", encoding="ascii") as file:
+def _written(address: bytes) -> str:
+    """As /proc/net/tcp and tcp6 write it."""
+    return "".join(f"{int.from_bytes(address[n:n + 4], sys.byteorder):08X}" for n in range(0, len(address), 4))
+
+
+LOCAL, ALL = _written(bytes([127, 0, 0, 1])), _written(bytes(4))
+MAPPED = bytes(10) + b"\xff\xff"                                             # the addresses of IPv4 in IPv6
+FOR_BOTH = [_written(bytes(16)), _written(MAPPED + bytes(4)), _written(MAPPED + bytes([127, 0, 0, 1]))]
+
+
+def _sockets(table: str = "tcp") -> Iterator[tuple[str, str, str, int, str]]:
+    """Every TCP socket for IPv4 on this PC, or for IPv6 with tcp6: both ends, its state, its account and its number."""
+    with open(PROC / "net" / table, encoding="ascii") as file:
         next(file, None)
         for line in file:
             f = line.split()
@@ -359,22 +390,38 @@ def _web_processes() -> Iterator[Path]:
 
 def _has(process: Path, number: str) -> bool:
     """Whether this socket is open in it."""
-    with contextlib.suppress(OSError):
-        for entry in os.scandir(process / "fd"):
+    with contextlib.suppress(OSError), os.scandir(process / "fd") as entries:
+        for entry in entries:
             with contextlib.suppress(OSError):
                 if os.readlink(entry.path) == f"socket:[{number}]":
                     return True
     return False
 
 
+def _listeners(port: int, addresses: Sequence[str], table: str = "tcp") -> list[tuple[int, str]]:
+    return [(account, number) for here, _, state_, account, number in _sockets(table) if state_ == LISTENS and here in [f"{a}:{port:04X}" for a in addresses]]
+
+
+def _takes_ipv4(port: int) -> bool:
+    """Whether somebody answers there for IPv4. Only for one who listens for IPv6: /proc does not say whether that is for both."""
+    with contextlib.suppress(OSError):
+        socket.create_connection(("127.0.0.1", port), 1).close()
+        return True
+    return False
+
+
 def owner(port: int = PORT) -> tuple[str, Path | None]:
     """Who listens there: 'nobody', 'steam' with its process, 'other' for another program, or 'account' for one of another account."""
-    there = [(account, number) for here, _, state_, account, number in _sockets() if state_ == LISTENS and here in (f"{LOCAL}:{port:04X}", f"00000000:{port:04X}")]
+    there = _listeners(port, (LOCAL, ALL))
+    both = []
     if not there:
-        return "nobody", None
-    if any(account != os.getuid() for account, _ in there):
+        with contextlib.suppress(FileNotFoundError):                        # a PC without IPv6
+            both = _listeners(port, FOR_BOTH, "tcp6")
+        if not both or not _takes_ipv4(port):
+            return "nobody", None
+    if any(account != os.getuid() for account, _ in there or both):
         return "account", None
-    process = next((p for p in _web_processes() if all(_has(p, number) for _, number in there)), None)
+    process = next((p for p in _web_processes() if all(_has(p, number) for _, number in there)), None) if there else None
     return ("steam", process) if process else ("other", None)
 
 
@@ -393,6 +440,20 @@ def _steam_runs() -> bool:
 
 
 # ---------------------------------------------------------------------- the entry in Steam's menu
+
+def take_out(port: int = PORT) -> bool:
+    """Take the entry out of Steam's menu, over a connection only for that: the service has none just now, or has ended. Whether none is left."""
+    end = time.monotonic() + GOODBYE
+    try:
+        _, process = owner(port)
+        if not process or not (page := _shared_page(port, end)):
+            return True                                         # no Steam with a menu
+        with contextlib.closing(WebSocket(port, page, end)) as connection:
+            return _speaks_to(connection.socket, process) and \
+                connection.ask('(() => { const ours = window[Symbol.for("ltfa.sidemenu")]; return ours ? ours.remove() : true; })()', end) is True
+    except (Broken, OSError, ValueError, LookupError):
+        return False
+
 
 class Steam:
     """
@@ -442,10 +503,8 @@ class Steam:
                 self.tells("blocked", f"another program uses port {self.port}, which Steam needs for it")
             else:
                 self.closed_since = None
-                page = next((p for p in pages(self.port) if p["title"] in ("SharedJSContext", "Steam Shared Context presented by Valve™")
-                             and p["url"].startswith("https://steamloopback.host/")), None)
-                if page:
-                    connection = WebSocket(self.port, page["id"])
+                if page := _shared_page(self.port):
+                    connection = WebSocket(self.port, page)
                     if _speaks_to(connection.socket, process):
                         self._connected(connection)
                         return
@@ -496,15 +555,17 @@ class Steam:
             self._next(wait or WAIT, self._connect)
 
     def stop(self, done: Callable[[], object]) -> None:
-        """Take the entry out of Steam's menu. done() is called then, or after 3 seconds."""
+        """Take the entry out of Steam's menu. done() is called then, or after GOODBYE seconds."""
         self.ending = True
         if self.timer:
             self.GLib.source_remove(self.timer)
             self.timer = 0
-        if not self.connection or not self.object:
+        if not self.connection or not self.object:              # Steam did not answer, or the script failed: the entry can be there all the same
+            if not take_out(self.port):
+                print("The entry may stay in Steam's menu until Steam starts again.", file=sys.stderr, flush=True)
             done()
             return
-        self.GLib.timeout_add_seconds(3, done)
+        self.GLib.timeout_add_seconds(GOODBYE, done)
         self._page("remove", then=lambda _: self._ask("Runtime.removeBinding", {"name": BINDING}, lambda _: done()))
 
     # ------------------------------------------------------------------ talking
@@ -588,7 +649,7 @@ class Steam:
         if not isinstance(message, dict):
             return
         what, name = message.get("do"), message.get("id")
-        if what == "gone" and not self.ending:
+        if what == "look" and not self.ending:
             self._next(1, self._look)
         elif what in ("open", "close"):
             self.heard(what, "")
@@ -609,6 +670,7 @@ class Steam:
             name = there.get("objectId") if isinstance(there, dict) else None
             if isinstance(name, str) and "exceptionDetails" not in result:
                 self.object = name
+                self._ask("Runtime.removeBinding", {"name": BINDING})       # the script before took it away, and while it counts as there it is not made again
                 self._ask("Runtime.addBinding", {"name": BINDING})
                 self._page("look", then=self._looked)
             else:
@@ -619,9 +681,11 @@ class Steam:
         self.looked = answer = answer if isinstance(answer, dict) else {}
         if answer.get("state") == "in":
             self.since = None
-            self.tells("ready", "in Steam's quick access menu")
+            self.tells(*(("unsupported", NO_CONTROLLER) if self.without_controller() else ("ready", "in Steam's quick access menu")))
             self._next(CHECK, self._look)
             return
+        if answer.get("state") == "deaf":                       # the page cannot call us: a new script, and the way back with it
+            self.object = ""
         now = time.monotonic()
         self.since = self.since or now
         waited = now - self.since
@@ -634,6 +698,10 @@ class Steam:
             self.tells("unsupported", "not supported by this Steam version")
             print(f"Steam's menu is not as expected: {str(answer.get('why', ''))[:200]!r}", file=sys.stderr, flush=True)
         self._next(CHECK if waited >= SETTLE else SOON, self._look)
+
+    def without_controller(self) -> bool:
+        """Whether the buttons of our page are ones that a controller does not reach."""
+        return self.looked.get("controller") is False
 
     def _has_menu(self) -> bool:
         """Whether the window of the menu is there, by its name, which is not translated."""
@@ -753,6 +821,8 @@ class Service:
         if not self.timer:
             return
         view, self.does = panel(self.status, self.live, self.error, time.time(), self.picks, self.asking, self.said)
+        if self.steam.without_controller():
+            view["notes"].append({"text": f"{NO_CONTROLLER[0].upper()}{NO_CONTROLLER[1:]}.", "bad": True})
         self.steam.show(view, lambda seen: None if seen else self._heard("close", ""))
 
     def _say(self, good: bool, text: str) -> None:
@@ -831,10 +901,12 @@ def state() -> dict:
     """
     For control.status(): state, text (the rest of a sentence that begins with 'Side menu:') and at, seconds since 1970, since when.
     off; waiting: for Steam or its Game Mode, nothing is wrong; ready; and those that a person should see: restart (of Steam, once),
-    unsupported (by this Steam version) and blocked (somebody else has the port). Quick, from files.
+    unsupported (by this Steam version, as a whole or with the controller) and blocked (somebody else has the port; or it is off, and our switch
+    file is still there). Quick, from files.
     """
     if not is_on():
-        return {"state": "off", "text": "off", "at": 0}
+        return {"state": "blocked", "text": "off, but Steam's debugging port is still open: run LTFA's setup again, and it closes", "at": 0} if _is_left() else \
+            {"state": "off", "text": "off", "at": 0}
     found = _read(_state_file())
     if found.get("state") in STATES[1:] and isinstance(found.get("text"), str) and type(found.get("at")) is int:
         return {name: found[name] for name in ("state", "text", "at")}
@@ -842,6 +914,10 @@ def state() -> dict:
 
 
 # ---------------------------------------------------------------------- Steam's switch
+#
+# One that we made is never forgotten, and never left without saying so. It is noted before it gets its name, and the note goes after it, so an
+# end at any moment leaves nothing that is not noted. While the note is there and the side menu is off, state() says so, and the next run of
+# setup or uninstall tries again.
 
 DECKY_UNIT = Path("/etc/systemd/system/plugin_loader.service")
 
@@ -852,6 +928,11 @@ def _switch() -> Path:
     the same one: github.com/SteamDeckHomebrew/decky-installer, cli/install_release.sh, line 50. Its cli/uninstall.sh always deletes it.
     """
     return _steam_folder() / ".cef-enable-remote-debugging"
+
+
+def _new_switch() -> Path:
+    """Its name until it is noted. It means nothing to Steam."""
+    return _switch().with_name(f"{_switch().name}.ltfa")
 
 
 def _made_file() -> Path:
@@ -872,27 +953,49 @@ def _identity(file: Path) -> dict:
     return {"number": found.st_ino, "time": found.st_mtime_ns, "size": found.st_size}
 
 
+def _is_ours() -> bool:
+    """Whether the switch that is there is the one we made. Raises OSError when that cannot be seen."""
+    try:
+        return json.loads(_made_file().read_text(encoding="utf-8")) == _identity(_switch())
+    except (FileNotFoundError, ValueError):
+        return False
+
+
+def _is_left() -> bool:
+    """Whether the switch is there only because of us."""
+    with contextlib.suppress(OSError):
+        return _is_ours() and not _has_decky()
+    return False
+
+
 def _make_switch() -> bool:
     """Create it when it is missing. Whether this did."""
     if not _steam_folder().is_dir():
         raise SideMenuError("Steam's folder was not found in this account. Start Steam once, then turn the side menu on.")
-    try:
-        os.close(os.open(_switch(), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
-    except FileExistsError:
+    if os.path.lexists(_switch()):
         return False
-    write_file(_made_file(), json.dumps(_identity(_switch())) + "\n")       # in this order: what is not noted is never deleted
-    return True
+    new = _new_switch()
+    try:
+        new.touch(0o644)
+        write_file(_made_file(), json.dumps(_identity(new)) + "\n")
+        try:
+            os.link(new, _switch())
+        except FileExistsError:                 # somebody else made it just now, and the note is not of that one
+            return False
+        return True
+    finally:
+        new.unlink(missing_ok=True)
 
 
 def _remove_switch() -> str:
     """Delete it when it is the one we made and nobody else needs it. Returns what there is to say about it."""
     try:
-        now = _identity(_switch())
+        _switch().lstat()
     except FileNotFoundError:
         return ""
     if _has_decky():
         return "Steam's debugging port stays open: Decky Loader uses it."
-    if _read(_made_file()) != now:
+    if not _is_ours():
         return f"Steam's debugging port stays open: its switch file was not made by LTFA. To close it, delete {_switch()} and restart Steam."
     _switch().unlink()
     return "Steam's debugging port closes at Steam's next start."
@@ -940,25 +1043,29 @@ WantedBy=default.target
 
 def install(on: bool | None = None) -> str:
     """
-    on: turn it on; show warning() first. None: as it was, with the files of a newer version when it is on. Returns what to do next, or ''.
-    Raises SideMenuError, OSError or collector.CollectorError; then it is off as before. Call it after control.install().
+    on: turn it on; show warning() first. None: as it was, with the files of a newer version when it is on, and when it is off without a switch
+    of ours that was left. Returns what to do next, or ''. Raises SideMenuError, OSError or collector.CollectorError; then it is off as before.
+    Call it after control.install().
     """
     from . import collector
-    was = is_on()
+    was, said = is_on(), []
     if not (on or was):
-        return ""
-    made = _make_switch() if on else False
+        if _is_left() and (left := remove(said.append)):
+            raise SideMenuError(f"Could not remove {'; '.join(left)}.")
+        return " ".join(said)
     try:
+        made = _make_switch() if on else False
         write_file(files()[0], unit(), 0o644)
         collector.systemctl("daemon-reload")
         collector.systemctl("reset-failed", UNIT, check=False)
         if not was:
             _state_file().unlink(missing_ok=True)
+        if on:                                  # also when it was: that turning on may have ended before this
             collector.systemctl("enable", UNIT)
         collector.systemctl("restart" if on else "try-restart", UNIT)
-    except BaseException:
-        if not was:
-            remove()
+    except BaseException as error:
+        if not was and (left := remove()) and isinstance(error, Exception):
+            raise SideMenuError(f"{problem(error) if isinstance(error, OSError) else error} And this could not be removed again: {'; '.join(left)}.") from error
         raise
     if not on:
         return ""
@@ -967,18 +1074,22 @@ def install(on: bool | None = None) -> str:
 
 
 def remove(say: Callable[[str], object] = lambda text: None) -> list[str]:
-    """Turn it off: the service takes its entry out of Steam's menu as it ends. say: gets what there is to know about Steam's port.
-    Returns what could not be removed."""
+    """Turn it off: the service takes its entry out of Steam's menu as it ends. say: gets what there is to know about Steam's menu and port.
+    Returns what could not be removed; calling it again tries that again."""
     from . import collector
     was, problems = is_on(), []
     collector.systemctl("stop", UNIT, check=False)
     collector.systemctl("disable", UNIT, check=False)
+    if was and not take_out():
+        say("If LTFA is still in the quick access menu, restart Steam once.")
     try:
-        if was and (text := _remove_switch()):
+        if (was or _made_file().exists()) and (text := _remove_switch()):
             say(text)
+        note = [] if _is_ours() else [_made_file()]
     except OSError as error:
         problems.append(f"{_switch()} ({error.strerror})")
-    for path in (*files(), _state_file(), *([] if problems else [_made_file()])):
+        note = []
+    for path in (_new_switch(), _state_file(), *note, *reversed(files())):          # the unit last: until then it counts as on
         try:
             path.unlink(missing_ok=True)
         except OSError as error:

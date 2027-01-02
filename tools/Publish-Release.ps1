@@ -25,9 +25,11 @@ Two phases, in two jobs of the workflow, with the signing of the Windows Install
                                 The signing workflow then makes the release's files.
                    none, reuse  release\: the release's files, and msi\: the package signed earlier for this
                                 version and commit. From 2.0.0 on the ZIP is built with that package's programs.
+                 In every case, after 2.1.2 (Test-ReleaseHasLinux), linux\: the package of the Linux edition, which
+                 is not signed. Built here too, and the same bytes as the CI run's.
   -PreparedDir   steps 5-6 with the release's files and, from 1.14.0 on, the signed and verified package in
-                 -MsiDir. It builds nothing, and refuses to publish such a version without its package, or
-                 with a ZIP that does not hold the package's files.
+                 -MsiDir, and after 2.1.2 the Linux package in -LinuxDir. It builds nothing, and refuses to publish
+                 such a version without its packages, or with a ZIP that does not hold the signed package's files.
 
 Recovery: re-run the failed Release workflow run (or: gh workflow run Release -f ci_run_id=<id>).
 
@@ -48,6 +50,7 @@ param(
     [string]$HandoffDir = 'handoff',
     [string]$PreparedDir, [string]$PreparedSha256,     # the release's files (a handoff), and the SHA-256 of their list
     [string]$MsiDir, [string]$MsiSha256,               # the verified package (a handoff too)
+    [string]$LinuxDir, [string]$LinuxSha256,           # the Linux package (a handoff too)
     [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
@@ -212,6 +215,31 @@ function Get-RemoteState {
 }
 $remote = Get-RemoteState
 
+# ------------------------------------------------------------------ the Linux package (after 2.1.2)
+$linux = @(Get-ReleaseLinuxName $version)
+if ($LinuxDir -and -not $linux.Count) { throw "wintelefluxana $version has no Linux package, and was given one." }
+if ($linux.Count) {
+    $ci = ''
+    if ($PreparedDir) {
+        if (-not $LinuxDir) { throw "wintelefluxana $version is not published without its Linux package (-LinuxDir)." }
+        $from = Assert-Handoff -Path $LinuxDir -ListSha256 $LinuxSha256 -What 'Linux package files'
+    } else {
+        # Any Python from 3.11 on gives the same bytes, so the runner's own will do.
+        $from = Join-Path $OutDir 'linux'
+        & python -I -B (Join-Path $PSScriptRoot 'build_linux.py') --out $from
+        if ($LASTEXITCODE) { throw "The Linux package was not built (exit $LASTEXITCODE)." }
+        if (-not $SkipCiArtifactCheck) {
+            $ci = Join-Path ([IO.Path]::GetTempPath()) "wtf-ci-linux-$CiRunId"
+            if (Test-Path $ci) { Remove-Item $ci -Recurse -Force }
+            Invoke-Gh @('run', 'download', "$CiRunId", '--repo', $Repository, '--name', 'linux-package', '--dir', $ci) | Out-Null
+        }
+    }
+    $why = Get-ReleaseLinuxProblem -Path $from -Version $version -Sha $sha -CiDir $ci
+    if ($why) { throw "Not publishing the Linux package: $why." }
+    foreach ($n in $linux) { Copy-Item -LiteralPath (Join-Path $from $n) -Destination $OutDir -Force }
+    Write-Host "Linux package: $((Get-FileHash -LiteralPath (Join-Path $OutDir $linux[0]) -Algorithm SHA256).Hash.ToLower())$(if ($ci) { ', as CI built it' })"
+}
+
 # ------------------------------------------------------------------ the signed package (1.14.0 and later)
 $msiSource = 'none'; $handed = @{}
 if ($PreparedDir -and $hasMsi) {
@@ -271,6 +299,7 @@ if ($PreparedDir -and $hasMsi) {
     }
     Remove-Item -LiteralPath $found -Recurse -Force
 }
+foreach ($n in $linux) { $local[$n] = (Get-FileHash -LiteralPath (Join-Path $OutDir $n) -Algorithm SHA256).Hash.ToLower() }
 if ($hasMsi -and $msiSource -ne 'sign') {
     foreach ($n in $msiName, "$msiName.sha256") { $local[$n] = (Get-FileHash -LiteralPath (Join-Path $OutDir $n) -Algorithm SHA256).Hash.ToLower() }
 }
@@ -282,8 +311,9 @@ Write-Output2 version $version; Write-Output2 tag $tag; Write-Output2 latest "$l
 if ($decision.Action -eq 'conflict') { throw "Refusing to touch ${tag}: $($decision.Reason). Investigate before deleting anything." }
 if ($PrepareOnly) {
     # What the publish phase uploads is what was built and checked here or, with something to sign, what the signing workflow
-    # makes from it: then nothing that could be published goes on from here.
+    # makes from it: then nothing that could be published goes on from here but the Linux package, which has nothing to sign.
     if ($msiSource -ne 'sign') { $handed['files-sha256'] = New-Handoff -Source $OutDir -Destination (Join-Path $HandoffDir 'release') -File ($names + $notesName) }
+    if ($linux.Count) { $handed['linux-sha256'] = New-Handoff -Source $OutDir -Destination (Join-Path $HandoffDir 'linux') -File $linux }
     foreach ($k in $handed.Keys) { Write-Output2 $k $handed[$k] }
     Write-Output2 sha $sha; Write-Output2 msi $msiSource; Write-Output2 previous-tag $previousTag
     Write-Host "Prepared $tag; signed package: $msiSource. Nothing was published."; return

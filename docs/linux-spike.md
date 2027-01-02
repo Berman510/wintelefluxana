@@ -95,7 +95,8 @@ is `kernel`, whatever system it runs on:
 
 - Network, uptime, coverage, disk and CPU load panels read what the collector and Telegraf write on Linux, and PCIe errors
   take the place of WHEA.
-- Left out, with no Linux source yet: event log and crash panels (the journal), link speed, annotations, benchmarks.
+- Left out, with no Linux source yet: event log and crash panels (the journal), link speed, and every marker but those of
+  benchmarks. The spike recorded no benchmarks; the [Linux edition](linux.md#benchmarks-and-exports) does, and has their table and markers.
 - The game filter takes every game of the source, because native games have no `.exe` in their names.
 
 ## Trials for the Linux edition

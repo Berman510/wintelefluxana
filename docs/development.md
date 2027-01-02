@@ -244,7 +244,8 @@ It needs Python 3.11 and git, and works on Windows too. It writes `wintelefluxan
 - **No folder around the files:** the step that runs as root unpacks `root` from the top of the archive. Ark makes a folder when it
   extracts; `tar` does not.
 
-Releases do not have this package yet.
+Every release after 2.1.2 has it (`Test-ReleaseHasLinux`). The release builds it again from the released commit and compares it with the
+one of CI's job *Linux edition package (built twice)*: [step 4](#releases).
 
 ## Releases
 
@@ -309,10 +310,15 @@ package too, and [waits between the two for its signatures](#the-signed-package)
    - release notes: the written ones of the version, `docs/release-notes-<version>.md`, when there is such a file
      (its sections go to the release as they are, with links to that version's documentation), then the commits since the
      newest released ancestor. Without the file, add a **User-facing changes** list to the release by hand.
+
+   After 2.1.2, `tools/build_linux.py` also builds [the Linux package](#the-linux-package), its `.sha256` and its SBOM. Their names are
+   the same in every release: installed PCs look for them in the latest one.
 4. **Provenance.** The rebuilt ZIP's hash must equal the one the CI package job built and tested
-   (`release-checksum` artifact). Otherwise nothing is published. From 2.0.0 on both are the ZIP without the
-   app and the collector; the published ZIP is that one plus [the signed programs](#the-signed-package).
-5. **Publish.** A draft release is created and every asset uploaded, downloaded back and compared
+   (`release-checksum` artifact), and the Linux package's the one of the artifact `linux-package`. Otherwise nothing is published.
+   From 2.0.0 on both ZIPs are without the app and the collector; the published ZIP is that one plus
+   [the signed programs](#the-signed-package).
+5. **Publish.** A version that should have the signed package or the Linux package is refused without it, before anything is
+   created. Then a draft release is created and every asset uploaded, downloaded back and compared
    by hash. Only then is it published, which creates the tag at the commit.
 6. **Latest.** Set explicitly by git ancestry: a release becomes "latest" unless a newer commit
    is already released. A CI run that finishes late for an older commit never becomes latest.
@@ -331,7 +337,7 @@ approval and starts no signing job, also when an earlier release is still unfini
 
 | Job | What it does | Rights |
 |---|---|---|
-| Prepare | Steps 1 to 4 above, the app and the collector (`Build-Programs.ps1`, unsigned), and the package's files | Reads CI runs and draft releases (GitHub shows drafts only to a token that can write) |
+| Prepare | Steps 1 to 4 above, the app and the collector (`Build-Programs.ps1`, unsigned), and the package's files. Keeps the finished Linux package as `linux-files`: it is not signed | Reads CI runs and draft releases (GitHub shows drafts only to a token that can write) |
 | Sign the programs and scripts | **Approval 1 of 2.** Signs `wintelefluxana.exe`, `Wtf.Collector.exe` and the `.ps1`, `.psm1` and `.psd1` files of the package | The signing identity, nothing else |
 | Build the package | Checks the signed files, writes the programs' manifests again over them, builds the package from them, checks it | Reads the code |
 | Sign the package | **Approval 2 of 2.** Signs the `.msi` | The signing identity, nothing else |
@@ -346,6 +352,16 @@ and pass them on. No build tool runs next to the signing identity.
 and scripts* (**Review deployments**, `release-signing`). Some minutes later the run asks again, for *Sign the
 package*. The CI run on `master` starts a second Release run for the same commit. It waits its turn,
 finds everything published, signs nothing and changes nothing.
+
+**What a person does for a release**, and nobody else can:
+
+1. Before the merge: change `src/VERSION` in the pull request, write `docs/release-notes-<version>.md` with at least one `### `
+   section, and give it a `site` entry in the `docs` list of `website/content.json`, as 2.1.2 has. Then go through the
+   `check-before-publishing` comments in `README.md` and `docs/linux.md`. They name what has to be true, or tried on a real PC, first.
+2. Merge, when the required checks are green. Which checks block a merge is a setting of the repository (Settings > Rules or Branches).
+   A new CI job blocks nothing until it is added there; the release asks for every job of `ci.yml` in any case.
+3. The two approvals above.
+4. Afterwards: publish the website with the new release, which its own repository does.
 
 What is checked, by `tools/SignedMsi.psm1`:
 

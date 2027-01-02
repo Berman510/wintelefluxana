@@ -93,6 +93,12 @@ class Contents(Case):
         scripts = {n.rpartition("/")[2] for n in self.files if re.fullmatch(r"src/scripts/[^/]+", n)}
         self.assertEqual(scripts, set(build_linux.GENERATOR))
 
+    def test_the_readme_claims_no_test_that_was_not_made(self):
+        """This package has not been tried on SteamOS yet."""
+        text = self.files["README.txt"].decode()
+        self.assertIn("Made for SteamOS with AMD graphics.", text)
+        self.assertNotRegex(text, "(?i)tested")
+
     def test_modes_owners_and_times(self):
         for m in self.members:
             self.assertTrue(m.isfile() or m.isdir(), m.name)

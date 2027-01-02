@@ -125,9 +125,11 @@ function Add-BenchmarkPanel {
     <#
     Panel 803: benchmark sessions; -FrameCapture adds the exact FPS and frame-time columns. -SampledSource: the
     sentence that says where the sampled values come from (the 2.0 dashboard gives its own).
+    -Kernel: of a Linux PC, where every benchmark records every frame (linux/ltfa/benchmark.py).
     #>
     param([Parameter(Mandatory)][string]$TimeFilter, [switch]$FrameCapture,
-        [string]$SampledSource = '"sampled" values come from HWiNFO, one per second.')
+        [string]$SampledSource = '"sampled" values come from HWiNFO, one per second.', [switch]$Kernel)
+    if ($Kernel) { $FrameCapture = $true }
     # Benchmark sessions. Sampled FPS comes from the sensors in every run. The exact columns are filled only by a
     # PresentMon capture of every frame, so they are there only where benchmarks capture (-FrameCapture); a run
     # without a capture says "no capture" there. Every column has a width that fits its values (Grafana does not
@@ -153,6 +155,11 @@ function Add-BenchmarkPanel {
         $(if ($FrameCapture) { '"exact" values and the frame-time columns come from a PresentMon capture of every frame; a run without one shows "no capture". Do not compare a sampled value with an exact one. ' }
           else { 'Exact FPS and frame-time columns appear when benchmarks capture every frame (install.ps1 -FrameCapture). ' }) +
         'Temperatures and power cover the time the game was drawing where every frame was captured, else the whole run. Differences of 1-3% are normal run-to-run noise. Start says "not recorded" for runs saved before 1.7.2 (End minus Duration is the start). Details and comparisons: Compare-Benchmark.ps1.'
+    if ($Kernel) {
+        $bmDesc = 'Completed benchmarks of this PC, newest first: compare before/after a change. ' + $SampledSource +
+            ' "exact" values and the frame-time columns come from every frame of the game; a benchmark without them shows "no capture". Do not compare a sampled value with an exact one.' +
+            ' Temperatures and power cover the time the game was drawing where every frame was recorded, else the whole benchmark. Differences of 1-3% are normal. Details and comparisons: ltfa benchmark compare, on that PC.'
+    }
     TableP 803 'Benchmark sessions' $bmDesc @(
         Q "SELECT $bmSelect FROM ""wtf_benchmark"" WHERE $TimeFilter AND ""status"" = 'completed' ORDER BY time DESC LIMIT 100" '' $true 'table'
     ) $bmOv @([ordered]@{ id = 'organize'; options = [ordered]@{ renameByName = [ordered]@{ Time = 'End' }; indexByName = $bmIndex } })
@@ -162,7 +169,7 @@ function Add-HelpPanel {
     <#
     Panels 1201-1203: legend, how to use, links. -VersionFile picks the docs of that release. -SensorGap: why the
     sensors alone can go missing, as part of the sentence on gaps (the 2.0 dashboard gives its source's reason).
-    -Kernel: of a Linux PC, whose dashboard has no markers and no benchmarks yet.
+    -Kernel: of a Linux PC, whose only markers are its benchmarks.
     #>
     param([string]$VersionFile = (Join-Path (Split-Path -Parent $PSScriptRoot) 'VERSION'),
         [string]$SensorGap = 'HWiNFO was closed or its shared memory expired (HWiNFO Free: 12 hours)', [switch]$Kernel)
@@ -172,7 +179,7 @@ function Add-HelpPanel {
     $docRef = if ($docVer -match '^\d+\.\d+\.\d+$') { "v$docVer" } else { 'master' }
     $docs = "https://github.com/Berman510/wintelefluxana/blob/$docRef/docs"
     if ($Kernel) {
-        TextP 1201 'Gaps in the graphs' @"
+        TextP 1201 'Gaps and markers in the graphs' @"
 A gap means nothing was collected, or nothing reached InfluxDB:
 
 - the PC was off or asleep, or collection was paused or stopped
@@ -181,7 +188,7 @@ A gap means nothing was collected, or nothing reached InfluxDB:
 
 The **Collector & pipeline health** row helps to tell these apart.
 
-Events of the system log, notes and benchmarks are not recorded on Linux yet, so there are no markers on the graphs.
+A purple region is a benchmark, from its start to its end (**Benchmark sessions** at the top of the dashboard; hover it for details). Events of the system log and notes are not recorded on Linux yet, so they have no markers.
 "@
         TextP 1202 'How to use this dashboard' @"
 - **Time range** (top right): every panel, peak and count covers it. Drag across a graph to zoom in.
@@ -191,6 +198,7 @@ Events of the system log, notes and benchmarks are not recorded on Linux yet, so
 "@
         TextP 1203 'Links' @"
 - [Dashboard guide]($docs/dashboard.md): every row explained. Some panels it describes are not on a Linux PC.
+- [LTFA on Linux]($docs/linux.md): benchmarks, exports and everything else of this PC's collector
 - [wintelefluxana on GitHub](https://github.com/Berman510/wintelefluxana): releases, issues
 "@
         return
@@ -229,8 +237,11 @@ Gaps with no marker mean nothing was collected or nothing reached InfluxDB: the 
 }
 
 function Get-DashboardAnnotation {
-    <# The markers and regions drawn on the graphs, for New-DashboardModel -Annotations. #>
-    param([Parameter(Mandatory)][string]$TimeFilter)
+    <#
+    The markers and regions drawn on the graphs, for New-DashboardModel -Annotations. -Kernel: of a Linux PC, whose collector
+    writes benchmarks, but no events, changes, downtime or pauses.
+    #>
+    param([Parameter(Mandatory)][string]$TimeFilter, [switch]$Kernel)
     $ds = Get-DsRef
     $crashSource = '/^(nvlddmkm|amdkmdag|Display|Microsoft-Windows-WHEA-Logger|Microsoft-Windows-Kernel-Power|EventLog|Application Error|Application Hang)$/'
     $annotations = @(
@@ -253,6 +264,7 @@ function Get-DashboardAnnotation {
             query = "SELECT ""title"", ""text"", ""time_end"" FROM ""wtf_collection_pause"" WHERE $TimeFilter"
             titleColumn = 'wtf_collection_pause.title'; textColumn = 'wtf_collection_pause.text'; timeEndColumn = 'wtf_collection_pause.time_end' }
     )
+    if ($Kernel) { $annotations = @($annotations | Where-Object { $_.name -clike 'Benchmark *' }) }
     # Column names: Grafana 13's InfluxDB plugin (grafana-influxdb-datasource, src/response_parser.ts) names each column of
     # an annotation query "<measurement>.<field>" and matches titleColumn and timeEndColumn exactly, textColumn and
     # tagsColumn by "contains" (tags first). So every mapping carries the full name: with a bare "time_end" every region

@@ -86,6 +86,8 @@ Side menu: a Decky plugin was ruled out, because Decky's store does not take mos
      nothing: no full export, no server address or password shown or changed, and a running benchmark or a pause is always visible in the tray.
    - Turning it on creates Steam's debugging switch file when it is missing, and says the above plainly first. Turning it off
      removes that file only if we made it and Decky is not installed; otherwise it stays and setup says so.
+   - It is turned on and off in setup, as its last step: a failed setup or upgrade leaves the side menu and the switch file as they were, and
+     a side menu that cannot be turned on fails no setup.
    - If Steam changes and the menu cannot be extended, it changes nothing, and the tray says "not supported by this Steam version".
    - **To be proven first:** buttons that work with a controller, and the settings window over a running game in Game Mode. If that window
      is not reliable, the settings are pages in the side menu, and only server addresses and passwords stay in Desktop Mode.

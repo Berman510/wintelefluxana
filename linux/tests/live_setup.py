@@ -378,22 +378,48 @@ def local(work: Path, programs: Path) -> None:
         check(f"{what} is known as LTFA's own", f"{what} at " in text and "LTFA's own on this PC" in text, text.strip().splitlines()[-1])
     check("nothing was changed", pc.files() == before and all(pc.active(u) for u in OURS))
 
+    part("The side menu, with a made-up folder of Steam")
+    switch, menu, warning = pc.home / ".steam/steam/.cef-enable-remote-debugging", "ltfa-sidemenu.service", "any program on this PC can control Steam's interface"
+
+    def side_menu() -> tuple[bool, bool, bool]:
+        return pc.active(menu), "enabled" in pc.systemctl("is-enabled", menu).split(), switch.exists()
+    before = pc.files()
+    check("it is off to begin with, and setup did not speak of it", side_menu() == (False,) * 3 and warning not in text)
+    _, text = pc.ltfa("setup", "--yes", "--side-menu", want=0)
+    check("without Steam setup says why it is missing, and changes nothing", "could not be set up, and everything else works" in text
+          and "Steam's folder was not found" in text and side_menu() == (False,) * 3 and pc.files().keys() == before.keys(), text.strip().splitlines()[-4:])
+    switch.parent.mkdir(parents=True)
+    _, text = pc.ltfa("setup", "--yes", "--side-menu", want=0)
+    check("its warning is the first that is said", 0 <= text.find(warning) < text.find("(beta)"), text[:200])
+    check("it is on, now and at every sign-in, and Steam's switch is there", side_menu() == (True,) * 3 and "Restart Steam once" in text, side_menu())
+    _, text = pc.ltfa("setup", "--yes", "--no-side-menu", want=0)
+    check("off: as before, and setup says what becomes of the port", side_menu() == (False,) * 3 and pc.files().keys() == before.keys()
+          and "debugging port closes at Steam's next start" in text, sorted(pc.files().keys() ^ before.keys()) or text.strip().splitlines()[-4:])
+    pc.ltfa("setup", "--yes", "--side-menu", want=0)
+    _, text = pc.ltfa("setup", "--yes", "--no-side-menu", want=1, LTFA_FAIL="verify")
+    check("a setup that fails does not turn it off", side_menu() == (True,) * 3, side_menu())
+    _, text = pc.ltfa("setup", "--yes", want=0)
+    check("and later ones keep it", side_menu() == (True,) * 3 and warning not in text, side_menu())
+    time.sleep(3)
+    check("it waits for Steam without an error", pc.systemctl("show", "--property=NRestarts", "--value", menu) == "0" and pc.active(menu))
+
     part("An upgrade that fails, and one that works")
     pc.systemctl("start", "ltfa-tray.service")
     time.sleep(2)
     check("(the tray icon's program runs)", pc.active("ltfa-tray.service"))
-    both = [pc.pid("ltfa-control.service"), pc.pid("ltfa-tray.service")]
+    both = [pc.pid("ltfa-control.service"), pc.pid("ltfa-tray.service"), pc.pid(menu)]
     was = {n: t for n, t in pc.files().items()}
     newer = another_version(pc.work, "9.9.9")
     _, text = pc.ltfa("setup", "--yes", tree=newer, want=1, LTFA_FAIL="verify")
     now = pc.files()
     check("everything is as it was", now == was, [n for n in was.keys() | now.keys() if was.get(n) != now.get(n)][:9] or "")
     check("and runs", all(pc.active(u) for u in ("ltfa-telegraf.service", "ltfa-influxdb.service", "ltfa-grafana.service")))
-    again = [pc.pid("ltfa-control.service"), pc.pid("ltfa-tray.service")]
-    check("the control service and the tray icon run again, with the old program", "0" not in again and not {*both} & {*again}
+    again = [pc.pid("ltfa-control.service"), pc.pid("ltfa-tray.service"), pc.pid(menu)]
+    check("the control service, the tray icon and the side menu run again, with the old program", "0" not in again and not {*both} & {*again}
           and (pc.control("Status") or {}).get("version") == state["version"], [both, again])
     pc.ltfa("setup", "--yes", tree=newer, want=0)
-    check("they have the new program", (pc.control("Status") or {}).get("version") == "9.9.9" and pc.pid("ltfa-tray.service") not in ("0", again[1]))
+    check("they have the new program", (pc.control("Status") or {}).get("version") == "9.9.9" and pc.pid("ltfa-tray.service") not in ("0", again[1])
+          and pc.pid(menu) not in ("0", again[2]) and side_menu() == (True,) * 3)
     check("with a mark again after an update of the root part", len(pc.json("pc")["mark"]) == 64)
     check("the new version is the only one", [p.name for p in (pc.data / "app").iterdir() if not p.is_symlink()] == ["9.9.9"])
     check("Telegraf runs the new program", "9.9.9" in (pc.config / "telegraf.conf").read_text())
@@ -408,7 +434,8 @@ def local(work: Path, programs: Path) -> None:
     check("only the PC's ID, the export and the benchmark are left beside the data", len(kept) > 1 and [n for n in left if n not in kept] == [
         ".local/share/ltfa/pc.json"], left)
     check("no units", not list((pc.home / ".config/systemd/user").rglob("ltfa-*")))
-    check("nothing of it runs", not any(pc.active(u) for u in (*OURS, "ltfa-control.service", "ltfa-tray.service")))
+    check("nothing of it runs", not any(pc.active(u) for u in (*OURS, "ltfa-control.service", "ltfa-tray.service", menu)))
+    check("Steam's switch is gone too, and uninstall says what becomes of the port", not switch.exists() and "debugging port closes at Steam's next start" in text, text)
     check("and the bus starts nothing any more", subprocess.run(["busctl", "--user", "status", CONTROL], env=pc.env, capture_output=True).returncode != 0
           and CONTROL not in subprocess.run(["busctl", "--user", "list", "--activatable"], env=pc.env, capture_output=True, text=True).stdout)
     pc.ltfa("uninstall", want=0)
@@ -422,7 +449,7 @@ def local(work: Path, programs: Path) -> None:
     shutil.rmtree(pc.tools / "telegraf-1.40.4")
     pc.ltfa("uninstall", "--remove-data", "--yes", want=0)
     usual = {".local", ".local/share", ".local/bin", ".local/state", ".config", ".config/systemd", ".config/systemd/user",
-             ".config/autostart", ".local/share/applications"}         # folders of every desktop
+             ".config/autostart", ".local/share/applications", ".steam", ".steam/steam"}         # folders of every desktop, and Steam's
     left = sorted({str(p.relative_to(pc.home)) for p in pc.home.rglob("*")} - usual)
     check("nothing is left, though parts were gone before", not left, left)
 
@@ -568,10 +595,10 @@ def cut(work: Path, programs: Path) -> None:
     pc, other = MadeUpPc(work, "pc", programs), MadeUpPc(work, "other", programs)
     pc.start(), other.start()
 
-    def hanging(pc: MadeUpPc, step: str) -> subprocess.Popen:
+    def hanging(pc: MadeUpPc, step: str, *choices: object) -> subprocess.Popen:
         """A setup that got as far as the end of this step, and stays there."""
         while True:
-            p, text = pc.begin("setup", "--local", "--yes", LTFA_HANG=step), ""
+            p, text = pc.begin("setup", "--local", "--yes", *choices, LTFA_HANG=step), ""
             for line in p.stdout:
                 text += line
                 if f"hanging in {step}" in line:
@@ -617,20 +644,51 @@ def cut(work: Path, programs: Path) -> None:
         text = p.communicate(timeout=60)[0]
         left = {n for n in other.files() if not n.endswith("pc.json")}
         check(f"{number.name}: undone", p.returncode == 130 and not left and not other.active("ltfa-grafana.service"), left or text.strip().splitlines()[-1])
-    ours, theirs = pty.openpty()
-    p = subprocess.Popen(["setsid", "--ctty", sys.executable, "-B", __file__, "--driver", LINUX, "setup", "--local", "--yes"],
-                         env=other.env | {"LTFA_HANG": "collector"}, stdin=theirs, stdout=theirs, stderr=theirs)
-    os.close(theirs)
-    text = ""
-    while "hanging in collector" not in text and p.poll() is None:
-        try:
-            text += os.read(ours, 4096).decode(errors="replace")
-        except OSError:
+    while True:
+        ours, theirs = pty.openpty()
+        p = subprocess.Popen(["setsid", "--ctty", sys.executable, "-B", __file__, "--driver", LINUX, "setup", "--local", "--yes"],
+                             env=other.env | {"LTFA_HANG": "collector"}, stdin=theirs, stdout=theirs, stderr=theirs)
+        os.close(theirs)
+        text = ""
+        while "hanging in collector" not in text and p.poll() is None:
+            try:
+                text += os.read(ours, 4096).decode(errors="replace")
+            except OSError:
+                break
+        os.close(ours)          # the window is closed: a signal comes, and nothing can be written any more
+        code = p.wait(90)
+        if "hanging" in text or not PORT_TAKEN.search(text):
             break
-    os.close(ours)              # the window is closed: a signal comes, and nothing can be written any more
-    code = p.wait(90)
+        print("  (the port was taken by another part: again)", flush=True)
     left = {n for n in other.files() if not n.endswith("pc.json")}
-    check("a terminal window that was closed: undone", "hanging" in text and code == 130 and not left and not any(other.active(u) for u in UNITS), left or code)
+    check("a terminal window that was closed: undone", "hanging" in text and code == 130 and not left and not any(other.active(u) for u in UNITS),
+          left or f"{code}: {text.strip()[-300:]}")
+
+    part("A first install with choices of its own, killed before its database was made")
+    fresh = MadeUpPc(work, "fresh", programs)       # the servers' data of an install that was undone stays, and is not moved to a drive
+    fresh.start()
+    folder = fresh.work / "a drive"
+    folder.mkdir()
+    p = hanging(fresh, "program", "--days", "0", "--data-folder", folder)
+    code, text = fresh.ltfa("status")
+    check("status while it is at work", code == 1 and "Setup of LTFA is running" in text and "cut off" not in text, text.strip())
+    p.kill()
+    p.wait()
+    code, text = fresh.ltfa("status")
+    check("and after it was killed", code == 1 and "cut off" in text and "is running" not in text, text.strip())
+    fresh.ltfa("setup", "--yes", want=0)
+
+    def kept() -> tuple[list[str], int]:
+        s, read = fresh.json("settings"), fresh.json("secrets")["influx_read"]
+        return [r["duration"] for r in Influx(s["influx_url"], read["user"], read["password"]).query(
+            s["database"], f'SHOW RETENTION POLICIES ON "{s["database"]}"')], s["days"]
+    check("the next run keeps everything that is recorded, as chosen", kept() == (["0s"], 0), kept())
+    check("on the drive that was chosen", (fresh.data / "influxdb").resolve() == folder / "ltfa-influxdb" and (folder / "ltfa-influxdb/meta").is_dir())
+    fresh.ltfa("uninstall", want=0)
+    (fresh.data / "influxdb").unlink()              # a system that was set up anew, and the same drive
+    (fresh.data / "pc.json").unlink()
+    fresh.ltfa("setup", "--local", "--data-folder", folder, "--yes", want=0)
+    check("installed again with that drive, it is the same database, with all of its history", kept() == (["0s"], 0), kept())
 
 
 UNITS = ("ltfa-telegraf.service", "ltfa-influxdb.service", "ltfa-grafana.service")

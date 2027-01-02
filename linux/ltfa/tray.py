@@ -54,7 +54,7 @@ TOKENS = ("XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID")     # what a new window 
 class Id(IntEnum):
     """The entries. Their numbers and their order never change while the tray runs, only what they show."""
     ROOT = 0
-    TITLE, COLLECTOR, SENSORS, INFLUXDB, GAP, PROBLEM = range(1, 7)
+    TITLE, COLLECTOR, SENSORS, INFLUXDB, GAP, PROBLEM, SIDE_MENU = range(1, 8)
     DASHBOARD, CASE_DISPLAY = 10, 11
     PAUSE, BENCHMARK, CANCEL, CHANGE_GAME = range(20, 24)
     EXPORT, LAST_30, CUSTOM, EXPORTS_FOLDER = range(30, 34)
@@ -63,7 +63,7 @@ class Id(IntEnum):
 
 SEPARATORS = range(90, 95)
 TREE: dict[int, tuple[int, ...]] = {
-    Id.ROOT: (Id.TITLE, Id.COLLECTOR, Id.SENSORS, Id.INFLUXDB, Id.GAP, Id.PROBLEM, 90, Id.DASHBOARD, Id.CASE_DISPLAY, 91,
+    Id.ROOT: (Id.TITLE, Id.COLLECTOR, Id.SENSORS, Id.INFLUXDB, Id.GAP, Id.PROBLEM, Id.SIDE_MENU, 90, Id.DASHBOARD, Id.CASE_DISPLAY, 91,
               Id.PAUSE, Id.BENCHMARK, Id.CANCEL, Id.CHANGE_GAME, Id.EXPORT, 92, Id.UPDATE, Id.SETTINGS, Id.RESCAN, 93, Id.EXIT),
     Id.EXPORT: (Id.LAST_30, Id.CUSTOM, 94, Id.EXPORTS_FOLDER),
 }
@@ -111,6 +111,8 @@ def view(status: dict | None, error: str = "", now: float = 0, asking: bool = Fa
         items[id_] = Item(text, False, dot=dot)
     items[Id.GAP] = Item(_gap(s["missing"]) if s["missing"] else "Not measured", visible=known and bool(s["missing"]))
     items[Id.PROBLEM] = Item(_short(f"Needs attention: {s['problems'][0]}", 107).rstrip(".") + "..." if s["problems"] else "Needs attention", visible=known and bool(s["problems"]))
+    side = s.get("side_menu") or {"state": "off", "text": ""}           # a person can do something about these three only
+    items[Id.SIDE_MENU] = Item(_short(f"Side menu: {side['text']}", 110), False, side["state"] in ("restart", "unsupported", "blocked"))
 
     items[Id.DASHBOARD] = Item("Open dashboard") if s["dashboard"] else Item(
         "Open dashboard (no address configured)" if known and "dashboard" not in s["checking"] else "Open dashboard", False)
@@ -140,16 +142,17 @@ def _benchmark_items(items: dict[int, Item], s: dict, paused: bool | None, usabl
     there, runs = s["benchmarks"] is not None, b["running"]
     name = _short(runs["name"], 40) if runs else ""
     # By what it does where that is known: after the clock was set back its start can be later than now although it runs.
-    waits = bool(runs) and not runs["interrupted"] and runs["started"] > now and not (doing or "").startswith("measuring")
+    ending = bool(runs) and bool(runs.get("ending"))
+    waits = bool(runs) and not runs["interrupted"] and not ending and runs["started"] > now and not (doing or "").startswith("measuring")
     empty = bool(runs) and runs["interrupted"] and runs.get("open_because") == "not begun"
     if empty:                                   # there is nothing to finish: it can only be removed, which is what Cancel does
         item = Item(f"Benchmark cut short before its start: {name}", False)
     elif runs and runs["interrupted"]:
         item = Item({"restart": f"Finish benchmark that was cut short: {name}...", "influxdb": f"Finish benchmark (its result needs InfluxDB): {name}..."}.get(
             runs.get("open_because", ""), f"Finish benchmark: {name}..."), usable)
-    elif doing == "stopping":
+    elif doing == "stopping" and not ending:
         item = Item("Stopping the benchmark...", False)
-    elif doing and doing.startswith("working out"):
+    elif ending or doing and doing.startswith("working out"):
         item = Item("Working out the benchmark...", False)
     elif waits:
         item = Item(f"Benchmark starts in {math.ceil(runs['started'] - now)} s: switch to the game", False)
@@ -186,7 +189,7 @@ def tooltip(status: dict | None, error: str = "") -> tuple[str, str]:
     benchmark = status["benchmarks"] and status["benchmarks"]["running"]
     names = (("collector", "Collector"), ("sensors", "Sensors"), ("influxdb", "InfluxDB"))
     lines = [(name, status["lines"][key]) for key, name in names]
-    return "LTFA: benchmark running" if benchmark and not benchmark["interrupted"] else "LTFA", "\n".join(
+    return "LTFA: benchmark running" if benchmark and not benchmark["interrupted"] and not benchmark.get("ending") else "LTFA", "\n".join(
         _short(f"{name}: {line['state']}{'' if line['state'] == 'healthy' else ' - ' + line['detail']}", 80) for name, line in lines)
 
 
@@ -251,7 +254,8 @@ def export_window(custom: bool, problem: str = "", start: str = "30 minutes ago"
     text = "For example: 30 minutes ago, now, yesterday at 10pm, last monday 22:30, 2026-12-08 21:14\n\n" if custom else "The last 30 minutes.\n\n"
     return _message("Export diagnostics", text + "Saves this PC's measurements of that time as one ZIP in your exports folder. Nothing is uploaded.",
                     "Export", "Cancel", problem, [*times, {"name": "privacy", "label": "", "kind": "choice", "hint": "", "value": "shareable", "options": [
-                        ["shareable", "Shareable (for a vendor or a forum): hardware readings; no names, serial numbers, messages or notes"],
+                        ["shareable", "Shareable (for a vendor or a forum): hardware readings and the names of games, without notes. This PC's names, addresses and "
+                         "serial numbers are replaced where the check finds them; its README says what it cannot find. Look through it before you publish it."],
                         ["full", "Full (for your own analysis): everything recorded, with this PC's name. Do not post it."]]}])
 
 

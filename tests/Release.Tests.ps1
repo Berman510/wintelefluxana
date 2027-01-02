@@ -211,6 +211,19 @@ Describe 'The signed package of a release (from 1.14.0 on)' {
         $old = @(Get-ReleaseAssetName 1.13.2); $old | Should -HaveCount 9; $old -join ' ' | Should -Not -Match '\.msi'
         @(Get-ReleaseAssetName 1.14.0 | Where-Object { $_ -notin @(Get-ReleaseAssetName 1.14.0 -WithoutMsi) }) | Should -Be @($msi, "$msi.sha256")
     }
+    It 'the Linux package is part of <v>: <has>' -ForEach @(@{ v = '2.1.1'; has = $false }, @{ v = '2.1.2'; has = $false }, @{ v = '2.1.3'; has = $true }, @{ v = '2.2.0'; has = $true }, @{ v = '10.0.0'; has = $true }, @{ v = '0.0.99'; has = $false }) {
+        Test-ReleaseHasLinux $v | Should -Be $has
+        $linux = 'wintelefluxana-linux-x64.tar.gz', 'wintelefluxana-linux-x64.tar.gz.sha256', 'wintelefluxana-linux-x64.sbom.cdx.json'
+        @(Get-ReleaseAssetName $v | Where-Object { $_ -in $linux }) | Should -Be @(if ($has) { $linux })
+        @(Get-ReleaseAssetName $v -WithoutMsi | Where-Object { $_ -in $linux }) | Should -BeNullOrEmpty -Because 'Build-Release.ps1 does not build them'
+    }
+    It 'the names are those the build writes and a Linux PC looks for' {
+        $repo = Split-Path -Parent $PSScriptRoot; $name, $sum, $sbom = Get-ReleaseLinuxName 2.1.3
+        $build = [IO.File]::ReadAllText("$repo\tools\build_linux.py")
+        $build | Should -Match "(?m)^PACKAGE = ""$([regex]::Escape($name))""\r?$"; $build | Should -Match "(?m)^SBOM = ""$([regex]::Escape($sbom))""\r?$"
+        $sum | Should -BeExactly "$name.sha256"
+        foreach ($f in 'linux\root\update', 'linux\ltfa\updates.py', 'docs\linux.md') { [IO.File]::ReadAllText("$repo\$f") | Should -Match ([regex]::Escape($name)) -Because $f }
+    }
     It 'a merge changed VERSION or it did not: <Before>' -ForEach @(@{ Before = "1.13.1`n"; is = $true }, @{ Before = "1.14.0`r`n"; is = $false }, @{ Before = ''; is = $true }) { Test-VersionChanged -Version 1.14.0 -Before $Before | Should -Be $is }
     It 'comes from <source> for <case>' -ForEach @(
         @{ case = 'a version before 1.14.0'; v = '1.13.2'; r = $null; h = ''; source = 'none' }
@@ -282,6 +295,7 @@ $s = "$HandoffDir-stage"; [void][IO.Directory]::CreateDirectory($s); [IO.File]::
 @{ 'payload-sha256' = New-Handoff -Source $s -Destination "$HandoffDir\payload"; 'scripts-sha256' = New-Handoff -Source $s -Destination "$HandoffDir\scripts" }
 '@, $script:Utf8)
             [IO.File]::WriteAllText("$r\tools\Build-Programs.ps1", 'param($Version, $OutDir) @{ AppPackage = "app-$Version"; CollectorPackage = "collector-$Version" }', $script:Utf8)
+            [IO.File]::WriteAllText("$r\tools\build_linux.py", "stand-in: see python in drive.ps1`n", $script:Utf8)
             $null = Invoke-GitIn $r init -q -b master
             foreach ($v in $Before, $Version) { [IO.File]::WriteAllText("$r\src\VERSION", "$v`n", $script:Utf8); $null = Invoke-GitIn $r add -A; $null = Invoke-GitIn $r commit -q --allow-empty -m $v }
             $r
@@ -290,9 +304,11 @@ $s = "$HandoffDir-stage"; [void][IO.Directory]::CreateDirectory($s); [IO.File]::
             <#
             In a process of its own, with a gh that knows one good CI run and no release, and notes every call.
             -ArtifactZip: the signed package an earlier release run kept, served the way GitHub's API does.
+            Its python is a stand-in for tools/build_linux.py. `$env:CI_LINUX is the hash CI has for the Linux package ('' = no artifact).
             #>
             [IO.File]::WriteAllText("$Repo\drive.ps1", @"
 `$ErrorActionPreference = 'Stop'
+`$env:TEMP = `$env:TMP = (New-Item -ItemType Directory -Force -Path '$Repo\temp').FullName      # what the script downloads stays in here
 `$global:Sha = (& git -C '$Repo' rev-parse HEAD).Trim(); `$global:Created = `$false
 function global:gh {
     `$global:LASTEXITCODE = 0; `$line = "`$args"
@@ -302,6 +318,13 @@ function global:gh {
     elseif (`$line -match 'actions/runs/6') { '{"id":6,"event":"push","head_branch":"master","path":".github/workflows/release.yml","repository":{"full_name":"o/r"},"head_repository":{"full_name":"o/r"}}' }
     elseif (`$line -match 'actions/artifacts\?name=([^&]+)') { if ('$ArtifactZip') { '{"artifacts":[{"id":7,"expired":false,"workflow_run":{"id":6},"name":"' + `$Matches[1] + '"}]}' } else { '{"artifacts":[]}' } }
     elseif (`$line -match '/releases\?') { '[]' }
+    elseif (`$line -match '^run download 5 .*--name (\S+) --dir (.+)`$') {
+        `$name, `$dir = `$Matches[1], `$Matches[2]
+        if (`$name -eq 'linux-package' -and -not `$env:CI_LINUX) { `$global:LASTEXITCODE = 1; return 'no artifact matches any of the names' }
+        `$null = New-Item -ItemType Directory -Force -Path `$dir
+        if (`$name -eq 'linux-package') { [IO.File]::WriteAllText("`$dir\wintelefluxana-linux-x64.tar.gz.sha256", "`$env:CI_LINUX  wintelefluxana-linux-x64.tar.gz`n") }
+        else { foreach (`$f in Get-ChildItem '$Repo\dist\*.zip') { [IO.File]::WriteAllText("`$dir\`$(`$f.Name).sha256", (Get-FileHash `$f.FullName).Hash.ToLower() + "  `$(`$f.Name)`n") } }
+    }
     elseif (`$line -match 'git/ref/tags') { `$global:LASTEXITCODE = 1; 'HTTP 404' }
     elseif (`$line -match '^release create') { `$global:LASTEXITCODE = 1; 'stand-in: stopped at the upload' }
     else { `$global:LASTEXITCODE = 1; "unexpected: `$line" }
@@ -311,6 +334,16 @@ function global:Invoke-WebRequest {
     if (`$Uri -notmatch 'actions/artifacts/7/zip`$') { throw "unexpected: `$Uri" }
     if (`$Headers.Accept -notmatch '^application/(vnd\.github\+)?json`$') { throw "415 Unsupported 'Accept' header: '`$(`$Headers.Accept)'. Must accept 'application/json'." }
     Copy-Item -LiteralPath '$ArtifactZip' -Destination `$OutFile
+}
+function global:python {
+    `$global:LASTEXITCODE = 0
+    if ("`$args" -notmatch '^-I -B \S.*build_linux\.py --out (.+)`$') { throw "unexpected: python `$args" }
+    `$to = `$Matches[1]; `$null = New-Item -ItemType Directory -Force -Path `$to; `$p = "`$to\wintelefluxana-linux-x64.tar.gz"
+    if (`$env:LINUX_FAILS) { `$global:LASTEXITCODE = 1; return }
+    [IO.File]::WriteAllText(`$p, 'linux'); `$h = (Get-FileHash `$p).Hash.ToLower()
+    [IO.File]::WriteAllText("`$p.sha256", "`$h  wintelefluxana-linux-x64.tar.gz`n")
+    `$version = [IO.File]::ReadAllText('$Repo\src\VERSION').Trim()
+    [IO.File]::WriteAllText("`$to\wintelefluxana-linux-x64.sbom.cdx.json", '{"metadata":{"component":{"version":"' + `$version + '","hashes":[{"alg":"SHA-256","content":"' + `$h + '"}],"externalReferences":[{"type":"vcs","url":"https://github.com/o/r/tree/' + `$global:Sha + '"}]}}}')
 }
 Set-Location '$Repo'
 & '$Repo\tools\Publish-Release.ps1' -Repository o/r -RequiredJobs unit $Arguments
@@ -384,6 +417,78 @@ Set-Location '$Repo'
         $y.Gh | Should -Match '(?m)^release create v1\.13\.2 .*--draft'
         $y.Gh | Should -Not -Match '\.msi'
     }
+    Context 'the Linux package, from the version after 2.1.2 on' {
+        BeforeAll {
+            Import-Module (Join-Path $script:Tools 'SignedMsi.psm1') -Force
+            $script:LinuxHash = '{0}' -f ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::ASCII.GetBytes('linux'))) -replace '-').ToLower()
+            $script:Checked = '-PrepareOnly -CiRunId 5'
+            function Invoke-PublishStep([string]$Repo, [hashtable]$Out, [string]$More) {
+                # What the publish job does, up to the signed package: that one comes after the Linux package is checked.
+                $files = New-Handoff -Source "$Repo\dist" -Destination "$Repo\handoff\release" -File @(@(Get-ReleaseAssetName $Out.version -WithoutMsi) + "wintelefluxana-$($Out.version).notes.md")
+                Invoke-Publish $Repo "-PreparedDir handoff\release -PreparedSha256 $files -OutDir dist2 $More"
+            }
+        }
+        AfterEach { $env:CI_LINUX = $env:LINUX_FAILS = $null }
+        It 'is built from the commit, compared with the one CI built and handed over, while the rest waits to be signed' {
+            $r = New-StandInRepository 2.1.3 -Before 2.1.2; $env:CI_LINUX = $LinuxHash
+            $x = Invoke-Publish $r $Checked
+            $x.Out.msi | Should -Be 'sign' -Because $x.Text
+            $x.Out.ContainsKey('files-sha256') | Should -BeFalse -Because 'the files with the signed programs are not made yet'
+            Get-HandoffProblem -Path "$r\handoff\linux" -ListSha256 $x.Out['linux-sha256'] | Should -BeNullOrEmpty
+            @(Get-ChildItem "$r\handoff\linux\files" | ForEach-Object Name | Sort-Object) | Should -Be @(Get-ReleaseLinuxName 2.1.3 | Sort-Object)
+            $x.Gh | Should -Match '(?m)^run download 5 .*--name linux-package '; $x.Gh | Should -Not -Match '(?m)^release '
+        }
+        It 'stops the release when <Name>' -ForEach @(
+            @{ Name = 'CI built another one'; Ci = 'a' * 64; Said = 'differs from the one CI built' }
+            @{ Name = 'CI built none'; Ci = ''; Said = 'no artifact matches' }
+            @{ Name = 'it cannot be built'; Ci = 'a' * 64; Fails = '1'; Said = 'The Linux package was not built' }
+        ) {
+            $r = New-StandInRepository 2.1.3 -Before 2.1.2; $env:CI_LINUX = $Ci; $env:LINUX_FAILS = $Fails
+            $x = Invoke-Publish $r $Checked
+            $x.Text | Should -Match $Said; $x.Out.ContainsKey('action') | Should -BeFalse; $x.Out.ContainsKey('linux-sha256') | Should -BeFalse
+            $x.Gh | Should -Not -Match '(?m)^release '
+        }
+        It 'is not published without it, with a changed one, or with one of another commit' {
+            $r = New-StandInRepository 2.1.3 -Before 2.1.2; $env:CI_LINUX = $LinuxHash
+            $x = Invoke-Publish $r $Checked; $sha = $x.Out['linux-sha256']
+            $y = Invoke-PublishStep $r $x.Out ''
+            $y.Text | Should -Match 'not published without its Linux package'; $y.Gh | Should -Not -Match '(?m)^release '
+            Remove-Item "$r\handoff\release" -Recurse
+            $y = Invoke-PublishStep $r $x.Out "-LinuxDir handoff\linux -LinuxSha256 $sha"
+            $y.Text | Should -Match 'not published without its signed package' -Because 'the Linux package is the right one'
+            # The same files, handed over again with an SBOM of another commit.
+            Copy-Item "$r\handoff\linux\files" "$r\other" -Recurse; $sbom = "$r\other\wintelefluxana-linux-x64.sbom.cdx.json"
+            [IO.File]::WriteAllText($sbom, ([IO.File]::ReadAllText($sbom) -replace '/tree/[0-9a-f]{40}', "/tree/$('b' * 40)"))
+            $again = New-Handoff -Source "$r\other" -Destination "$r\handoff\other"; Remove-Item "$r\handoff\release" -Recurse
+            $y = Invoke-PublishStep $r $x.Out "-LinuxDir handoff\other -LinuxSha256 $again"
+            $y.Text | Should -Match 'is not of this commit'; $y.Gh | Should -Not -Match '(?m)^release '
+            [IO.File]::WriteAllText("$r\handoff\linux\files\wintelefluxana-linux-x64.tar.gz", 'other'); Remove-Item "$r\handoff\release" -Recurse
+            $y = Invoke-PublishStep $r $x.Out "-LinuxDir handoff\linux -LinuxSha256 $sha"
+            $y.Text | Should -Match 'wintelefluxana-linux-x64\.tar\.gz is not the listed file'; $y.Gh | Should -Not -Match '(?m)^release '
+        }
+        It 'is uploaded with the other files, once the signed package is there too' {
+            # What is signed is the subject of ReleaseSigning.Tests.ps1: here the two checks of it say yes.
+            $r = New-StandInRepository 2.1.3 -Before 2.1.2; $env:CI_LINUX = $LinuxHash
+            $x = Invoke-Publish $r $Checked
+            $module = "$r\tools\SignedMsi.psm1"
+            [IO.File]::WriteAllText($module, [IO.File]::ReadAllText($module).Replace('Export-ModuleMember ', "function Get-ReleaseSignatureProblem { '' }`nfunction Get-ReleaseZipProblem { '' }`nExport-ModuleMember "), $script:Utf8)
+            [void][IO.Directory]::CreateDirectory("$r\m"); foreach ($n in 'wintelefluxana-2.1.3.msi', 'wintelefluxana-2.1.3.msi.sha256') { [IO.File]::WriteAllText("$r\m\$n", $n) }
+            $sha = New-Handoff -Source "$r\m" -Destination "$r\handoff\msi"
+            $y = Invoke-PublishStep $r $x.Out "-MsiDir handoff\msi -MsiSha256 $sha -LinuxDir handoff\linux -LinuxSha256 $($x.Out['linux-sha256'])"
+            $create = [regex]::Match($y.Gh, '(?m)^release create v2\.1\.3 .*$').Value
+            $create | Should -Match '--draft' -Because $y.Text
+            @([regex]::Matches($create, '(?<=dist2\\)\S+') | ForEach-Object Value | Where-Object { $_ -notlike '*.notes.md' } | Sort-Object) | Should -Be @(Get-ReleaseAssetName 2.1.3 | Sort-Object)
+            $y.Gh | Should -Not -Match '--draft=false' -Because 'the upload did not work'
+        }
+        It 'is not part of an older release, which is made and checked as before' {
+            $r = New-StandInRepository 2.1.2 -Before 2.1.1
+            $x = Invoke-Publish $r $Checked
+            $x.Out.msi | Should -Be 'sign' -Because $x.Text
+            $x.Out.ContainsKey('linux-sha256') | Should -BeFalse; $x.Gh | Should -Not -Match 'linux-package'; "$r\handoff\linux" | Should -Not -Exist
+            [void][IO.Directory]::CreateDirectory("$r\l"); [IO.File]::WriteAllText("$r\l\wintelefluxana-linux-x64.tar.gz", 'x'); $sha = New-Handoff -Source "$r\l" -Destination "$r\handoff\linux"
+            (Invoke-PublishStep $r $x.Out "-LinuxDir handoff\linux -LinuxSha256 $sha").Text | Should -Match '2\.1\.2 has no Linux package'
+        }
+    }
     It 'refuses prepared files that changed on the way' {
         $r = New-StandInRepository 1.13.2
         $x = Invoke-Publish $r $Prepare
@@ -407,6 +512,15 @@ Describe 'Release notes: the package alone does not update the collector' {
         $with.IndexOf('does not install or update the collector') | Should -BeLessThan $with.IndexOf('irm https://')
     }
     It 'says nothing about a package a release does not have' { $without | Should -Not -Match '(?i)\.msi|msiexec|### Windows Installer|does not install or update|Without the package' }
+    It 'tells how to get and check the Linux package, in a release that has it' {
+        $with | Should -Not -Match '(?i)linux-x64'
+        & (Join-Path $PSScriptRoot '..\tools\Build-Release.ps1') -Version 2.1.3 -TestBuild -OutDir "$out\2.1.3" 6>$null 3>$null | Out-Null
+        $linux = [IO.File]::ReadAllText("$out\2.1.3\wintelefluxana-2.1.3.notes.md")
+        $linux | Should -Match '(?m)^### Linux \(beta\)$'
+        $linux | Should -Match 'https://github\.com/Berman510/wintelefluxana/blob/v2\.1\.3/docs/linux\.md'
+        $linux | Should -Match '(?m)^sha256sum -c wintelefluxana-linux-x64\.tar\.gz\.sha256$'
+        $linux | Should -Match '(?m)^gh attestation verify wintelefluxana-linux-x64\.tar\.gz --repo Berman510/wintelefluxana'
+    }
     It 'links to a part of the guide that exists' {
         [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\docs\installation.md')) | Should -Match '(?m)^#+ With the Windows Installer package\s*$'
     }

@@ -24,7 +24,7 @@ from unittest import mock
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ltfa import collector, control, paths, program, rootpart, setup, updates
+from ltfa import collector, control, paths, program, rootpart, setup, sidemenu, updates
 from ltfa import settings as store
 from ltfa.control import Control, Refused
 from ltfa.http import ClientError
@@ -293,7 +293,14 @@ class State(Home):
         self.assertEqual((s["installed"], s["version"], s["pc"], s["overall"], s["error"]), (True, program.version(), "deck", "healthy", ""))
         self.assertEqual((s["dashboard"], s["case_display"], s["benchmarks"], s["exports"], s["actions"], s["result"]), (True, False, None, False, {}, None))
         self.assertEqual((s["paused"], s["checking"]), (False, []))
+        self.assertEqual(s["side_menu"], {"state": "off", "text": "off", "at": 0})
         json.dumps(s)
+
+    def test_the_side_menu(self):
+        """Where somebody can read it: Steam's interface does not say that an entry is missing."""
+        found = {"state": "unsupported", "text": "not supported by this Steam version", "at": 7}
+        with mock.patch.object(sidemenu, "state", lambda: found):
+            self.assertEqual(self.control.status()["side_menu"], found)
 
     def test_the_worst_line_counts(self):
         self.status = got("problem", collector="failed")
@@ -994,6 +1001,30 @@ class Modules(Home):
         with mock.patch.object(self.benchmarks, "stop", mock.Mock(return_value=True)) as stop:
             self.control.stop_benchmark(True)
         stop.assert_called_once_with(True)
+        self.assertFalse(self.control.busy())
+
+    def test_one_whose_result_is_worked_out(self):
+        """By the command or by this service: what could no longer have an effect is refused, in words that say why."""
+        worked_out = "The benchmark Run has ended, and its result is being worked out. Wait until it is done."
+        self.benchmarks.save({"id": "1", "name": "Run", "started": 1, "pid": os.getpid(), "ending": True})
+        for action, arguments in ((self.control.stop_benchmark, (False,)), (self.control.stop_benchmark, (True,)), (self.control.pause, ()),
+                                  (self.control.start_benchmark, ("Two", "", 0, 0, ""))):
+            self.refused(worked_out, action, *arguments)
+        self.assertEqual((self.control.busy(), self.calls), (False, []))
+        self.benchmarks.save()
+        self.start()
+        self.benchmarks.save(self.benchmarks.state()["running"] | {"ending": True})
+        self.refused(worked_out, self.control.stop_benchmark, True)
+        self.assertNotEqual(self.control.status()["actions"], {"benchmark": "stopping"})
+        self.control._stop.set()
+        self.until(lambda: self.ended)
+        self.assertTrue(self.ended[0][2].startswith("completed"))
+
+    def test_one_that_ends_just_when_it_is_cancelled(self):
+        """benchmark.stop() sees it then, and control says it as its own refusal."""
+        self.benchmarks.save({"id": "1", "name": "Run", "started": 1, "pid": os.getpid()})
+        with mock.patch.object(self.benchmarks, "stop", mock.Mock(side_effect=self.benchmarks.Error("It has ended already."))):
+            self.refused("It has ended already.", self.control.stop_benchmark, True)
         self.assertFalse(self.control.busy())
 
     def test_what_control_uses_is_there(self):
