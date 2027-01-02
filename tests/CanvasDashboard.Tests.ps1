@@ -363,6 +363,21 @@ Describe 'Canvas overview: the file' {
         New-Canvas $s.ProfilePath @{ ChoicesPath = $file } | Should -Not -Match 'gpu\[0\]\|gpu_hot_spot_temperature'
         Get-Case 'full' -Text | Should -Match 'gpu\[0\]\|gpu_hot_spot_temperature'
     }
+    It 'is made, with its phone overview, for a PC with <What>' -ForEach @(
+        @{ What = 'one drive temperature'; Without = { $_.component -eq 'drive' -and $_.unit -eq 'celsius' -and $_.reading -ne 'drive_temperature' }; Shows = '^drive\[C:\]\|drive_temperature\|celsius\|' }
+        @{ What = 'one drive reading, a temperature'; Without = { $_.component -eq 'drive' -and $_.reading -ne 'drive_temperature' }; Shows = '^drive\[C:\]\|drive_temperature\|celsius\|' }
+        @{ What = 'a drive that only tells how fast it reads'; Without = { $_.reading -eq 'drive_rate' -and $_.tags.op -eq 'write' }; Shows = '^drive\[C:\]\|drive_rate\|bytes_per_second\|.*read' }
+        @{ What = 'a drive that only tells how fast it writes'; Without = { $_.reading -eq 'drive_rate' -and $_.tags.op -eq 'read' }; Shows = '^drive\[C:\]\|drive_rate\|bytes_per_second\|.*write' }
+        @{ What = 'a GPU that tells its power, and neither temperature nor load'; Without = { $_.reading -in 'gpu_temperature', 'gpu_vr_soc_temperature', 'gpu_core_usage' }; Shows = '^gpu\[0\]\|gpu_power\|watt\|' }
+    ) {
+        $path = Join-Path $TestDrive 'few-readings.json'
+        New-SensorFixtureProfile -Path $path -Readings @(Get-HwinfoSensorReading | Where-Object { -not (& $Without) }) | Out-Null
+        foreach ($options in @{}, @{ Phone = $true }) {
+            $made = New-Canvas $path $options | ConvertFrom-Json
+            $fields = @((Get-Canvas $made).options.root.elements | ForEach-Object { $_.config.text.field } | Where-Object { $_ })
+            if ($options.Phone) { $fields.Count | Should -BeGreaterThan 5 } else { @($fields -cmatch $Shows).Count | Should -BeGreaterThan 0 -Because $Shows }
+        }
+    }
     It 'keeps names with special characters in their place' {
         $path = Join-Path $TestDrive 'hostile.json'
         New-SensorFixtureProfile -Path $path -Readings (@(Get-HwinfoSensorReading) + @(Get-HostileSensorReading 'hwinfo' | Where-Object { $_.tags.PSObject.Properties['rail'] -eq $null -or $_.tags.rail -ne 'vcore' })) | Out-Null

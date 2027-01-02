@@ -285,7 +285,8 @@ SideRows 'range' 'In the selected range' '' (@(
 $system = if ($view.Drives.Count) { $view.Drives[0] }
 $activity = @(
     if ($view.Down.Count) { , @('down', 'Network received', (Set-CanvasField 'net down' 'rate'), 1101); , @('up', 'Network sent', (Set-CanvasField 'net up' 'rate'), 1101) }
-    if ($system -and $system.Read) { , @('read', 'Disk read', (V $system.Read 'rate'), 702); , @('write', 'Disk write', (V $system.Write 'rate'), 702) }
+    if ($system -and $system.Read) { , @('read', 'Disk read', (V $system.Read 'rate'), 702) }
+    if ($system -and $system.Write) { , @('write', 'Disk write', (V $system.Write 'rate'), 702) }
     if ($gpu -and $gpu.MemoryUsed) { , @('vram', 'VRAM used', (V $gpu.MemoryUsed 'bytes'), 305) }
     if ($cpu.PowerLimit -and $cpu.Cores.Count -gt 1) { , @('ppt', 'CPU power limit used', (V $cpu.PowerLimit 'percent'), 403) }
     if ($cpu.Thread -and $cpu.Cores.Count -gt 1) { , @('thread', 'Busiest CPU thread', (V $cpu.Thread 'percent'), 404) })
@@ -518,7 +519,7 @@ if ($gpu) {
     }
     $cw = ($gw - 122 - 18) / 2
     $columns = @(@('hotspot', $gpu.HotSpot, 'Hot spot', 'tempGpu'), @('junction', $gpu.Junction, 'Memory', 'tempVram'), @('power', $gpu.Power, $gpu.PowerName, 'watt')), @(@('load', $gpu.Load, 'Load', 'percent'), @('clock', $gpu.Clock, 'Clock', 'mhz'), @('memory', $gpu.Memory, 'VRAM in use', 'percent'))
-    for ($c = 0; $c -lt 2; $c++) { $k = 0; foreach ($r in $columns[$c] | Where-Object { $_[1] -and $_[0] -ne $hero[0] }) { Row "gpu.$($r[0])" ($gx + 122 + $c * ($cw + 18)) ($gpuY + 38 + $LINE * $k++) $cw $r[2] (V $r[1] $r[3]) $(if ($r[0] -eq 'clock') { 0.4 } else { 0.6 }) } }
+    for ($c = 0; $c -lt 2; $c++) { $k = 0; foreach ($r in $columns[$c] | Where-Object { $_[1] -and (-not $hero -or $_[0] -ne $hero[0]) }) { Row "gpu.$($r[0])" ($gx + 122 + $c * ($cw + 18)) ($gpuY + 38 + $LINE * $k++) $cw $r[2] (V $r[1] $r[3]) $(if ($r[0] -eq 'clock') { 0.4 } else { 0.6 }) } }
     if ($gpu.Temperature) { Hit 'gpu' $ix $gpuY $inner $gpuH 301 'GPU temperatures' } elseif ($gpu.Load) { Hit 'gpu' $ix $gpuY $inner $gpuH 303 'GPU load' }
     if ($chipRows) {
         $cy = $gpuY + $gpuH - 6 - ($gpuH - $gpuNeed + 34 * $chipRows)
