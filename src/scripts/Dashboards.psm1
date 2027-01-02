@@ -43,6 +43,16 @@ function Get-DashboardChoice {
         Case = $(if ($made -notcontains 'Case') { 'None' } elseif ($CaseDisplay -in 'Wide', 'Tall', 'Small') { $CaseDisplay } else { 'Wide' }) }
 }
 
+function Get-DroppedDashboard {
+    <#
+    What an install had (-Was, Get-DashboardChoice) and no longer makes (-Now), with what an earlier run could not take out of
+    Grafana (Settings.dashboardsToRemove): that is tried again until it worked, or the dashboard is chosen again.
+    #>
+    param($Was, [Parameter(Mandatory)]$Now, $Settings)
+    $left = @(if ($Settings -and $Settings.PSObject.Properties['dashboardsToRemove']) { $Settings.dashboardsToRemove })
+    @($script:DashboardKinds | Where-Object { ($left -contains $_ -or ($Was -and $Was.Names -contains $_)) -and $Now.Names -notcontains $_ })
+}
+
 function New-WtfDashboardSet {
     <#
     Writes dashboard.json, overview.json (with -HostName) and case-display.json (unless -CaseDisplay None) to
@@ -123,4 +133,4 @@ function Compare-HardwareProfileDevice {
     [pscustomobject]@{ Added = @($n | Where-Object { $o -notcontains $_ } | Sort-Object); Removed = @($o | Where-Object { $n -notcontains $_ } | Sort-Object) }
 }
 
-Export-ModuleMember -Function Get-DashboardChoice, New-WtfDashboardSet, Compare-HardwareProfileDevice
+Export-ModuleMember -Function Get-DashboardChoice, Get-DroppedDashboard, New-WtfDashboardSet, Compare-HardwareProfileDevice

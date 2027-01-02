@@ -403,10 +403,12 @@ function Resolve-DashboardLink {
     <#
     The tray's link when it goes to one of this PC's own dashboards (-MainUid, -CanvasUid, -PhoneUid): to -OpenUid, the one that opens
     first, with the rest of the link as it is. Any other link (a Home Assistant panel, another dashboard) stays as given.
+    -OtherUid: one more that counts as its own. Without an -OpenUid there is none to open: the link goes to Grafana itself.
     #>
-    param([string]$Link, [Parameter(Mandatory)][string]$MainUid, [Parameter(Mandatory)][string]$CanvasUid, [string]$PhoneUid, [Parameter(Mandatory)][string]$OpenUid)
+    param([string]$Link, [Parameter(Mandatory)][string]$MainUid, [Parameter(Mandatory)][string]$CanvasUid, [string]$PhoneUid, [string]$OtherUid, [string]$OpenUid)
     # After the uid comes the other dashboard's name, which goes; Grafana does not need one.
-    $own = @($MainUid, $CanvasUid, $PhoneUid | Where-Object { $_ } | ForEach-Object { [regex]::Escape($_) }) -join '|'
+    $own = @($MainUid, $CanvasUid, $PhoneUid, $OtherUid | Where-Object { $_ } | ForEach-Object { [regex]::Escape($_) }) -join '|'
+    if (-not $OpenUid) { return $Link -replace "/d/(?:$own)(?:[/?#].*)?$", '/' }
     $Link -replace "/d/(?:$own)(?:/[^?#]*)?(?=[?#]|$)", "/d/$OpenUid"
 }
 
