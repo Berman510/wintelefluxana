@@ -380,12 +380,15 @@ try {
     $dashWas = if ($manifest) { Get-DashboardChoice @choiceArgs }      # what the install has until now
     $dashChoice = Get-DashboardChoice @choiceArgs -Given $Dashboards -CaseDisplay $CaseDisplay -CaseGiven:$caseGiven
     if ($dashChoice.Problem) { Fail 2 "$($dashChoice.Problem) Nothing was changed." }
+    $dashDropped = @(Get-DroppedDashboard -Was $dashWas -Now $dashChoice -Settings $(if ($manifest) { $manifest.settings }))
     $CaseDisplay = $dashChoice.Case; $firstKind = $dashChoice.First
     $madeNow = { param([string]$Kind) $dashChoice.Made -contains $Kind }
-    $dashUids = @{ Canvas = $canvasUid; Full = $DashboardUid; Phone = $phoneUid; Case = $dashPlan.CaseUid }
+    $dashUids = @{ Canvas = $canvasUid; Full = $DashboardUid; Phone = $phoneUid; Case = $dashPlan.CaseUid; AllPCs = 'wintelefluxana-overview2' }
     $dashFiles = @{ Canvas = 'wintelefluxana-canvas.json'; Full = $dashPlan.File; Phone = 'wintelefluxana-phone.json'; Case = 'wintelefluxana-case.json' }      # in a local Grafana's provisioning folder
     $dashNames = @{ Canvas = 'the Canvas overview'; Full = 'the full dashboard'; Phone = 'the phone overview'; Case = 'the case display'; AllPCs = 'All PCs' }
     $linkArgs = @{ MainUid = $DashboardUid; CanvasUid = $canvasUid; PhoneUid = $phoneUid }
+    # Without one of those three, an earlier run set the link to this one; else a link to it is the user's own.
+    if ($dashWas -and $dashWas.First -in 'Case', 'AllPCs') { $linkArgs.OtherUid = $dashUids[$dashWas.First] }
     if ($perPc -and $firstKind -eq 'Full') { $DashboardLink = Resolve-DashboardLink -Link $DashboardLink @linkArgs -OpenUid $DashboardUid }
     $grafanaTokenFile = Join-Path $DataRoot 'grafana-token.json'
     $savedGrafanaToken = $false
@@ -1470,7 +1473,7 @@ try {
             frameCapture = $captureRecord   # the same when benchmarks capture with it; $null: they do not
             frameCaptureChoice = $(if ($useCapture) { 'on' } else { 'off' })      # what was chosen: kept by upgrades, so off stays off
             exactColumns = $exactColumns                                          # the dashboard keeps the exact benchmark columns once capture was set up
-            retentionDays = $RetentionDays; caseDisplay = $CaseDisplay; dashboards = @(if ($dashChoice.Names.Count) { $dashChoice.Names } else { 'None' }); firstDashboard = $FirstDashboard; grafanaLan = [bool]($GrafanaLan -and $Local); grafanaAnonymous = [bool]($GrafanaAnonymous -and $Local); outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch
+            retentionDays = $RetentionDays; caseDisplay = $CaseDisplay; dashboards = @(if ($dashChoice.Names.Count) { $dashChoice.Names } else { 'None' }); firstDashboard = $FirstDashboard; dashboardsToRemove = @($dashDropped | Where-Object { $_ -ne 'AllPCs' }); grafanaLan = [bool]($GrafanaLan -and $Local); grafanaAnonymous = [bool]($GrafanaAnonymous -and $Local); outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch
             hwinfoChanges = @(if ($hwinfoSetup) { $hwinfoSetup.Changes }); hwinfoInstalled = $hwInstalled; hwinfoSettingsBackup = $(if ($hwinfoSetup) { $hwinfoSetup.Backup })
             pawnIOInstalled = $pawnInstalled; pawnIODeclined = [bool]($pawnOffer -and $pawnOffer.Declined)      # a no is not asked about again
             # Recorded for reference only: -Upgrade moves to the pinned Telegraf unless -TelegrafVersion is given again.
@@ -1694,7 +1697,7 @@ try {
             $new = $newFiles[$kind]; $target = Join-Path $stack.DashboardDir $dashFiles[$kind]
             if (-not (Test-Path -LiteralPath $new)) {
                 # Not made this time though chosen (said above): the last one stays. No longer chosen: it goes, unless it was edited.
-                $dropped = -not (& $madeNow $kind) -and ($kind -eq 'Case' -or -not $SensorSource -or ($dashWas -and $dashWas.Names -contains $kind))
+                $dropped = -not (& $madeNow $kind) -and ($kind -eq 'Case' -or -not $SensorSource -or $dashDropped -contains $kind)
                 if ($dropped) {
                     switch (Remove-UnchosenDashboard -Connection $installGrafana -TargetFile $target) {
                         'Removed' { Info "Removed $($dashNames[$kind]) from Grafana: it is no longer chosen" }
@@ -1721,9 +1724,10 @@ try {
         $sendCanvas = $drawn.Count -and (Test-CanvasGrafana $gCheck.Version)
         if ($drawn.Count -and -not $sendCanvas) { Info "The Canvas and phone overviews need Grafana 11.6 or newer and this is $($gCheck.Version): they are not sent$(if (& $madeNow 'Full') { ', and the full dashboard opens first' })." }
         $toSend = @(@($dashFile, $(if ($sendCanvas) { $drawn }), $(if ($perPc) { $overviewFile }), $caseFile) | ForEach-Object { $_ } | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
-        $sent = @(if ($toSend.Count) { & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $grafanaConn -DashboardUpdate $update -ShownFolder $OutputDir -DashboardPath $toSend })
+        $null = @(if ($toSend.Count) { & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $grafanaConn -DashboardUpdate $update -ShownFolder $OutputDir -DashboardPath $toSend })
         # No longer chosen: out of Grafana, unless it was edited there. All PCs belongs to every PC that uses it.
-        foreach ($kind in @(if ($dashWas) { $dashWas.Names | Where-Object { $dashChoice.Names -notcontains $_ } })) {
+        $left = New-Object Collections.Generic.List[string]
+        foreach ($kind in $dashDropped) {
             if ($kind -eq 'AllPCs') { Info 'All PCs stays in Grafana, since other PCs may use it; this PC no longer updates it. Delete it there if nobody does.'; continue }
             if ($dashUids[$kind] -eq 'wintelefluxana-case') { continue }      # one that all 1.x PCs share
             try {
@@ -1731,13 +1735,16 @@ try {
                     'Removed' { Info "Removed $($dashNames[$kind]) of this PC from Grafana: it is no longer chosen" }
                     'NotOurs' { Info "Kept the dashboard $($dashUids[$kind]) in Grafana: it is not one that this PC made" }
                     'Edited' { Info "Kept $($dashNames[$kind]): it was edited in Grafana. It is no longer updated; delete it there if you do not want it." }
+                    'Unknown' { $left.Add($kind); Info "Kept $($dashNames[$kind]) for now: Grafana did not say whether it was edited there. The next upgrade asks again; or delete it there." }
                 }
-            } catch { Write-Warning "$($dashNames[$kind]) is no longer chosen, but stays in Grafana: $($_.Exception.Message)" }
+            } catch { $left.Add($kind); Write-Warning "$($dashNames[$kind]) is no longer chosen, but stays in Grafana: $($_.Exception.Message) The next upgrade tries again." }
         }
-        # The overview is in Grafana now, so the tray can open it.
-        $firstUid = if ($firstKind -in 'Canvas', 'Phone') { $dashUids[$firstKind] }
-        if ($firstUid -and $DashboardLink -and $sendCanvas -and @($sent | Where-Object { $_.Uid -ceq $firstUid }).Count) {
-            $opens = Resolve-DashboardLink -Link $DashboardLink @linkArgs -OpenUid $firstUid
+        $m.settings.dashboardsToRemove = $left.ToArray(); Write-WtfManifest -Manifest $m -Path $ManifestPath
+        # The tray opens what is in Grafana now: the one that opens first, else the next of the others; without any, Grafana itself.
+        if ($DashboardLink -and ($perPc -or $firstKind -in 'Canvas', 'Phone')) {
+            $inGrafana = @(@($firstKind) + 'Canvas', 'Full', 'Phone', 'Case', 'AllPCs' | Where-Object { $_ -and $dashChoice.Made -contains $_ -and ($_ -notin 'Canvas', 'Phone' -or (Test-CanvasGrafana $gCheck.Version)) })
+            $openKind = Find-GrafanaDashboardKind -Connection $grafanaConn -Kinds $inGrafana -Uids $dashUids
+            $opens = if ($null -eq $openKind) { $DashboardLink } else { Resolve-DashboardLink -Link $DashboardLink @linkArgs -OpenUid $(if ($openKind) { $dashUids[$openKind] }) }
             if ($opens -cne $DashboardLink) {
                 $DashboardLink = $opens
                 if ($m.settings.dashboardLink) { $m.settings.dashboardLink = $DashboardLink; Write-WtfManifest -Manifest $m -Path $ManifestPath }
@@ -1746,9 +1753,10 @@ try {
                     $j = Get-Content -LiteralPath $tj -Raw | ConvertFrom-Json; $j.dashboardUrl = Protect-Url $DashboardLink
                     Write-PublicReadFile -Path $tj -Content ($j | ConvertTo-Json)
                 }
-                Info "The tray's Open dashboard now opens $($dashNames[$firstKind]): $(Protect-Url $DashboardLink)$(if (& $madeNow 'Full') { ' (-FirstDashboard Full goes back to the full dashboard)' })"
-            } elseif ($DashboardLink -notmatch "/d/$([regex]::Escape($firstUid))(?=[/?#]|$)") {
-                Info "The tray's Open dashboard keeps the address you gave it. In Grafana, $($dashNames[$firstKind]) is '$((Get-Content -LiteralPath $(if ($firstKind -eq 'Phone') { $phoneFile } else { $canvasFile }) -Raw -Encoding UTF8 | ConvertFrom-Json).title)', in the All PCs menu of every dashboard."
+                Info "The tray's Open dashboard now opens $(if ($openKind) { $dashNames[$openKind] } else { 'Grafana, as there is no dashboard of this PC' }): $(Protect-Url $DashboardLink)$(if ($openKind -in 'Canvas', 'Phone' -and (& $madeNow 'Full')) { ' (-FirstDashboard Full goes back to the full dashboard)' })"
+            } elseif ($openKind -in 'Canvas', 'Phone' -and $DashboardLink -notmatch "/d/$([regex]::Escape($dashUids[$openKind]))(?=[/?#]|$)") {
+                $file = if ($openKind -eq 'Phone') { $phoneFile } else { $canvasFile }
+                if (Test-Path -LiteralPath $file) { Info "The tray's Open dashboard keeps the address you gave it. In Grafana, $($dashNames[$openKind]) is '$((Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json).title)', in the All PCs menu of every dashboard." }
             }
         }
         if ($perPc -and -not $SensorSource -and $DashboardUid -ne 'wintelefluxana-gaming' -and (Set-GrafanaDashboardReplaced $grafanaConn -FolderUid $folder)) {
@@ -1760,7 +1768,7 @@ try {
         }
         # Grafana's home page still opening a dashboard that does not show every PC: the home moves to this version's All PCs.
         # A 2.0 upgrade does not replace the shared 1.x dashboard, so there only the 1.x overview gives way.
-        if ($perPc) {
+        if ($perPc -and (& $madeNow 'AllPCs')) {
             $oldHome = if ($SensorSource) { @('wintelefluxana-overview') } else { @('wintelefluxana-gaming', 'wintelefluxana-overview') }
             try {
                 switch (Move-GrafanaHomeDashboard $grafanaConn -From $oldHome) {
@@ -1778,11 +1786,16 @@ try {
             finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b); $plain = $null }
             Ok "Grafana token saved for later upgrades and the tray's refresh: $grafanaTokenFile (administrators only; -ForgetGrafanaToken deletes it)"
         } elseif ($GrafanaCredential) { Info 'The tray can update this dashboard after a hardware change only with a saved token: give one once with -GrafanaToken.' }
+    } elseif ($dashDropped.Count) {
+        Info "No longer chosen, but this run has no access to your Grafana: $(@($dashDropped | ForEach-Object { $dashNames[$_] }) -join ', '). What was sent stays there: delete it yourself, or run this again with -GrafanaToken."
     } }
 
     # No case display, or no public link, any more: one that was made must not go on showing this PC.
     $oldKiosk = if ($manifest -and $manifest.settings.PSObject.Properties['kioskUrl']) { "$($manifest.settings.kioskUrl)" }
-    if ($oldKiosk -and ($CaseDisplay -eq 'None' -or $NoKioskLink)) {
+    if ($oldKiosk -and "$($manifest.mode)" -ne $(if ($Local) { 'local' } else { 'remote' })) {
+        # Of the Grafana this install used before: gone with a local one that is removed; else said once, as this run cannot end it.
+        if ($manifest.mode -ne 'local' -or $KeepLocalStack) { Write-Warning "The case display's public link of the Grafana used until now still works without signing in: $(Protect-Url $oldKiosk). To end it, delete the dashboard '$(Get-KioskDashboardUid $pcHost)' there." }
+    } elseif ($oldKiosk -and ($CaseDisplay -eq 'None' -or $NoKioskLink)) {
         $why = if ($CaseDisplay -eq 'None') { 'The case display is no longer chosen' } else { '-NoKioskLink is set' }
         try {
             if (-not $installGrafana) { throw 'this run has no Grafana token' }

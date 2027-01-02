@@ -90,6 +90,21 @@ Describe 'A dashboard that is no longer chosen' {
         Set-Grafana $null $null; Remove-UnchosenDashboard -Connection $Conn -Uid 'u1' -HostName 'example-pc' | Should -Be 'Absent'
         $script:Deleted | Should -HaveCount 0
     }
+    It 'stays when Grafana does not tell its history' {
+        Set-Grafana $Edited $Plain
+        Mock -ModuleName Grafana Invoke-GrafanaHttp -ParameterFilter { $Uri -like '*/versions*' } { @{ Status = $script:HistoryStatus; Body = $script:HistoryBody } }
+        foreach ($case in @(403, '{"message":"no"}'), @(502, 'bad gateway'), @(200, '{"versions":[]}')) {
+            $script:HistoryStatus, $script:HistoryBody = $case
+            Remove-UnchosenDashboard -Connection $Conn -Uid 'u1' -HostName 'example-pc' | Should -Be 'Unknown' -Because "$case"
+        }
+        $script:Deleted | Should -HaveCount 0
+    }
+    It 'is tried again until it is out, or chosen again' {
+        $now = [pscustomobject]@{ Names = @('Canvas') }; $was = [pscustomobject]@{ Names = @('Canvas', 'Full') }
+        Get-DroppedDashboard -Was $was -Now $now | Should -Be @('Full')
+        Get-DroppedDashboard -Was $now -Now $now -Settings ([pscustomobject]@{ dashboardsToRemove = @('Phone', 'Canvas') }) | Should -Be @('Phone')
+        @(Get-DroppedDashboard -Was $null -Now $now) | Should -HaveCount 0
+    }
     It 'loses its file in a local Grafana only when it was not edited and that could be checked' {
         $f = New-Provisioned; Set-Grafana $Edited $Plain
         Remove-UnchosenDashboard -Connection $Conn -TargetFile $f | Should -Be 'Edited'
@@ -142,5 +157,23 @@ Describe 'The tray''s link' {
         Resolve-DashboardLink -Link 'https://g/d/p-1/phone?kiosk' @a -OpenUid 'm-1' | Should -BeExactly 'https://g/d/m-1?kiosk'
         Resolve-DashboardLink -Link 'https://g/d/c-1' @a -OpenUid 'p-1' | Should -BeExactly 'https://g/d/p-1'
         Resolve-DashboardLink -Link 'https://g/d/other' @a -OpenUid 'p-1' | Should -BeExactly 'https://g/d/other'
+    }
+    It 'goes to the case display and back, and to Grafana itself when no dashboard is left' {
+        $a = @{ MainUid = 'm-1'; CanvasUid = 'c-1'; PhoneUid = 'p-1' }
+        Resolve-DashboardLink -Link 'https://g/x/d/m-1/full?orgId=1' @a -OpenUid 'case-1' | Should -BeExactly 'https://g/x/d/case-1?orgId=1'
+        Resolve-DashboardLink -Link 'https://g/d/case-1' @a -OpenUid 'c-1' | Should -BeExactly 'https://g/d/case-1' -Because 'the user may have chosen it'
+        Resolve-DashboardLink -Link 'https://g/d/case-1' @a -OtherUid 'case-1' -OpenUid 'c-1' | Should -BeExactly 'https://g/d/c-1'
+        Resolve-DashboardLink -Link 'https://g/x/d/m-1/full?orgId=1' @a | Should -BeExactly 'https://g/x/'
+        Resolve-DashboardLink -Link 'https://g/d/other?a=1' @a | Should -BeExactly 'https://g/d/other?a=1'
+    }
+    It 'goes only to a dashboard that is in Grafana, and stays when Grafana does not tell' {
+        $conn = New-GrafanaConnection -Url 'https://graf.lan' -Root 'https://graf.lan' -Token (ConvertTo-SecureString 't' -AsPlainText -Force)
+        $uids = @{ Canvas = 'c-1'; Full = 'm-1'; Case = 'case-1' }
+        Mock -ModuleName Grafana Invoke-GrafanaHttp { @{ Status = $(if ($Uri -like '*/c-1') { $script:CanvasStatus } elseif ($Uri -like '*/case-1') { 200 } else { 404 }); Body = '{}' } }
+        $script:CanvasStatus = 404; Find-GrafanaDashboardKind -Connection $conn -Kinds 'Canvas', 'Full', 'Case' -Uids $uids | Should -Be 'Case'
+        Find-GrafanaDashboardKind -Connection $conn -Kinds 'Canvas', 'Full' -Uids $uids | Should -BeExactly ''
+        Find-GrafanaDashboardKind -Connection $conn -Kinds @() -Uids $uids | Should -BeExactly ''
+        $script:CanvasStatus = 200; Find-GrafanaDashboardKind -Connection $conn -Kinds 'Canvas', 'Case' -Uids $uids | Should -Be 'Canvas'
+        $script:CanvasStatus = 502; $null -eq (Find-GrafanaDashboardKind -Connection $conn -Kinds 'Canvas', 'Case' -Uids $uids) | Should -BeTrue
     }
 }

@@ -114,14 +114,20 @@ Describe 'Install wizard (numbered fallback)' {
         [bool]$r.GrafanaAnonymous | Should -BeFalse
     }
     It 'local stack: an existing install that requires signing in keeps it when the question is answered with Enter' {
-        $m = [pscustomobject]@{ mode = 'local'; installedAt = '2026-12-08'; settings = [pscustomobject]@{ grafanaAnonymous = $false } }
+        $m = [pscustomobject]@{ mode = 'local'; installedAt = '2026-12-08'; settings = [pscustomobject]@{ grafanaAnonymous = $false; caseDisplay = 'None' } }
         Set-Answers @('4', '', '2', '', '-', '', '2')          # 1 change settings, 2 upgrade, 3 repair, 4 local, 5 remote
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $m
         [bool]$r.Local | Should -BeTrue
         [bool]$r.GrafanaAnonymous | Should -BeFalse
     }
+    It 'an install that is set up anew starts with the dashboards and the layout it has' {
+        $m = [pscustomobject]@{ mode = 'local'; installedAt = '2026-12-08'; settings = [pscustomobject]@{ dashboards = @('Full', 'Case'); caseDisplay = 'Small' } }
+        Set-Answers @('4', '', '2', '', '', '', '', '')
+        $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $m
+        $r.Dashboards | Should -Be @('Full', 'Case'); $r.CaseDisplay | Should -Be 'Small'
+    }
     It 'local stack: an existing anonymous install stays anonymous by default' {
-        $m = [pscustomobject]@{ mode = 'local'; installedAt = '2026-12-08'; settings = [pscustomobject]@{ grafanaAnonymous = $true } }
+        $m = [pscustomobject]@{ mode = 'local'; installedAt = '2026-12-08'; settings = [pscustomobject]@{ grafanaAnonymous = $true; caseDisplay = 'None' } }
         Set-Answers @('4', '', '2', '', '-', '', '2')
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $m
         [bool]$r.GrafanaAnonymous | Should -BeTrue

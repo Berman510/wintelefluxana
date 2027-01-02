@@ -186,7 +186,10 @@ function Invoke-InstallWizard {
 
     # Which dashboards (docs/installation.md#choosing-dashboards); those this install cannot have are not offered.
     $collector2 = [bool]$(if ($r.SensorSource) { $r.SensorSource } else { $Current.SensorSource }); $isLocal = $mode -eq 'local'
-    $has = Get-DashboardChoice -Given $Current.Dashboards -Settings $(if ($changing) { $Manifest.settings }) -CaseDisplay "$($Current.CaseDisplay)" -CaseGiven:([bool]$Current.CaseGiven) -Local:$isLocal -Collector2:$collector2
+    # An install that is there starts with its own, also when it is set up anew: what is not ticked leaves Grafana.
+    $was = if ($Manifest) { $Manifest.settings }
+    $layout = if (-not $Current.CaseGiven -and $was -and $was.PSObject.Properties['caseDisplay'] -and $was.caseDisplay -in 'Wide', 'Tall', 'Small') { "$($was.caseDisplay)" } else { "$($Current.CaseDisplay)" }
+    $has = Get-DashboardChoice -Given $Current.Dashboards -Settings $was -CaseDisplay $layout -CaseGiven:([bool]$Current.CaseGiven) -Local:$isLocal -Collector2:$collector2
     $kinds = @(
         if ($collector2) { @{ Key = 'Canvas'; Label = 'Canvas overview'; Description = 'this PC as a picture' } }
         @{ Key = 'Full'; Label = 'Full dashboard'; Description = 'every reading and its history' }
