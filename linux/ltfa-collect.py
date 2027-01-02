@@ -11,6 +11,11 @@ A reading that cannot be taken is left out: never a zero or a repeated value in 
 import datetime, glob, json, math, os, re, sys, time
 
 ROOT_DIR = "/run/ltfa"      # written by ltfa-sensors.sh
+GAMES = "/run/ltfa-frames/games.json"      # written by ltfa-frames.py every 2 seconds
+GAMES_MAX_AGE = 6
+RATES = ("avg", "99", "1", "0_1", "1_low", "0_1_low")
+GAME_READINGS = ([(f"framerate_{k}_{r}", "fps") for k in ("presented", "displayed") for r in RATES] +
+                 [(f"frame_time_presented_{r}", "ms") for r in ("avg", "99", "1", "0_1")] + [("gpu_busy_avg", "ms")])
 POWER_MAX_AGE = 25           # seconds; refreshed every 10
 SMART_MAX_AGE = 900          # seconds; ltfa-sensors.sh refreshes every 300
 UNIT_NAMES = {"bytes_per_second": "BytesPerSecond"}
@@ -81,7 +86,7 @@ class Collector:
         self.hwmon = {}
         for h in sorted(glob.glob("/sys/class/hwmon/hwmon*")):
             self.hwmon.setdefault(maybe(h + "/name") or "", []).append(h)
-        for part in (self.cpu, self.rapl, self.gpus, self.board, self.memory, self.dimms, self.drives, self.network):
+        for part in (self.cpu, self.rapl, self.gpus, self.board, self.memory, self.dimms, self.drives, self.network, self.games):
             try:
                 part()
             except Exception as e:          # one part that fails is reported and skipped
@@ -296,6 +301,18 @@ class Collector:
                             add("nic_temperature", "celsius", num(f"{h}/temp{n}_input", 1e-3), "Temperature")
 
 
+    def games(self):
+        if not os.path.exists(GAMES) or time.time() - os.path.getmtime(GAMES) > GAMES_MAX_AGE:
+            return
+        with open(GAMES, encoding="utf-8") as f:
+            doc = json.load(f)
+        for g in doc["games"]:
+            values = {**g["fps"], **g["ms"]}
+            for reading, unit in GAME_READINGS:
+                self.add("other", f"other[presentmon_{slug(g['process'])}]", reading, unit, values.get(reading),
+                         f"Frames [{g['process']}]", reading, process=g["process"])
+
+
 def metric_key(r):
     unit = UNIT_NAMES.get(r["unit"], r["unit"].capitalize())
     return "|".join([r["component"].capitalize(), r["sensor"], r["reading"], unit] + [f"{k}={v}" for k, v in sorted(r["tags"].items())])
@@ -328,7 +345,10 @@ def scan(path):
     rows = c.gather()
     doc = dict(schemaVersion=1, kind="scan", generatedUtc=datetime.datetime.now(datetime.timezone.utc).isoformat(), readings=[
         dict(metricKey=metric_key(r), component=r["component"], sensor=r["sensor"], reading=r["reading"], unit=r["unit"], source="kernel",
-             tags=r["tags"], sourceSensorName=r["name"], sourceReadingName=r["label"], hasValue=True) for r in rows], processReadings=[])
+             tags=r["tags"], sourceSensorName=r["name"], sourceReadingName=r["label"], hasValue=True) for r in rows if "process" not in r["tags"]],
+        # What a game gets, known without one running; the dashboards take the kinds from here.
+        processReadings=[dict(component="other", sensor="other[presentmon]", reading=reading, unit=unit) for reading, unit in GAME_READINGS]
+        if os.path.exists(GAMES) else [])
     with (open(path, "w", encoding="utf-8") if path else sys.stdout) as f:
         json.dump(doc, f, indent=2)
     print(f"{len(rows)} readings, {c.errors} errors", file=sys.stderr)

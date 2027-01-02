@@ -41,6 +41,14 @@ def save(d, a):
     # one, and every panel says "No data".
     d["templating"]["list"] = [v for v in d["templating"]["list"] if v["name"] != "ds"]
     d = json.loads(json.dumps(d).replace("${ds}", a.datasource_uid))
+    for p in d["panels"] + [x for row in d["panels"] for x in row.get("panels", [])]:
+        if p["id"] == 203:
+            p["description"] = ("GPU Busy close to the frame time = the GPU is the limit. Well below it = something else is: the CPU, "
+                                "V-Sync or a frame rate limit. CPU Busy, CPU Wait and GPU Wait are not measured on Linux yet.")
+        elif "PresentMon" in p.get("description", ""):
+            p["description"] = (p["description"].replace("; if a non-game app shows up here, add it to PresentMon.Exclude in hardware-profile.json and regenerate", "")
+                                .replace("PresentMon per-frame timings", "Per-frame timings").replace("PresentMon", "ltfa-frames")
+                                .replace(", Animation Error = pacing irregularity", ""))
     with open(a.dst, "w", encoding="utf-8", newline="\n") as f:
         json.dump(d, f, indent=2)
 

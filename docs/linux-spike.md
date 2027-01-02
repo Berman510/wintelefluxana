@@ -15,6 +15,23 @@ The [Canvas overview](canvas-dashboard.md) is made from the same profile and nee
 three labels, and PCIe errors in place of WHEA. GPU driver faults and crashes read "Not known", because nothing reads the
 journal yet.
 
+## Games: frame rates without launch options
+
+`ltfa-frames.py` (its own root service) measures games from outside them, as PresentMon does on Windows: nothing is loaded into
+a game and nobody changes a launch option. It reads two kernel events in a trace instance of its own, filtered in the kernel:
+
+- **Presented frames:** the wake-ups of Mesa's `WSI swapchain q` thread (else vkd3d-proton's `vkd3d-swapchain`).
+- **Displayed frames:** amdgpu's display commits; only with one game and one screen, because a commit names no program.
+- **GPU busy:** the process's GPU time from `/proc/<pid>/fdinfo`, over its frames.
+
+It gives 17 of the 23 [game readings](data-model.md#game-readings) under the same names, with the formulas of `GameStatistics.cs`.
+Missing: CPU busy, CPU wait, GPU wait, animation error, and the two displayed frame-time highs.
+
+Checked with one Direct3D 12 game (Proton, KDE desktop session, RX 9070 XT) at the screen's 175 Hz: the thread ran once per
+display commit in 1049 of 1049 intervals, and presented and displayed agree at 174.96 FPS. **Not checked:** an uncapped or uneven
+frame rate, a comparison with an overlay, frame generation, Game Mode (gamescope), Direct3D 11 and OpenGL games, NVIDIA.
+Native Linux games are left out: only programs named `.exe` count, as in the dashboards' filter.
+
 ## What needs root
 
 | Reading | Without root | How the spike gets it |
@@ -22,6 +39,7 @@ journal yet.
 | CPU, GPU, NVMe, DIMM and network temperatures; GPU power, clocks, load, VRAM; CPU clocks and load; PCIe errors (AER) | yes | sysfs, procfs |
 | Motherboard fans, duty, voltages, temperatures | once the driver is loaded | `modprobe nct6683 force=1`: the driver knows the chip (NCT6686D), not ASRock's vendor id on this board |
 | CPU package power | no (root-only since PLATYPUS, CVE-2020-8694) | the root service publishes a 10-second average in `/run/ltfa`; the counters stay root-only |
+| Game frame rates | no (kernel trace events) | `ltfa-frames.service`, which publishes statistics only |
 | Drive health | no | `smartctl` every 5 minutes into `/run/ltfa`, without the serial number |
 
 ## SteamOS
@@ -55,7 +73,6 @@ journal yet.
 `linux/adapt-dashboard.py` does these to the finished JSON; they belong in the generator:
 
 - Network, uptime, coverage and disk panels use `win_net`, `win_system` and a drive letter.
-- No Linux source yet: event log and crash panels (the journal), link speed, annotations, benchmarks, games' frame
-  rates (MangoHud or gamescope).
+- No Linux source yet: event log and crash panels (the journal), link speed, annotations, benchmarks.
 - New readings: `pcie_aer_*_errors`, `nic_errors_total`, `nic_discards_total`, `nic_temperature`, `media_errors`,
   `unsafe_shutdowns`, `gpu_shared_memory_used`.
