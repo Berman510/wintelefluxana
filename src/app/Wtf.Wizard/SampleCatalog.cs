@@ -53,6 +53,19 @@ internal static class SampleCatalog
         };
     }
 
+    /// <summary>The same made-up PC as a list of metrics.</summary>
+    public static MetricsReport Metrics()
+    {
+        static string Unit(string u) => u switch { "\u00b0C" => "celsius", "W" => "watt", "V" => "volt", "A" => "ampere", "%" => "percent", "" => "none", _ => u.ToLowerInvariant() };
+        var all = Devices.SelectMany(d => d.Sensors.Select(s =>
+        {
+            var reading = string.Join('_', s.Name.ToLowerInvariant().Split([' ', '(', ')', '/', '+', '.'], StringSplitOptions.RemoveEmptyEntries));
+            var sensor = d.Prefix.StartsWith("gpu", StringComparison.Ordinal) ? $"gpu[{d.Prefix[3..]}]" : d.Prefix;
+            return new Metric(d.Group, s.Name, "wtf_sensor", "value", [("component", d.Component), ("sensor", sensor), ("reading", reading), ("unit", Unit(s.Unit))], Unit(s.Unit), s.Name is not ("Probe 7" or "Water In"));
+        }));
+        return new("EXAMPLE-PC", "2027-01-01T10:00:00Z", [.. all]);
+    }
+
     /// <summary>The recorded choices: what is off.</summary>
     public static JsonObject Off(string[]? notCollected = null, string[]? hiddenSensors = null, string[]? hiddenPanels = null)
     {

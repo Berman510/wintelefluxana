@@ -164,6 +164,8 @@ internal sealed partial class SettingsForm
             var opens = m.IsLocal ? "What opens first is for the tray and for Grafana's home page." : "What opens first is for the tray, when its link goes to one of these.";
             note.Text = $"{(m.Dashboards.Any() ? opens : Wording.NoDashboard)} {_model.UntickedNote}".TrimEnd();
         });
+        which.AddNote("For dashboards of your own: every reading this PC sends, with a query for each.");
+        which.AddLink("Show this PC's metrics...", ShowMetrics);
         var g = Group(t, "What the full dashboard shows");
         if (_model!.Choices is not { } c) { NoChoices(g); return; }
         g.AddNote("What is hidden is still collected: tick it again later, and its history is there.");
@@ -368,6 +370,16 @@ internal sealed partial class SettingsForm
     {
         _grafanaTest = (r.Ok ? $"{Sentence(r.Message)} {r.Text("advice")}".Trim() : r.Message, r.Ok);
         Sync();
+    }
+
+    private void ShowMetrics()
+    {
+        try
+        {
+            using var window = new MetricsForm(MetricsReport.Load(_model!.State.DataFolder));
+            window.ShowDialog(this);
+        }
+        catch (MetricsException e) { MessageBox.Show(this, e.Message, MetricsForm.Title, MessageBoxButtons.OK, MessageBoxIcon.Information); }
     }
 
     private void AboutTab(TableLayoutPanel t)

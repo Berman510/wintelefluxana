@@ -796,7 +796,7 @@ of the install. Windows asks for administrator rights once, when it opens.
 |---|---|
 | **General** | tray icon, start with Windows, tray icon for every user, stay paused after a restart, keep unsent data on disk |
 | **Sensors** | HWiNFO or LibreHardwareMonitor, the PawnIO driver, gaming panels, GPU power connector panels, exact benchmark FPS, and which sensors are collected |
-| **Dashboard** | [which dashboards](dashboard.md#choosing-dashboards) there are, the layout of the case display, what opens first, and which panels and sensors the full dashboard shows |
+| **Dashboard** | [which dashboards](dashboard.md#choosing-dashboards) there are, the layout of the case display, what opens first, [every metric this PC sends](own-dashboards.md#find-your-pcs-metrics), and which panels and sensors the full dashboard shows |
 | **Database** | your server: address, version, database, account, **Test connection**. InfluxDB on this PC: how many days to keep |
 | **Grafana** | your Grafana: whether the dashboard is sent there, address, data source, sign-in, **Test connection**, and the address the tray opens. Grafana on this PC: access from other devices and signing in. Both: what happens to a dashboard you edited |
 | **About** | installed version, version of the setup files, folders, and links to the website, the releases and setup |
@@ -942,7 +942,7 @@ With the 2.0 collector, everything found is collected and shown. The **Sensors**
 
 ![The settings window's Sensors tab: the source, HWiNFO, and a list of every sensor by device with a checkbox each; 446 of 446 are collected](images/settings-sensors.png)
 
-![The settings window's Dashboard tab: the dashboard's rows and panels with a checkbox each; 98 of 98 are shown](images/settings-dashboard.png)
+![The settings window's Dashboard tab with example data: which dashboards there are, what opens first, a link to this PC's metrics, and the full dashboard's panels with a checkbox each](images/settings-dashboard.png)
 
 `install.ps1` does the same:
 

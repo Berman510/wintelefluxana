@@ -256,7 +256,8 @@ public class WindowTests
 
         using var keep = new Mutex(false, name);
         OnUiThread(() => keep.WaitOne());      // ends without releasing it
-        using var next = SingleInstance.Take(name, TimeSpan.Zero);
+        // Windows gives the lock up when the thread is really gone, which can be a moment after Join says so.
+        using var next = SingleInstance.Take(name, TimeSpan.FromSeconds(10));
         Assert.NotNull(next);
         Assert.Contains(@"'Local\wintelefluxana-tray'", Repository.Read(@"src\scripts\Start-Tray.ps1"));
     }

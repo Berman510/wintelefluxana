@@ -139,6 +139,20 @@ Windows does not rename a folder that a running program was started from. An ins
   (exit code 2, `data.reason` `setup-window`), and the wizard asks to close that window, with a **Try again** button.
   **Try again** is there after most failures and sends the same answers.
 
+## Metrics
+
+`wintelefluxana.exe metrics` shows what this PC writes to InfluxDB, with a query for each entry; `--out <file>` writes the list
+to a file instead (`.csv`: a table, else text) and opens no window. The settings window opens the same list. Exit codes: 0 done,
+1 no list or not saved, 2 arguments not understood.
+
+- **It reads files and asks no database:** the hardware profile, `sensor-choices.json` (what is not collected) and the inputs in
+  `telegraf.conf`. They are for administrators, so Windows asks. With `--out`, the program that runs as administrator hands the
+  list back through a pipe (`--hand-back`) and the one that was started writes the file, with the rights of who asked.
+- **The host tag** is the name Telegraf writes (`GetComputerNameEx`, as `Get-WtfHostName`), not the profile's `ComputerName`.
+- **Game readings** are asked for without the `sensor` tag, which names the program with HWiNFO.
+- **Two readings of one name:** the query of the first says that the tag only the second has (`hwinfoReading`) is empty.
+- In the table, a name that a spreadsheet would take for a formula (`+12V`) starts with an apostrophe.
+
 ## Settings
 
 One window with tabs, every setting at once, and **OK**, **Cancel** and **Apply**. It takes `--setup-dir` and `--snapshot`
