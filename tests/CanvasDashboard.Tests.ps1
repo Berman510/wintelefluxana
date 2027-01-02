@@ -379,6 +379,15 @@ Describe 'Canvas overview: the file' {
             if ($options.Phone) { $fields.Count | Should -BeGreaterThan 5 } else { @($fields -cmatch $Shows).Count | Should -BeGreaterThan 0 -Because $Shows }
         }
     }
+    It 'shows the drive''s activity when it tells only how fast it <Shown>s' -ForEach @(@{ Shown = 'read'; Gone = 'write' }, @{ Shown = 'write'; Gone = 'read' }) {
+        $pc = [IO.File]::ReadAllText((New-CanvasScenario 'server-cores' $TestDrive).ProfilePath) | ConvertFrom-Json
+        $pc.Readings = @($pc.Readings | Where-Object { $_.reading -ne 'drive_rate' -or $_.tags.op -ne $Gone })
+        $path = Join-Path $TestDrive 'one-rate.json'; [IO.File]::WriteAllText($path, (ConvertTo-Json $pc -Depth 20))
+        $f = Join-Path $TestDrive 'one-rate-settings.json'; [IO.File]::WriteAllText($f, '{"schemaVersion":1,"hidden":["network"]}')   # makes room for the card
+        $d = New-Canvas $path @{ SettingsPath = $f } | ConvertFrom-Json
+        @(Get-Element $d "activity.$Shown*").Count | Should -BeGreaterThan 0
+        @(Get-Element $d "activity.$Gone*").Count | Should -Be 0
+    }
     It 'keeps names with special characters in their place' {
         $path = Join-Path $TestDrive 'hostile.json'
         New-SensorFixtureProfile -Path $path -Readings (@(Get-HwinfoSensorReading) + @(Get-HostileSensorReading 'hwinfo' | Where-Object { $_.tags.PSObject.Properties['rail'] -eq $null -or $_.tags.rail -ne 'vcore' })) | Out-Null
