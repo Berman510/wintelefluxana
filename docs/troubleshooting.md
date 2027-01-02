@@ -14,6 +14,7 @@ Find your symptom or message:
 - [Tray, scripts and Telegraf](#tray-scripts-and-telegraf)
 - [The data of the local InfluxDB and Grafana is refused](#the-data-of-the-local-influxdb-and-grafana-is-refused)
 - [Setup does not use InfluxDB because of an account in it](#setup-does-not-use-influxdb-because-of-an-account-in-it)
+- [The port of InfluxDB that setup closes](#the-port-of-influxdb-that-setup-closes)
 - [Asking for help](#asking-for-help)
 
 ## Dashboard and data
@@ -66,6 +67,7 @@ For PCs that read their sensors with HWiNFO.
 | After `-Upgrade` the PC is still on the 1.x plugin | That was chosen before (`-SensorSource ''` or a 1.x hardware profile) and is kept. To change it: `.\install.ps1 -Upgrade -SensorSource hwinfo` or `lhm` ([why](installation.md#upgrade-repair-and-rollback)). |
 | Installer: `someone other than an administrator could have changed their data` | The installer refuses the data of the local InfluxDB and Grafana, and changed nothing. See [how to go on](#the-data-of-the-local-influxdb-and-grafana-is-refused). |
 | Installer: `InfluxDB is not used: ... in it is not setup's` | The local InfluxDB has an account or a database that setup did not make. See [how to go on](#setup-does-not-use-influxdb-because-of-an-account-in-it). |
+| Installer: `Port 8088, which InfluxDB uses for backup and restore, stays open` or `still answers` | The rest of the install works. See [what to do](#the-port-of-influxdb-that-setup-closes). |
 | Installer or uninstaller: `... can be changed by non-administrators` (or `non-administrators could change it`) | The named file or folder is owned by, or can be changed by, a user account (an administrator's own account counts too). Set its owner to the Administrators group and remove other accounts' right to change it, or move it away, then run again ([files and folders](security.md#files-and-folders)). |
 | `The installed InfluxDB password ... not sent` (or `token`) | It is used only for the server, version and user or organization it was given for. Give the one for this server, or add `-ReuseInfluxCredential` to `install.ps1` ([credentials](security.md#credentials)). |
 | `InfluxDB's address ... leads to another one` or `Grafana's address ... leads to another one` | The redirect is not followed. Give the address the server itself answers at (Grafana's message names it). |
@@ -138,6 +140,48 @@ run stops at the same place until you decide:
 
 - **The account is yours.** Delete `C:\ProgramData\wintelefluxana\influxdb\accounts-not-checked.txt` in an elevated
   window and run the installer again. It then uses this InfluxDB with every account in it.
+
+## The port of InfluxDB that setup closes
+
+With `-Local`, setup closes port 8088 of `127.0.0.1`, which the local InfluxDB uses for backup and restore and WTFA does
+not need. It adds a filter to Windows for that ([details](security.md#the-port-filter)). Nothing else is closed.
+
+**The message says that the port stays open.** Setup went on, and everything else works. The message ends with the reason:
+
+- *another program also uses it*: closing the port would stop that program, so setup leaves it open. Give that program
+  another port, then run the installer with `-Repair`.
+- *There are no more endpoints available* or *Access is denied*: Windows' service **Base Filtering Engine** does not run, or
+  a policy or another security program does not allow the filter. Start the service, or ask who manages the PC. Then run
+  the installer with `-Repair`.
+
+**The message says that the port still answers.** Another program that filters connections, such as a VPN, a firewall or
+an antivirus program, decides before WTFA's filter does. Look for an exception for connections inside this PC in its settings.
+
+**You need the port**, for example for `influxd backup`. Remove the filter as below. `.\install.ps1 -Repair` closes the
+port again, and so does every upgrade.
+
+**After a feature upgrade of Windows** the filter can be missing. `-Repair` adds it again.
+
+**WTFA's folder was deleted by hand**, or the uninstaller could not remove the filter. Paste this into an elevated
+PowerShell window. It needs none of WTFA's files, removes only WTFA's own four objects, and works at once:
+
+```powershell
+Add-Type -Namespace Wtf -Name PortFilterRemoval -MemberDefinition @'
+[DllImport("fwpuclnt.dll")] public static extern uint FwpmEngineOpen0(IntPtr server, uint authentication, IntPtr identity, IntPtr session, out IntPtr engine);
+[DllImport("fwpuclnt.dll")] public static extern uint FwpmFilterDeleteByKey0(IntPtr engine, ref Guid key);
+[DllImport("fwpuclnt.dll")] public static extern uint FwpmSubLayerDeleteByKey0(IntPtr engine, ref Guid key);
+[DllImport("fwpuclnt.dll")] public static extern uint FwpmProviderDeleteByKey0(IntPtr engine, ref Guid key);
+'@
+$e = [IntPtr]::Zero
+$open = [Wtf.PortFilterRemoval]::FwpmEngineOpen0([IntPtr]::Zero, 10, [IntPtr]::Zero, [IntPtr]::Zero, [ref]$e)
+if ($open) { 'Windows refused it: 0x{0:X8}. Is this window elevated, and does the service Base Filtering Engine run?' -f $open } else {
+    foreach ($o in @('Filter', '84a734fd-1ec9-4d2e-8d80-20f564cbcdab'), @('Filter', 'c8590378-8314-4beb-820b-95a879122d70'),
+                   @('SubLayer', '703a38e3-21c7-4d30-9c9e-56e025f93065'), @('Provider', 'e9e7f53f-d716-4a8a-917b-e202aff464ff')) {
+        $key = [guid]$o[1]; $code = [Wtf.PortFilterRemoval]::"Fwpm$($o[0])DeleteByKey0"($e, [ref]$key)
+        '{0}: {1}' -f $o[0], $(if (-not $code) { 'removed' } elseif ($code -in 0x80320003L, 0x80320005L, 0x80320007L) { 'not there' } else { 'error 0x{0:X8}' -f $code })
+    }
+}
+```
 
 ## Asking for help
 
