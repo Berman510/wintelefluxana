@@ -408,7 +408,9 @@ run or read:
 - **Starting:** programs and data are checked again right before each of the two is started, also in
   a rollback. What does not pass is not started, and its task is disabled.
 - **Accounts:** InfluxDB's accounts (`influxdb\credentials.json`) are used only if they have the names
-  and the kind of passwords that the installer makes.
+  and the kind of passwords that the installer makes. When it makes the first accounts of a new InfluxDB, it
+  then checks that nothing else is in it: no other account and no database. If there is, the install stops and is
+  rolled back.
 - **Tasks:** a scheduled task with one of our names is stopped, replaced or removed only if it runs
   our program as SYSTEM. Otherwise the installer stops before it changes anything.
 

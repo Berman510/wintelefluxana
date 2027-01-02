@@ -498,6 +498,18 @@ function Read-StackCredential {
     [pscustomobject]$out
 }
 
+function Get-FirstStartProblem {
+    <#
+    Called right after setup made the first accounts of an InfluxDB: what is in there that setup did not make, or $null.
+    That is another administrator, and in a new one also any other account and any database.
+    #>
+    param([string[]]$User = @(), [bool[]]$Admin = @(), [string[]]$Database = @(), [switch]$NewServer)
+    for ($i = 0; $i -lt $User.Count; $i++) { if ($Admin[$i] -and $User[$i] -cne 'wtf_admin') { return "the administrator $($User[$i])" } }
+    if (-not $NewServer) { return $null }
+    foreach ($u in $User) { if ($u -cnotin 'wtf_admin', 'telegraf', 'grafana') { return "the account $u" } }
+    if ($Database.Count) { return "the database $($Database[0])" }
+}
+
 function Remove-LocalStack {
     <#
     Removes a local InfluxDB and Grafana that are no longer used (an install moved to a remote
@@ -531,4 +543,4 @@ function Remove-LocalStack {
 
 Export-ModuleMember -Function Stop-StackTask, Get-StackTask, Get-StackTaskProblem, New-LocalStackTransaction, Save-StackConfigBackup, Undo-LocalStack, Complete-LocalStack, Remove-LocalStack,
     Find-StackAclProblem, Get-StackTrustProblem, Get-StackFolderProblem, Get-StackProgramProblem, Write-StackProgramRecord, New-StackStagingDirectory, Set-NewFileOwner, Install-StackProgram,
-    Restore-InterruptedStackProgram, Get-StackDataProblem, Get-StackStartProblem, Read-StackCredential
+    Restore-InterruptedStackProgram, Get-StackDataProblem, Get-StackStartProblem, Read-StackCredential, Get-FirstStartProblem

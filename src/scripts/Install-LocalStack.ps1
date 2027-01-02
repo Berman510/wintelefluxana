@@ -410,6 +410,7 @@ if ($ConfigOnly) {
 Step 'Starting InfluxDB and Grafana'
 Stop-StackTask $influxTask @($influxHome)
 Confirm-StackTrust 'InfluxDB' $influxHome
+$newInflux = -not (Test-Path -LiteralPath (Join-Path $influxData 'meta\meta.db'))
 Register-StackTask $influxTask $influxExe "-config `"$influxConf`"" $influxHome 'wintelefluxana: local InfluxDB for HWiNFO/Telegraf metrics'
 if (-not (Wait-Http "$influxUrl/ping" 60)) {
     # Note: if the new version already rewrote the data files, the previous version, which the rollback puts back, may not
@@ -422,13 +423,17 @@ $dbq = '"' + $Database.Replace('"', '\"') + '"'
 # A fresh server has no databases at all (internal monitoring is off, so no _internal either): no 'series'.
 $adminH = New-InfluxHeaders -Major 1 -Username $influxCred.admin.user -Password $influxCred.admin.password
 function Invoke-AdminQL([string]$Query) { $null = Invoke-InfluxQL -Url $influxUrl -Post -Query $Query -Headers $adminH }
-$users = $null
+$users = $null; $firstAccounts = $false
 try { $users = @(Get-InfluxQLColumn (Invoke-InfluxQL -Url $influxUrl -Query 'SHOW USERS' -Headers $adminH)) }
 catch {
     # No accounts yet (fresh install, or the first start with authentication after an upgrade):
     # InfluxDB accepts creating the first admin account without signing in.
     try { $null = Invoke-InfluxQL -Url $influxUrl -Post -Query "CREATE USER ""$($influxCred.admin.user)"" WITH PASSWORD '$($influxCred.admin.password)' WITH ALL PRIVILEGES" }
-    catch { throw "InfluxDB already has accounts that $influxCredFile does not match ($($_.Exception.Message)). Restore that file from a backup, or remove InfluxDB's meta folder to start its accounts over (data is kept)." }
+    catch {
+        if ($newInflux) { throw "The first account of the new InfluxDB could not be made ($($_.Exception.Message)). Run setup again. If this happens again, another program on this PC may have used it before setup: find that program first." }
+        throw "InfluxDB already has accounts that $influxCredFile does not match ($($_.Exception.Message)). Restore that file from a backup, or remove InfluxDB's meta folder to start its accounts over (data is kept)."
+    }
+    $firstAccounts = $true
     $users = @(Get-InfluxQLColumn (Invoke-InfluxQL -Url $influxUrl -Query 'SHOW USERS' -Headers $adminH))
     Ok 'InfluxDB authentication on (accounts in an admin-only file)'
 }
@@ -438,6 +443,12 @@ foreach ($k in 'telegraf', 'grafana') {
     else { Invoke-AdminQL "CREATE USER ""$($u.user)"" WITH PASSWORD '$($u.password)'" }
 }
 $dbs = @(Get-InfluxQLColumn (Invoke-InfluxQL -Url $influxUrl -Query 'SHOW DATABASES' -Headers $adminH))
+if ($firstAccounts) {
+    # Nobody else's account or data in it. Checked after the other two accounts: InfluxDB makes one at a time, so what was asked for before is there by now.
+    $r = Invoke-InfluxQL -Url $influxUrl -Query 'SHOW USERS' -Headers $adminH
+    $why = Get-FirstStartProblem -User @(Get-InfluxQLColumn $r) -Admin @(Get-InfluxQLColumn $r 1) -Database $dbs -NewServer:$newInflux
+    if ($why) { throw "InfluxDB is not used: $why in it is not setup's, so another program on this PC used it while setup made its accounts. Run setup again. If this happens again, find that program first." }
+}
 if ($dbs -notcontains $Database) {
     Invoke-AdminQL ("CREATE DATABASE $dbq" + $(if ($RetentionDays -gt 0) { " WITH DURATION $($RetentionDays)d SHARD DURATION 1d" }))
     Ok "Created database '$Database' (keeps $(if ($RetentionDays -gt 0) { "$RetentionDays days" } else { 'data forever' }))"
