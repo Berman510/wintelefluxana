@@ -28,12 +28,12 @@ sensors); a dashboard that lists metrics (of no use to those who want none of ou
 
 Pull request 1, dashboards:
 
-- [ ] 1 Which dashboards: one function for defaults, recorded installs and 1.x (`Dashboards.psm1`), with tests
-- [ ] 2 Phone overview generator, on the Canvas overview's model and queries; 36 made-up PCs, warning and missing states
-- [ ] 3 `install.ps1`, `rescan-hardware.ps1`, `import-dashboard.ps1`: make, send, record; home page and tray link
-- [ ] 4 Removing one that is no longer chosen (own Grafana and local), edited ones kept
-- [ ] 5 Setup window, settings window, console wizard, `Invoke-Setup.ps1`
-- [ ] 6 Docs, website content, screenshots from made-up data
+- [x] 1 Which dashboards: one function for defaults, recorded installs and 1.x (`Dashboards.psm1`), with tests
+- [x] 2 Phone overview generator, on the Canvas overview's model and queries; 36 made-up PCs, warning and missing states
+- [x] 3 `install.ps1`, `rescan-hardware.ps1`, `import-dashboard.ps1`: make, send, record; home page and tray link
+- [x] 4 Removing one that is no longer chosen (own Grafana and local), edited ones kept
+- [x] 5 Setup window, settings window, console wizard, `Invoke-Setup.ps1`
+- [x] 6 Docs, website content, screenshots from made-up data
 
 Pull request 2, metrics:
 
