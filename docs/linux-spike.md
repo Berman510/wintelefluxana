@@ -20,7 +20,9 @@ journal yet.
 `ltfa-frames.py` (its own root service) measures games from outside them, as PresentMon does on Windows: nothing is loaded into
 a game and nobody changes a launch option. It reads two kernel events in a trace instance of its own, filtered in the kernel:
 
-- **Presented frames:** the wake-ups of vkd3d-proton's `vkd3d-swapchain` thread (Direct3D 12), else of Mesa's `WSI swapchain q`.
+- **Presented frames:** the wake-ups of Mesa's `WSI swapchain q` thread (else vkd3d-proton's `vkd3d-swapchain`) by the thread that
+  presents. Wake-ups by anything else do not count: the GPU's interrupt also wakes vkd3d's thread, and doubled the frame rate.
+  Generated frames are presented frames.
 - **Displayed frames:** amdgpu's display commits; only with one game and one screen, because a commit names no program.
 - **GPU busy:** the process's GPU time from `/proc/<pid>/fdinfo`, over its frames.
 
@@ -28,11 +30,10 @@ It gives 17 of the 23 [game readings](data-model.md#game-readings) under the sam
 Missing: CPU busy, CPU wait, GPU wait, animation error, and the two displayed frame-time highs.
 
 Checked with one Direct3D 12 game (Proton, KDE desktop session, RX 9070 XT) at the screen's 175 Hz: the thread ran once per
-display commit in 1049 of 1049 intervals, and presented and displayed agree at 174.96 FPS. With heavier settings (GPU-bound, 93 FPS), a
-separate 10 s recording had 929 wake-ups of vkd3d's thread and 929 display commits, with 1% lows of 89.3 and 89.1 FPS. Mesa's
-thread had 3 wake-ups too many, which put its 1% low at 87.7; so it is the second choice. **Not checked:** large stutters, a
-comparison with an overlay, frame generation, Game Mode (gamescope), Direct3D 11 and OpenGL games, NVIDIA.
-Native Linux games are left out: only programs named `.exe` count, as in the dashboards' filter.
+display commit in 1049 of 1049 intervals, and presented and displayed agree at 174.96 FPS. Separate raw recordings of 10 s
+agree: 929 frames and 929 display commits at 93 FPS (GPU-bound); with FSR upscaling and frame generation, 304.9 frames and 302.3
+display commits per second, where the service gave 301.9 and 302.1. **Not checked:** large stutters, a comparison with an overlay,
+Game Mode (gamescope), Direct3D 11 and OpenGL games, NVIDIA. `linux/test_ltfa_frames.py` tests the counting.
 
 ## What needs root
 

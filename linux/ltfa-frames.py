@@ -12,13 +12,13 @@ import collections, glob, json, math, os, re, signal, sys, time
 OUT = os.environ.get("RUNTIME_DIRECTORY", "/run/ltfa-frames") + "/games.json"
 INSTANCE = "/sys/kernel/tracing/instances/ltfa_frames"
 WINDOW, EVERY = 10.0, 2.0
-# In order of preference. vkd3d-proton's presentation thread, Direct3D 12 only; Mesa's, for any Vulkan program in an X11 window,
-# which now and then is woken once more than there are frames, and then gives lows that are too low.
-MARKERS = ("vkd3d-swapchain", "WSI swapchain q")
+# In order of preference. Mesa's presentation thread, for any Vulkan program in an X11 window; vkd3d-proton's, Direct3D 12 only.
+MARKERS = ("WSI swapchain q", "vkd3d-swapchain")
 MIN_FPS = 3                    # as on Windows: a program that draws less is not a game being played
 # Woken, not switched to: a thread that was only interrupted for a moment is switched to again in the same frame.
-WAKE = re.compile(r"([\d.]+): sched_waking: comm=(.+) pid=(\d+) prio=")
-SAME_FRAME = 0.0002            # seconds: two wake-ups this close are of one frame
+# Who wakes it matters: the thread that presents does so once per frame, the GPU's interrupt (task 0 or any other) when work is done.
+WAKE = re.compile(r"-(\d+)\s+\[\d+\]\s+\S+\s+([\d.]+): sched_waking: comm=(.+) pid=(\d+) prio=")
+SAME_FRAME = 0.0005            # seconds: two wake-ups this close are of one frame
 COMMIT = re.compile(r"([\d.]+): amdgpu_dm_atomic_commit_tail_begin:")
 
 
@@ -51,16 +51,18 @@ def intervals(times):
 
 class Frames:
     def __init__(self):
-        self.presents = {}                                 # thread id -> (marker, times)
+        self.presents = {}                                 # (thread id, id of the thread that woke it) -> (marker, times)
         self.commits = collections.deque()
         self.owner = {}                                    # thread id -> (process id, program)
         self.gpu = {}                                      # process id -> times and GPU nanoseconds
 
     def line(self, text):
         if m := WAKE.search(text):
-            times = self.presents.setdefault(int(m[3]), (m[2], collections.deque()))[1]
-            if not times or abs(float(m[1]) - times[-1]) > SAME_FRAME:
-                times.append(float(m[1]))
+            waker, t = int(m[1]), float(m[2])
+            if waker:
+                times = self.presents.setdefault((int(m[4]), waker), (m[3], collections.deque()))[1]
+                if not times or abs(t - times[-1]) > SAME_FRAME:
+                    times.append(t)
         elif m := COMMIT.search(text):
             self.commits.append(float(m[1]))
 
@@ -104,11 +106,10 @@ class Frames:
         for times in [self.commits] + [t for _, t in self.presents.values()]:
             while times and times[0] < now - WINDOW:
                 times.popleft()
-        for tid in [k for k, (_, t) in self.presents.items() if not t]:
-            del self.presents[tid]
-            self.owner.pop(tid, None)
-        best = {}                                          # one thread per program: the preferred marker, then the busiest
-        for tid, (marker, times) in self.presents.items():
+        self.presents = {k: v for k, v in self.presents.items() if v[1]}
+        self.owner = {t: v for t, v in self.owner.items() if any(t == k[0] for k in self.presents)}
+        best = {}                                          # one pair per program: the preferred marker, then the busiest waker
+        for (tid, _), (marker, times) in self.presents.items():
             who = self.program(tid)
             if who and marker in MARKERS and max(times) > now - 3:
                 rank = (-MARKERS.index(marker), len(times))
