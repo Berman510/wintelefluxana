@@ -1,0 +1,19 @@
+[Unit]
+Description=LTFA game frame times (kernel events, nothing is loaded into games)
+
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/ltfa/ltfa-frames.py
+RuntimeDirectory=ltfa-frames
+Restart=on-failure
+RestartSec=30
+Nice=5
+MemoryMax=100M
+CapabilityBoundingSet=CAP_SYS_PTRACE
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateNetwork=yes
+
+[Install]
+WantedBy=multi-user.target

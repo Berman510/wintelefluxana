@@ -72,11 +72,15 @@ $allow = @(
 )
 # Folders whose every tracked file must be allowlisted (catches a new file nobody decided about).
 $checked = '^(src|docs|examples|deploy)/'
+# The Linux edition's files in those folders: left out on purpose, also where a pattern above would take them.
+$linuxOnly = '^docs/linux[^/]*\.md$|^examples/sensor-(scan|profile)-kernel\.json$'
 # Repository path -> path in the package.
 function Get-PackagePath([string]$Path) { $Path -replace '^src/', '' -replace '^\.github/(SECURITY|CONTRIBUTING)\.md$', '$1.md' }
 # Markdown links written for the repository, rewritten for the package layout.
 function Convert-PackageLink([string]$Path, [string]$Text) {
     if ($Path -like '.github/*') { return $Text -replace '\]\(\.\./src/', '](' -replace '\]\(\.\./', '](' }
+    # The package has no copy of the Linux guides ($linuxOnly): their links go to this version on GitHub.
+    $Text = $Text -replace '\]\((?:docs/)?(linux[a-z0-9-]*\.md)', "](https://github.com/Berman510/wintelefluxana/blob/v$Version/docs/`$1"
     $Text -replace '\]\(src/', '](' -replace '\]\(\.\./src/', '](../' -replace '\]\(((?:\.\./)?)\.github/(SECURITY|CONTRIBUTING)\.md', '](${1}${2}.md'
 }
 
@@ -98,9 +102,9 @@ if (-not $TestBuild -and (Test-ReleaseHasProgram $Version)) {
         if (-not $g[1]) { throw "wintelefluxana $Version is not released without the $($g[0]): pass $($g[2]) with its signed package, or -TestBuild for a build that is not published." }
     }
 }
-$files = @($tracked | Where-Object { $f = $_; @($allow | Where-Object { $f -match $_ }).Count })
+$files = @($tracked | Where-Object { $f = $_; $f -notmatch $linuxOnly -and @($allow | Where-Object { $f -match $_ }).Count })
 # src/app/ is source code: it never ships as such, only compiled (-AppDir, -CollectorDir). Deliberate, not silent.
-$unknown = @($tracked | Where-Object { $_ -match $checked -and $_ -notin $files -and $_ -notmatch '^src/app/' -and $_ -notin 'src/VERSION', 'src/get.ps1' })   # written below
+$unknown = @($tracked | Where-Object { $_ -match $checked -and $_ -notin $files -and $_ -notmatch $linuxOnly -and $_ -notmatch '^src/app/' -and $_ -notin 'src/VERSION', 'src/get.ps1' })   # written below
 if ($unknown.Count) { throw "Tracked files not covered by the release allowlist (add them or move them): $($unknown -join ', ')" }
 foreach ($must in 'install.ps1', 'uninstall.ps1', 'dependencies.json', 'scripts/Wtf.Common.psm1', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.txt') {
     if ($must -notin @($files | ForEach-Object { Get-PackagePath $_ })) { throw "$must is missing from the package." }
@@ -261,6 +265,19 @@ gh attestation verify .\$name.msi --repo Berman510/wintelefluxana   # built by t
 
 
 "@ }
+$linuxNotes = if (Test-ReleaseHasLinux $Version) { $package = @(Get-ReleaseLinuxName $Version)[0]; @"
+### Linux (beta)
+
+LTFA is the edition for gaming PCs with SteamOS and AMD graphics: download **$package** and ``$package.sha256``, then follow
+the [Linux guide](https://github.com/Berman510/wintelefluxana/blob/v$Version/docs/linux.md). To check the download:
+
+``````bash
+sha256sum -c $package.sha256
+gh attestation verify $package --repo Berman510/wintelefluxana   # built by this repository's release workflow
+``````
+
+
+"@ }
 # Written notes of this version, if it has any: docs/release-notes-<version>.md.
 $written = Get-ReleaseNoteText -Repo $repo -Version $Version
 if ($written) { $written += "`n`n" }
@@ -280,7 +297,7 @@ Or download **wintelefluxana.zip** (or the identical **$name.zip**), check it, t
 gh attestation verify .\wintelefluxana.zip --repo Berman510/wintelefluxana   # built by this repository's release workflow
 ``````
 
-${written}### $(if ($written) { 'All commits' } else { 'Changes' })$(if ($PreviousTag) { " since $PreviousTag" })
+${linuxNotes}${written}### $(if ($written) { 'All commits' } else { 'Changes' })$(if ($PreviousTag) { " since $PreviousTag" })
 
 $($log -join "`n")
 

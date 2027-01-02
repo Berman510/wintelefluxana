@@ -15,6 +15,8 @@ name: Release
 #             makes the release's files. Skipped for a version without the package, and when an earlier attempt already made
 #             this version's package: prepare then makes the release's files with the programs in that one.
 #   publish   publishes what msi (or prepare) made and verified. Not reached when anything before it failed or was rejected.
+# After 2.1.2 a release also has the package of the Linux edition. It has nothing to sign: prepare builds it, compares it with the
+# one CI built, and hands it to publish, which refuses such a version without it.
 # docs/development.md#releases: the approvals, and what to do when a step fails.
 on:
   push:
@@ -64,6 +66,7 @@ jobs:
       payload-sha256: ${{ steps.prepare.outputs.payload-sha256 }}
       scripts-sha256: ${{ steps.prepare.outputs.scripts-sha256 }}
       msi-sha256: ${{ steps.prepare.outputs.msi-sha256 }}
+      linux-sha256: ${{ steps.prepare.outputs.linux-sha256 }}
       previous-tag: ${{ steps.prepare.outputs.previous-tag }}
     steps:
       - name: Resolve the CI run
@@ -133,6 +136,12 @@ jobs:
           name: verified-msi-${{ steps.prepare.outputs.version }}-${{ steps.run.outputs.sha }}
           path: handoff/msi
           if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.prepare.outputs.action != 'skip' && steps.prepare.outputs.linux-sha256 != ''
+        with:
+          name: linux-files
+          path: handoff/linux
+          if-no-files-found: error
 
   msi:
     name: Signed package
@@ -181,6 +190,11 @@ jobs:
         with:
           name: verified-msi-${{ needs.prepare.outputs.version }}-${{ needs.prepare.outputs.sha }}
           path: in/msi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.prepare.outputs.linux-sha256 != ''
+        with:
+          name: linux-files
+          path: in/linux
       - name: Check the files, publish
         id: publish
         shell: powershell
@@ -189,16 +203,18 @@ jobs:
           FILES: ${{ needs.prepare.outputs.msi == 'sign' && needs.msi.outputs.files-sha256 || needs.prepare.outputs.files-sha256 }}
           MSI: ${{ needs.prepare.outputs.msi }}
           MSI_SHA256: ${{ needs.prepare.outputs.msi == 'sign' && needs.msi.outputs.msi-sha256 || needs.prepare.outputs.msi-sha256 }}
+          LINUX: ${{ needs.prepare.outputs.linux-sha256 }}
         run: |
           $o = @{ PreparedDir = 'in\release'; PreparedSha256 = $env:FILES; OutDir = 'dist' }
           if ($env:MSI -ne 'none') { $o.MsiDir = 'in\msi'; $o.MsiSha256 = $env:MSI_SHA256 }
+          if ($env:LINUX) { $o.LinuxDir = 'in\linux'; $o.LinuxSha256 = $env:LINUX }
           .\tools\Publish-Release.ps1 @o
           if (-not $?) { exit 1 }
           exit 0      # GitHub ends the step with $LASTEXITCODE otherwise: 1 after a git or gh question answered with no
       - name: Build provenance for the published files
         # Signed statement that these exact bytes came from this workflow, this commit and this repository:
         # gh attestation verify <file> --repo <owner>/wintelefluxana (docs/security.md). The files were
-        # already checked against the CI package job's hashes (the package and the programs: signed and verified by this
+        # already checked against the CI package jobs' hashes (the signed package and the programs: signed and verified by this
         # run, or an earlier one for this commit) and against the uploaded assets.
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -210,6 +226,7 @@ jobs:
             dist/website-content-*.zip
             dist/website-content-*.manifest.json
             ${{ needs.prepare.outputs.msi != 'none' && 'dist/wintelefluxana-*.msi' || '' }}
+            ${{ needs.prepare.outputs.linux-sha256 != '' && 'dist/wintelefluxana-linux-x64.tar.gz' || '' }}
       - name: README quick start against the published latest release
         if: steps.publish.outputs.latest == 'true'
         shell: powershell

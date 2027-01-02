@@ -1,0 +1,1667 @@
+{
+  "schemaVersion": 1,
+  "kind": "scan",
+  "generatedUtc": "2027-01-01T12:00:00+00:00",
+  "readings": [
+    {
+      "metricKey": "Cpu|cpu|cpu_package_temperature|Celsius|cpuIndex=0",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_package_temperature",
+      "unit": "celsius",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "Tctl",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_ccd_temperature|Celsius|ccd=1|cpuIndex=0",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_ccd_temperature",
+      "unit": "celsius",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "ccd": "1"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "Tccd1",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_core_clock|Mhz|coreIndex=0|cpuIndex=0",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_clock",
+      "unit": "mhz",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "coreIndex": "0"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "Core #1",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_core_clock|Mhz|coreIndex=1|cpuIndex=0",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_clock",
+      "unit": "mhz",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "coreIndex": "1"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "Core #2",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_core_clock|Mhz|coreIndex=2|cpuIndex=0",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_clock",
+      "unit": "mhz",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "coreIndex": "2"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "Core #3",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_core_clock|Mhz|coreIndex=3|cpuIndex=0",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_clock",
+      "unit": "mhz",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "coreIndex": "3"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "Core #4",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_core_clock|Mhz|coreIndex=4|cpuIndex=0",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_clock",
+      "unit": "mhz",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "coreIndex": "4"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "Core #5",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_core_clock|Mhz|coreIndex=5|cpuIndex=0",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_clock",
+      "unit": "mhz",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "coreIndex": "5"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "Core #6",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_core_clock|Mhz|coreIndex=6|cpuIndex=0",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_clock",
+      "unit": "mhz",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "coreIndex": "6"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "Core #7",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_core_clock|Mhz|coreIndex=7|cpuIndex=0",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_clock",
+      "unit": "mhz",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "coreIndex": "7"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "Core #8",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_average_clock|Mhz|cpuIndex=0",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_average_clock",
+      "unit": "mhz",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "Cores (Average)",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_total_usage|Percent|cpuIndex=0",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_total_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "CPU Total",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_logical_usage|Percent|cpuIndex=0|logicalIndex=0",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_logical_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "logicalIndex": "0"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "CPU Thread #1",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_logical_usage|Percent|cpuIndex=0|logicalIndex=1",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_logical_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "logicalIndex": "1"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "CPU Thread #2",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_logical_usage|Percent|cpuIndex=0|logicalIndex=2",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_logical_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "logicalIndex": "2"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "CPU Thread #3",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_logical_usage|Percent|cpuIndex=0|logicalIndex=3",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_logical_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "logicalIndex": "3"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "CPU Thread #4",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_logical_usage|Percent|cpuIndex=0|logicalIndex=4",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_logical_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "logicalIndex": "4"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "CPU Thread #5",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_logical_usage|Percent|cpuIndex=0|logicalIndex=5",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_logical_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "logicalIndex": "5"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "CPU Thread #6",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_logical_usage|Percent|cpuIndex=0|logicalIndex=6",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_logical_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "logicalIndex": "6"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "CPU Thread #7",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_logical_usage|Percent|cpuIndex=0|logicalIndex=7",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_logical_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "logicalIndex": "7"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "CPU Thread #8",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_logical_usage|Percent|cpuIndex=0|logicalIndex=8",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_logical_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "logicalIndex": "8"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "CPU Thread #9",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_logical_usage|Percent|cpuIndex=0|logicalIndex=9",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_logical_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "logicalIndex": "9"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "CPU Thread #10",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_logical_usage|Percent|cpuIndex=0|logicalIndex=10",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_logical_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "logicalIndex": "10"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "CPU Thread #11",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_logical_usage|Percent|cpuIndex=0|logicalIndex=11",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_logical_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "logicalIndex": "11"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "CPU Thread #12",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_logical_usage|Percent|cpuIndex=0|logicalIndex=12",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_logical_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "logicalIndex": "12"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "CPU Thread #13",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_logical_usage|Percent|cpuIndex=0|logicalIndex=13",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_logical_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "logicalIndex": "13"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "CPU Thread #14",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_logical_usage|Percent|cpuIndex=0|logicalIndex=14",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_logical_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "logicalIndex": "14"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "CPU Thread #15",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_logical_usage|Percent|cpuIndex=0|logicalIndex=15",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_logical_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0",
+        "logicalIndex": "15"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "CPU Thread #16",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_max_thread_usage|Percent|cpuIndex=0",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_max_thread_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "CPU Thread Max",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Cpu|cpu|cpu_package_power|Watt|cpuIndex=0",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_package_power",
+      "unit": "watt",
+      "source": "kernel",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "sourceSensorName": "AMD Ryzen 7 Example",
+      "sourceReadingName": "Package",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|gpu_temperature|Celsius|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_temperature",
+      "unit": "celsius",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "edge",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|gpu_hot_spot_temperature|Celsius|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_hot_spot_temperature",
+      "unit": "celsius",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "junction",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|gpu_memory_junction_temperature|Celsius|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_junction_temperature",
+      "unit": "celsius",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "mem",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|gpu_core_voltage|Volt|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_core_voltage",
+      "unit": "volt",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "vddgfx",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|gpu_core_clock|Mhz|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_core_clock",
+      "unit": "mhz",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "sclk",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|gpu_memory_clock|Mhz|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_clock",
+      "unit": "mhz",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "mclk",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|gpu_power|Watt|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_power",
+      "unit": "watt",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "PPT",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|gpu_power_percent_of_tdp|Percent|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_power_percent_of_tdp",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "PPT / power cap",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|gpu_fan_speed|Rpm|fan=1|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_fan_speed",
+      "unit": "rpm",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete",
+        "fan": "1"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "Fan 1",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|gpu_fan_duty|Percent|fan=1|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_fan_duty",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete",
+        "fan": "1"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "Fan 1",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|gpu_core_usage|Percent|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_core_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "gpu_busy_percent",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|gpu_memory_controller_usage|Percent|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_controller_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "mem_busy_percent",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|gpu_video_engine_usage|Percent|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_video_engine_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "vcn_busy_percent",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|gpu_memory_used|Bytes|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_used",
+      "unit": "bytes",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "VRAM used",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|gpu_memory_total|Bytes|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_total",
+      "unit": "bytes",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "VRAM total",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|gpu_memory_usage|Percent|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "VRAM used",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|gpu_shared_memory_used|Bytes|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_shared_memory_used",
+      "unit": "bytes",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "GTT used",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|pcie_aer_correctable_errors|Count|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "pcie_aer_correctable_errors",
+      "unit": "count",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "PCIe correctable errors",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|pcie_aer_nonfatal_errors|Count|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "pcie_aer_nonfatal_errors",
+      "unit": "count",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "PCIe nonfatal errors",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[0]|pcie_aer_fatal_errors|Count|gpuIndex=0|gpuKind=discrete",
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "pcie_aer_fatal_errors",
+      "unit": "count",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "sourceSensorName": "AMD Radeon RX Example",
+      "sourceReadingName": "PCIe fatal errors",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[1]|gpu_temperature|Celsius|gpuIndex=1|gpuKind=integrated",
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_temperature",
+      "unit": "celsius",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "sourceSensorName": "AMD Radeon Graphics",
+      "sourceReadingName": "edge",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[1]|gpu_core_voltage|Volt|gpuIndex=1|gpuKind=integrated",
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_core_voltage",
+      "unit": "volt",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "sourceSensorName": "AMD Radeon Graphics",
+      "sourceReadingName": "vddgfx",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[1]|gpu_soc_voltage|Volt|gpuIndex=1|gpuKind=integrated",
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_soc_voltage",
+      "unit": "volt",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "sourceSensorName": "AMD Radeon Graphics",
+      "sourceReadingName": "vddnb",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[1]|gpu_core_clock|Mhz|gpuIndex=1|gpuKind=integrated",
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_core_clock",
+      "unit": "mhz",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "sourceSensorName": "AMD Radeon Graphics",
+      "sourceReadingName": "sclk",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[1]|gpu_power|Watt|gpuIndex=1|gpuKind=integrated",
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_power",
+      "unit": "watt",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "sourceSensorName": "AMD Radeon Graphics",
+      "sourceReadingName": "PPT",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[1]|gpu_core_usage|Percent|gpuIndex=1|gpuKind=integrated",
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_core_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "sourceSensorName": "AMD Radeon Graphics",
+      "sourceReadingName": "gpu_busy_percent",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[1]|gpu_video_engine_usage|Percent|gpuIndex=1|gpuKind=integrated",
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_video_engine_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "sourceSensorName": "AMD Radeon Graphics",
+      "sourceReadingName": "vcn_busy_percent",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[1]|gpu_memory_used|Bytes|gpuIndex=1|gpuKind=integrated",
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_memory_used",
+      "unit": "bytes",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "sourceSensorName": "AMD Radeon Graphics",
+      "sourceReadingName": "VRAM used",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[1]|gpu_memory_total|Bytes|gpuIndex=1|gpuKind=integrated",
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_memory_total",
+      "unit": "bytes",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "sourceSensorName": "AMD Radeon Graphics",
+      "sourceReadingName": "VRAM total",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[1]|gpu_memory_usage|Percent|gpuIndex=1|gpuKind=integrated",
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_memory_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "sourceSensorName": "AMD Radeon Graphics",
+      "sourceReadingName": "VRAM used",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Gpu|gpu[1]|gpu_shared_memory_used|Bytes|gpuIndex=1|gpuKind=integrated",
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_shared_memory_used",
+      "unit": "bytes",
+      "source": "kernel",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "sourceSensorName": "AMD Radeon Graphics",
+      "sourceReadingName": "GTT used",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Board|board|board_fan_speed|Rpm|header=fan_1",
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_fan_speed",
+      "unit": "rpm",
+      "source": "kernel",
+      "tags": {
+        "header": "fan_1"
+      },
+      "sourceSensorName": "Example B850 Board (NCT6686)",
+      "sourceReadingName": "Fan #1",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Board|board|board_fan_duty|Percent|header=fan_1",
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_fan_duty",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "header": "fan_1"
+      },
+      "sourceSensorName": "Example B850 Board (NCT6686)",
+      "sourceReadingName": "Fan #1",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Board|board|board_fan_speed|Rpm|header=fan_2",
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_fan_speed",
+      "unit": "rpm",
+      "source": "kernel",
+      "tags": {
+        "header": "fan_2"
+      },
+      "sourceSensorName": "Example B850 Board (NCT6686)",
+      "sourceReadingName": "Fan #2",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Board|board|board_fan_duty|Percent|header=fan_2",
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_fan_duty",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "header": "fan_2"
+      },
+      "sourceSensorName": "Example B850 Board (NCT6686)",
+      "sourceReadingName": "Fan #2",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Board|board|board_fan_speed|Rpm|header=fan_3",
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_fan_speed",
+      "unit": "rpm",
+      "source": "kernel",
+      "tags": {
+        "header": "fan_3"
+      },
+      "sourceSensorName": "Example B850 Board (NCT6686)",
+      "sourceReadingName": "Fan #3",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Board|board|board_fan_duty|Percent|header=fan_3",
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_fan_duty",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "header": "fan_3"
+      },
+      "sourceSensorName": "Example B850 Board (NCT6686)",
+      "sourceReadingName": "Fan #3",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Board|board|board_fan_speed|Rpm|header=fan_4",
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_fan_speed",
+      "unit": "rpm",
+      "source": "kernel",
+      "tags": {
+        "header": "fan_4"
+      },
+      "sourceSensorName": "Example B850 Board (NCT6686)",
+      "sourceReadingName": "Fan #4",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Board|board|board_fan_duty|Percent|header=fan_4",
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_fan_duty",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "header": "fan_4"
+      },
+      "sourceSensorName": "Example B850 Board (NCT6686)",
+      "sourceReadingName": "Fan #4",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Board|board|board_voltage|Volt|rail=vin0",
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "source": "kernel",
+      "tags": {
+        "rail": "vin0"
+      },
+      "sourceSensorName": "Example B850 Board (NCT6686)",
+      "sourceReadingName": "VIN0",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Board|board|board_voltage|Volt|rail=vin1",
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "source": "kernel",
+      "tags": {
+        "rail": "vin1"
+      },
+      "sourceSensorName": "Example B850 Board (NCT6686)",
+      "sourceReadingName": "VIN1",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Board|board|board_voltage|Volt|rail=3vcc",
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "source": "kernel",
+      "tags": {
+        "rail": "3vcc"
+      },
+      "sourceSensorName": "Example B850 Board (NCT6686)",
+      "sourceReadingName": "VCC",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Board|board|board_voltage|Volt|rail=3vsb",
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "source": "kernel",
+      "tags": {
+        "rail": "3vsb"
+      },
+      "sourceSensorName": "Example B850 Board (NCT6686)",
+      "sourceReadingName": "VSB",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Board|board|board_voltage|Volt|rail=avsb",
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "source": "kernel",
+      "tags": {
+        "rail": "avsb"
+      },
+      "sourceSensorName": "Example B850 Board (NCT6686)",
+      "sourceReadingName": "AVSB",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Board|board|board_voltage|Volt|rail=vtt",
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "source": "kernel",
+      "tags": {
+        "rail": "vtt"
+      },
+      "sourceSensorName": "Example B850 Board (NCT6686)",
+      "sourceReadingName": "VTT",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Board|board|board_voltage|Volt|rail=vbat",
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "source": "kernel",
+      "tags": {
+        "rail": "vbat"
+      },
+      "sourceSensorName": "Example B850 Board (NCT6686)",
+      "sourceReadingName": "VBAT",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Board|board|board_temperature|Celsius|probe=thermistor_14",
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_temperature",
+      "unit": "celsius",
+      "source": "kernel",
+      "tags": {
+        "probe": "thermistor_14"
+      },
+      "sourceSensorName": "Example B850 Board (NCT6686)",
+      "sourceReadingName": "Thermistor 14",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Board|board|board_temperature|Celsius|probe=amd_tsi_addr_98h",
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_temperature",
+      "unit": "celsius",
+      "source": "kernel",
+      "tags": {
+        "probe": "amd_tsi_addr_98h"
+      },
+      "sourceSensorName": "Example B850 Board (NCT6686)",
+      "sourceReadingName": "AMD TSI Addr 98h",
+      "hasValue": true
+    },
+    {
+      "metricKey": "System|system|system_memory_used|Bytes",
+      "component": "system",
+      "sensor": "system",
+      "reading": "system_memory_used",
+      "unit": "bytes",
+      "source": "kernel",
+      "tags": {},
+      "sourceSensorName": "Memory",
+      "sourceReadingName": "Memory used",
+      "hasValue": true
+    },
+    {
+      "metricKey": "System|system|system_memory_available|Bytes",
+      "component": "system",
+      "sensor": "system",
+      "reading": "system_memory_available",
+      "unit": "bytes",
+      "source": "kernel",
+      "tags": {},
+      "sourceSensorName": "Memory",
+      "sourceReadingName": "Memory available",
+      "hasValue": true
+    },
+    {
+      "metricKey": "System|system|system_memory_load|Percent",
+      "component": "system",
+      "sensor": "system",
+      "reading": "system_memory_load",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {},
+      "sourceSensorName": "Memory",
+      "sourceReadingName": "Memory",
+      "hasValue": true
+    },
+    {
+      "metricKey": "System|system|page_file_usage|Percent",
+      "component": "system",
+      "sensor": "system",
+      "reading": "page_file_usage",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {},
+      "sourceSensorName": "Memory",
+      "sourceReadingName": "Swap used",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Dimm|dimm[1]|dimm_temperature|Celsius|dimmSlot=1",
+      "component": "dimm",
+      "sensor": "dimm[1]",
+      "reading": "dimm_temperature",
+      "unit": "celsius",
+      "source": "kernel",
+      "tags": {
+        "dimmSlot": "1"
+      },
+      "sourceSensorName": "DDR5 DIMM #1",
+      "sourceReadingName": "DIMM #1",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Dimm|dimm[3]|dimm_temperature|Celsius|dimmSlot=3",
+      "component": "dimm",
+      "sensor": "dimm[3]",
+      "reading": "dimm_temperature",
+      "unit": "celsius",
+      "source": "kernel",
+      "tags": {
+        "dimmSlot": "3"
+      },
+      "sourceSensorName": "DDR5 DIMM #3",
+      "sourceReadingName": "DIMM #3",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Drive|drive[example_nvme_ssd_1tb]|drive_temperature|Celsius|driveId=example_nvme_ssd_1tb",
+      "component": "drive",
+      "sensor": "drive[example_nvme_ssd_1tb]",
+      "reading": "drive_temperature",
+      "unit": "celsius",
+      "source": "kernel",
+      "tags": {
+        "driveId": "example_nvme_ssd_1tb"
+      },
+      "sourceSensorName": "Example NVMe SSD 1TB",
+      "sourceReadingName": "Composite",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Drive|drive[example_nvme_ssd_1tb]|temperature_1_temperature|Celsius|driveId=example_nvme_ssd_1tb",
+      "component": "drive",
+      "sensor": "drive[example_nvme_ssd_1tb]",
+      "reading": "temperature_1_temperature",
+      "unit": "celsius",
+      "source": "kernel",
+      "tags": {
+        "driveId": "example_nvme_ssd_1tb"
+      },
+      "sourceSensorName": "Example NVMe SSD 1TB",
+      "sourceReadingName": "Sensor 1",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Drive|drive[example_nvme_ssd_1tb]|drive_rate|BytesPerSecond|driveId=example_nvme_ssd_1tb|op=read",
+      "component": "drive",
+      "sensor": "drive[example_nvme_ssd_1tb]",
+      "reading": "drive_rate",
+      "unit": "bytes_per_second",
+      "source": "kernel",
+      "tags": {
+        "driveId": "example_nvme_ssd_1tb",
+        "op": "read"
+      },
+      "sourceSensorName": "Example NVMe SSD 1TB",
+      "sourceReadingName": "Read Rate",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Drive|drive[example_nvme_ssd_1tb]|drive_rate|BytesPerSecond|driveId=example_nvme_ssd_1tb|op=write",
+      "component": "drive",
+      "sensor": "drive[example_nvme_ssd_1tb]",
+      "reading": "drive_rate",
+      "unit": "bytes_per_second",
+      "source": "kernel",
+      "tags": {
+        "driveId": "example_nvme_ssd_1tb",
+        "op": "write"
+      },
+      "sourceSensorName": "Example NVMe SSD 1TB",
+      "sourceReadingName": "Write Rate",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Drive|drive[example_nvme_ssd_1tb]|drive_used_space|Percent|driveId=example_nvme_ssd_1tb",
+      "component": "drive",
+      "sensor": "drive[example_nvme_ssd_1tb]",
+      "reading": "drive_used_space",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "driveId": "example_nvme_ssd_1tb"
+      },
+      "sourceSensorName": "Example NVMe SSD 1TB",
+      "sourceReadingName": "Used Space",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Drive|drive[example_nvme_ssd_1tb]|drive_available_spare|Percent|driveId=example_nvme_ssd_1tb",
+      "component": "drive",
+      "sensor": "drive[example_nvme_ssd_1tb]",
+      "reading": "drive_available_spare",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "driveId": "example_nvme_ssd_1tb"
+      },
+      "sourceSensorName": "Example NVMe SSD 1TB",
+      "sourceReadingName": "Available Spare",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Drive|drive[example_nvme_ssd_1tb]|drive_remaining_life|Percent|driveId=example_nvme_ssd_1tb",
+      "component": "drive",
+      "sensor": "drive[example_nvme_ssd_1tb]",
+      "reading": "drive_remaining_life",
+      "unit": "percent",
+      "source": "kernel",
+      "tags": {
+        "driveId": "example_nvme_ssd_1tb"
+      },
+      "sourceSensorName": "Example NVMe SSD 1TB",
+      "sourceReadingName": "Life",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Drive|drive[example_nvme_ssd_1tb]|power_on_hours|Count|driveId=example_nvme_ssd_1tb",
+      "component": "drive",
+      "sensor": "drive[example_nvme_ssd_1tb]",
+      "reading": "power_on_hours",
+      "unit": "count",
+      "source": "kernel",
+      "tags": {
+        "driveId": "example_nvme_ssd_1tb"
+      },
+      "sourceSensorName": "Example NVMe SSD 1TB",
+      "sourceReadingName": "Power On Hours",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Drive|drive[example_nvme_ssd_1tb]|power_on_count|Count|driveId=example_nvme_ssd_1tb",
+      "component": "drive",
+      "sensor": "drive[example_nvme_ssd_1tb]",
+      "reading": "power_on_count",
+      "unit": "count",
+      "source": "kernel",
+      "tags": {
+        "driveId": "example_nvme_ssd_1tb"
+      },
+      "sourceSensorName": "Example NVMe SSD 1TB",
+      "sourceReadingName": "Power On Count",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Drive|drive[example_nvme_ssd_1tb]|media_errors|Count|driveId=example_nvme_ssd_1tb",
+      "component": "drive",
+      "sensor": "drive[example_nvme_ssd_1tb]",
+      "reading": "media_errors",
+      "unit": "count",
+      "source": "kernel",
+      "tags": {
+        "driveId": "example_nvme_ssd_1tb"
+      },
+      "sourceSensorName": "Example NVMe SSD 1TB",
+      "sourceReadingName": "Media Errors",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Drive|drive[example_nvme_ssd_1tb]|unsafe_shutdowns|Count|driveId=example_nvme_ssd_1tb",
+      "component": "drive",
+      "sensor": "drive[example_nvme_ssd_1tb]",
+      "reading": "unsafe_shutdowns",
+      "unit": "count",
+      "source": "kernel",
+      "tags": {
+        "driveId": "example_nvme_ssd_1tb"
+      },
+      "sourceSensorName": "Example NVMe SSD 1TB",
+      "sourceReadingName": "Unsafe Shutdowns",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Drive|drive[example_nvme_ssd_1tb]|drive_host_data_total|Bytes|driveId=example_nvme_ssd_1tb|op=read",
+      "component": "drive",
+      "sensor": "drive[example_nvme_ssd_1tb]",
+      "reading": "drive_host_data_total",
+      "unit": "bytes",
+      "source": "kernel",
+      "tags": {
+        "driveId": "example_nvme_ssd_1tb",
+        "op": "read"
+      },
+      "sourceSensorName": "Example NVMe SSD 1TB",
+      "sourceReadingName": "Data Read",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Drive|drive[example_nvme_ssd_1tb]|drive_host_data_total|Bytes|driveId=example_nvme_ssd_1tb|op=write",
+      "component": "drive",
+      "sensor": "drive[example_nvme_ssd_1tb]",
+      "reading": "drive_host_data_total",
+      "unit": "bytes",
+      "source": "kernel",
+      "tags": {
+        "driveId": "example_nvme_ssd_1tb",
+        "op": "write"
+      },
+      "sourceSensorName": "Example NVMe SSD 1TB",
+      "sourceReadingName": "Data Written",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Drive|drive[example_nvme_ssd_2tb]|drive_temperature|Celsius|driveId=example_nvme_ssd_2tb",
+      "component": "drive",
+      "sensor": "drive[example_nvme_ssd_2tb]",
+      "reading": "drive_temperature",
+      "unit": "celsius",
+      "source": "kernel",
+      "tags": {
+        "driveId": "example_nvme_ssd_2tb"
+      },
+      "sourceSensorName": "Example NVMe SSD 2TB",
+      "sourceReadingName": "Composite",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Drive|drive[example_nvme_ssd_2tb]|temperature_1_temperature|Celsius|driveId=example_nvme_ssd_2tb",
+      "component": "drive",
+      "sensor": "drive[example_nvme_ssd_2tb]",
+      "reading": "temperature_1_temperature",
+      "unit": "celsius",
+      "source": "kernel",
+      "tags": {
+        "driveId": "example_nvme_ssd_2tb"
+      },
+      "sourceSensorName": "Example NVMe SSD 2TB",
+      "sourceReadingName": "Sensor 1",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Drive|drive[example_nvme_ssd_2tb]|drive_rate|BytesPerSecond|driveId=example_nvme_ssd_2tb|op=read",
+      "component": "drive",
+      "sensor": "drive[example_nvme_ssd_2tb]",
+      "reading": "drive_rate",
+      "unit": "bytes_per_second",
+      "source": "kernel",
+      "tags": {
+        "driveId": "example_nvme_ssd_2tb",
+        "op": "read"
+      },
+      "sourceSensorName": "Example NVMe SSD 2TB",
+      "sourceReadingName": "Read Rate",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Drive|drive[example_nvme_ssd_2tb]|drive_rate|BytesPerSecond|driveId=example_nvme_ssd_2tb|op=write",
+      "component": "drive",
+      "sensor": "drive[example_nvme_ssd_2tb]",
+      "reading": "drive_rate",
+      "unit": "bytes_per_second",
+      "source": "kernel",
+      "tags": {
+        "driveId": "example_nvme_ssd_2tb",
+        "op": "write"
+      },
+      "sourceSensorName": "Example NVMe SSD 2TB",
+      "sourceReadingName": "Write Rate",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Network|nic[enp1s0]|nic_rate|BytesPerSecond|nicName=enp1s0|op=download",
+      "component": "network",
+      "sensor": "nic[enp1s0]",
+      "reading": "nic_rate",
+      "unit": "bytes_per_second",
+      "source": "kernel",
+      "tags": {
+        "nicName": "enp1s0",
+        "op": "download"
+      },
+      "sourceSensorName": "enp1s0",
+      "sourceReadingName": "Download Speed",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Network|nic[enp1s0]|nic_rate|BytesPerSecond|nicName=enp1s0|op=upload",
+      "component": "network",
+      "sensor": "nic[enp1s0]",
+      "reading": "nic_rate",
+      "unit": "bytes_per_second",
+      "source": "kernel",
+      "tags": {
+        "nicName": "enp1s0",
+        "op": "upload"
+      },
+      "sourceSensorName": "enp1s0",
+      "sourceReadingName": "Upload Speed",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Network|nic[enp1s0]|nic_errors_total|Count|nicName=enp1s0",
+      "component": "network",
+      "sensor": "nic[enp1s0]",
+      "reading": "nic_errors_total",
+      "unit": "count",
+      "source": "kernel",
+      "tags": {
+        "nicName": "enp1s0"
+      },
+      "sourceSensorName": "enp1s0",
+      "sourceReadingName": "Errors",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Network|nic[enp1s0]|nic_discards_total|Count|nicName=enp1s0",
+      "component": "network",
+      "sensor": "nic[enp1s0]",
+      "reading": "nic_discards_total",
+      "unit": "count",
+      "source": "kernel",
+      "tags": {
+        "nicName": "enp1s0"
+      },
+      "sourceSensorName": "enp1s0",
+      "sourceReadingName": "Discards",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Network|nic[enp1s0]|nic_temperature|Celsius|nicName=enp1s0",
+      "component": "network",
+      "sensor": "nic[enp1s0]",
+      "reading": "nic_temperature",
+      "unit": "celsius",
+      "source": "kernel",
+      "tags": {
+        "nicName": "enp1s0"
+      },
+      "sourceSensorName": "enp1s0",
+      "sourceReadingName": "Temperature",
+      "hasValue": true
+    },
+    {
+      "metricKey": "Network|nic[wlan0]|nic_temperature|Celsius|nicName=wlan0",
+      "component": "network",
+      "sensor": "nic[wlan0]",
+      "reading": "nic_temperature",
+      "unit": "celsius",
+      "source": "kernel",
+      "tags": {
+        "nicName": "wlan0"
+      },
+      "sourceSensorName": "wlan0",
+      "sourceReadingName": "Temperature",
+      "hasValue": true
+    }
+  ],
+  "processReadings": [
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_presented_avg",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_presented_99",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_presented_1",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_presented_0_1",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_presented_1_low",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_presented_0_1_low",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_displayed_avg",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_displayed_99",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_displayed_1",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_displayed_0_1",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_displayed_1_low",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_displayed_0_1_low",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "frame_time_presented_avg",
+      "unit": "ms"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "frame_time_presented_99",
+      "unit": "ms"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "frame_time_presented_1",
+      "unit": "ms"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "frame_time_presented_0_1",
+      "unit": "ms"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "gpu_busy_avg",
+      "unit": "ms"
+    }
+  ]
+}

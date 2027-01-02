@@ -160,7 +160,7 @@ function Get-CanvasPreviewValue {
     $all = [ordered]@{}
     $set = { param($Name, $Value) if ($null -ne $Value) { $all[$Name] = $Value } }
     $events = if ($Scene.Events) { $Scene.Events } else { 0, 0, 0 }
-    & $set 'gpu faults' $events[0]; & $set 'whea' $events[1]; & $set 'crashes' $events[2]
+    & $set 'gpu faults' $events[0]; & $set 'whea' $events[1]; & $set 'crashes' $events[2]; & $set 'pcie errors' $events[1]
     & $set 'range game' $(if ($Scene.GameName) { $Scene.GameName } else { 'example-game.exe' }); & $set 'range fps' 138; & $set 'range low' 97; & $set 'range games' 2
     & $set 'coverage' $(if ($Scene.Telemetry -and $Scene.Telemetry -ne 'past') { 62 } else { 100 })
     & $set 'benchmark' 2; & $set 'link gen best' 5; & $set 'link width best' 16

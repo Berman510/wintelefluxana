@@ -6,7 +6,8 @@ from its 2.0 hardware profile (hardware-profile.json with SchemaVersion 2, Senso
 .DESCRIPTION
 The 2.0 counterpart of New-Dashboard.ps1, with the same rows and look. It reads the measurement wtf_sensor
 (docs/data-model.md), which the 2.0 collector writes from LibreHardwareMonitor or HWiNFO alike, so a PC needs
-only one of them.
+only one of them. A Linux PC's collector writes the same measurement (source "kernel"). What only Windows records (the event log,
+changes, nvidia-smi) is left out for it, and the texts fit Linux. The profile's source decides, not where this runs.
 
 The panels come from the readings the profile lists, and only from those:
 - A panel is made when at least one of its readings had a value when the PC's sensors were scanned
@@ -59,6 +60,8 @@ Import-Module (Join-Path $PSScriptRoot 'SensorChoices.psm1')       # without -Fo
 $Profiles = @($ProfilePath | ForEach-Object { Read-SensorProfile -Path $_ })
 $HOSTF = '"host" =~ /^$host$/'
 $TF = '$timeFilter AND ' + $HOSTF
+$KERNEL = Test-KernelProfile $Profiles
+function T([string]$Windows, [string]$Linux) { if ($KERNEL) { $Linux } else { $Windows } }
 $choices = if ($ChoicesPath) { Read-SensorChoice -Path $ChoicesPath } else { New-SensorChoice }
 $hide = @($choices.NotCollected) + @($choices.HiddenSensors)
 Initialize-DashboardKit -TimeFilter $TF -IntervalSeconds $CollectionIntervalSeconds -HiddenPanel $choices.HiddenPanels
@@ -83,21 +86,21 @@ function Limit($Query) { $Query.Weak = $true; $Query }
 StatP 1001 'Pipeline status (last 3 min)' 'Fresh = data from this PC arrived in the last 3 minutes, regardless of the time picker. NO RECENT DATA / "No data" = stale or missing. Telegraf fresh and sensors stale = the sensor source gave no values; both stale = Telegraf, the PC or the network is down. "Last seen" says how long ago.' @(
     Q "SELECT sum(""written"") FROM ""wtf_collector_health"" WHERE $HOSTF AND time > now() - 3m" 'Sensors'
     Q "SELECT count(""metrics_gathered"") FROM ""internal_agent"" WHERE $HOSTF AND time > now() - 3m" 'Telegraf collector'
-    Q "SELECT count(""Percent_Processor_Time"") FROM ""win_cpu"" WHERE $HOSTF AND time > now() - 3m" 'Windows counters'
+    Q "SELECT count(""Percent_Processor_Time"") FROM ""win_cpu"" WHERE $HOSTF AND time > now() - 3m" 'Windows counters' (-not $KERNEL)
 ) 'none' 'red:0,green:1' 'lastNotNull' 'NO DATA' @() 'value_and_name' $FRESH_MAP
-StatP 1002 'Last seen' 'Time of the newest point from each source for this PC (searches the last 30 days). Windows events are sparse: days without one are normal.' @(
+StatP 1002 'Last seen' ('Time of the newest point from each source for this PC (searches the last 30 days).' + (T ' Windows events are sparse: days without one are normal.' '')) @(
     Q "SELECT last(""written"") FROM ""wtf_collector_health"" WHERE $HOSTF AND ""written"" > 0 AND time > now() - 30d" 'Sensors' $true 'table'
     Q "SELECT last(""metrics_gathered"") FROM ""internal_agent"" WHERE $HOSTF AND time > now() - 30d" 'Telegraf' $true 'table'
-    Q "SELECT last(""Message"") FROM ""win_eventlog"" WHERE $HOSTF AND time > now() - 30d" 'Windows event' $true 'table'
+    Q "SELECT last(""Message"") FROM ""win_eventlog"" WHERE $HOSTF AND time > now() - 30d" 'Windows event' (-not $KERNEL) 'table'
 ) 'dateTimeFromNow' 'text:0' 'lastNotNull' 'never (30 d)' @() 'value_and_name' @() '/^Time$/'
-Set-TimeFieldName 1002 'Sensors', 'Telegraf', 'Windows event'
-Add-CollectorPanel -TimeFilter $TF -CollectionIntervalSeconds $CollectionIntervalSeconds
+Set-TimeFieldName 1002 $(if ($KERNEL) { 'Sensors', 'Telegraf' } else { 'Sensors', 'Telegraf', 'Windows event' })
+Add-CollectorPanel -TimeFilter $TF -CollectionIntervalSeconds $CollectionIntervalSeconds -Kernel:$KERNEL
 TS 1008 'Sensor values per interval (0 = gap)' 'Number of sensor values the collector wrote per interval. Zero or a missing stretch = a gap: the sensor source gave no values, or the PC or collector was off.' @(
     Q "SELECT sum(""written"") FROM ""wtf_collector_health"" WHERE $TF GROUP BY time(`$__interval) fill(0)" 'Sensor values'
 ) 'short' 0 $null 'red:0,green:1' @() (TSCustom 'bars' 60)
 
 # ======================================================================== 1. OVERVIEW
-# PresentMon: a stored series' sensor carries the process name, so queries select by component, reading,
+# Frame rates (PresentMon on Windows): a stored series' sensor carries the process name, so queries select by component, reading,
 # unit and process. The profile lists the kinds of readings only.
 $gameIds = New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)      # kind of reading -> its id for choices
 foreach ($r in Get-ProfileGameReading $Profiles) { $gameIds["$($r.component)|$($r.unit)|$($r.reading)"] = Get-SensorChoiceId -Reading $r }
@@ -140,20 +143,26 @@ function Set-TopGameStat([int]$Id) {
         [ordered]@{ id = 'renameByRegex'; options = [ordered]@{ regex = $GAMENAME; renamePattern = '$1' } })
     $p.options.textMode = 'value_and_name'
 }
-StatP 101 'Game FPS (sampled)' 'Average of the framerate samples (PresentMon) over the selected range, for the game played longest in it (named under the value; every game is in "Games in this range"). Desktop apps (dwm, browsers, launchers...) are excluded; if a non-game app shows up here, add it to PresentMon.Exclude in hardware-profile.json and regenerate.' @(
+StatP 101 'Game FPS (sampled)' (T 'Average of the framerate samples (PresentMon) over the selected range, for the game played longest in it (named under the value; every game is in "Games in this range"). Desktop apps (dwm, browsers, launchers...) are excluded; if a non-game app shows up here, add it to PresentMon.Exclude in hardware-profile.json and regenerate.' `
+        'Average of the framerate samples over the selected range, for the game played longest in it (named under the value; every game is in "Games in this range").') @(
     if ($hasFps) { GameQ 'other' 'fps' $FPS 'SELECT mean("value") AS "fps", count("value") AS "samples" FROM "wtf_sensor" WHERE {where} GROUP BY "process"' '' 'table' }
 ) 'suffix: FPS' 'red:0,orange:30,green:60' 'lastNotNull' 'no game'
 Set-TopGameStat 101
-StatP 102 '1% low FPS (sampled)' 'Average of the sampled 1%-low framerate (each sample covers the last few seconds), for the game played longest in the range. It approximates, but is NOT, the true 1% low of the whole range (that needs every frame: a benchmark session with frame capture gives exact session values). A big gap to the average FPS means stutter.' @(
+StatP 102 '1% low FPS (sampled)' ('Average of the sampled 1%-low framerate (each sample covers the last few seconds), for the game played longest in the range. It approximates, but is NOT, the true 1% low of the whole range (that needs every frame' + (T ': a benchmark session with frame capture gives exact session values' ': a benchmark gives the exact value') + '). A big gap to the average FPS means stutter.') @(
     if ($hasLow) {
         foreach ($r in @($FPS) + @(if ($countLow) { $LOW })) { Limit (GameQ 'other' 'fps' $r 'SELECT count("value") AS "samples" FROM "wtf_sensor" WHERE {where} GROUP BY "process"' '' 'table') }
         GameQ 'other' 'fps' $LOW 'SELECT mean("value") AS "fps" FROM "wtf_sensor" WHERE {where} GROUP BY "process"' '' 'table'
     }
 ) 'suffix: FPS' 'red:0,orange:30,green:60' 'lastNotNull' 'no game'
 Set-TopGameStat 102
-Add-CrashStatPanel -TimeFilter $TF
+if ($KERNEL) {
+    # What the kernel counts of it. Crashes and driver faults are in the system log, which is not collected yet.
+    StatP 104 'PCIe errors, GPU link' ('Errors the kernel counted on the graphics cards'' PCIe links (AER: correctable, non-fatal and fatal ones). Should be 0. Repeated ones point to the card''s seating, a riser cable or the slot; a single corrected error is not proof of a fault.' + (Get-CoverageNote)) @(
+        Get-LinkErrorQuery 'GPU $tag_gpuIndex' -PerGpu
+    ) 'none' 'green:0,red:1'
+} else { Add-CrashStatPanel -TimeFilter $TF }
 Add-NvidiaLinkPanel -TimeFilter $TF -HasNvidiaSmi $NV
-StatP 108 'Peak power' 'Highest GPU and CPU package power in the range, and the GPU''s current power limit as reported by the driver (nvidia-smi). A GPU that does not report its board power shows its core''s.' @(
+StatP 108 'Peak power' ('Highest GPU and CPU package power in the range' + (T ', and the GPU''s current power limit as reported by the driver (nvidia-smi)' '') + '. A GPU that does not report its board power shows its core''s.') @(
     SVal 'max' (SR 'gpu' 'watt' 'gpu_power') 'GPU'
     Get-FirstSensorSet 'gpu' 'watt' 'gpu_power', 'gpu_core_power' | Where-Object { $_.Names -ccontains 'gpu_core_power' } | ForEach-Object { SVal 'max' $_ 'GPU core' }
     Get-FirstSensorSet 'cpu' 'watt' 'cpu_ppt_power', 'cpu_package_power' | ForEach-Object { SVal 'max' $_ 'CPU' }
@@ -161,7 +170,7 @@ StatP 108 'Peak power' 'Highest GPU and CPU package power in the range, and the 
 ) 'watt' 'text:0'
 $RX_DRIVE_TEMP = 'drive_temperature|drive_temperature_\d+_temperature|temperature_\d+_temperature'
 $RX_WV_TEMP = '(?!.*(limit|threshold)).+'
-BarP 109 'Peak temperatures (range)' 'Highest reading of each key temperature over the selected range. Zoom the time picker to the minutes before a crash to see whether anything was running hot. Colours are general guidance; each part''s own limit is what matters (GPU: see the slowdown line in GPU temperatures).' @(
+BarP 109 'Peak temperatures (range)' ('Highest reading of each key temperature over the selected range. Zoom the time picker to the minutes before a crash to see whether anything was running hot. Colours are general guidance; each part''s own limit is what matters' + (T ' (GPU: see the slowdown line in GPU temperatures)' '') + '.') @(
     SVal 'max' (SR 'gpu' 'celsius' 'gpu_temperature') 'GPU core'
     SVal 'max' (SR 'gpu' 'celsius' 'gpu_hot_spot_temperature') 'GPU hot spot'
     SVal 'max' (SR 'gpu' 'celsius' 'gpu_memory_junction_temperature') 'GPU mem junction'
@@ -219,7 +228,7 @@ StatP 115 'Peak pin current' 'Highest current on any single 12V-2x6 pin in the r
 
 # ======================================================================== 2. GAMING
 $fpsCol = { param($n) Ov 'byName' $n ([ordered]@{ 'unit' = 'suffix: FPS'; 'decimals' = 0; 'custom.cellOptions' = [ordered]@{ type = 'color-text' }; 'thresholds' = (Th 'red:0,orange:30,green:60'); 'color' = [ordered]@{ mode = 'thresholds' } }) }
-TableP 204 'Games in this range' "Every game PresentMon saw in the selected range, played longest first: time played (an estimate: the number of samples times the collection interval, $CollectionIntervalSeconds s; gaps in the data count as not played), and the average of its sampled average and 1%-low FPS. Desktop apps, browsers and launchers are left out." @(
+TableP 204 'Games in this range' "Every game $(T 'PresentMon saw' 'that ran') in the selected range, played longest first: time played (an estimate: the number of samples times the collection interval, $CollectionIntervalSeconds s; gaps in the data count as not played), and the average of its sampled average and 1%-low FPS.$(T ' Desktop apps, browsers and launchers are left out.' '')" @(
     $played = "count(""value"") * $CollectionIntervalSeconds / 60 AS ""Played (est. min)"", "
     if ($hasFps) { GameQ 'other' 'fps' $FPS "SELECT ${played}mean(""value"") AS ""FPS avg"" FROM ""wtf_sensor"" WHERE {where} GROUP BY ""process""" '' 'table' }
     if ($hasLow) { GameQ 'other' 'fps' $LOW "SELECT $(if ($countLow) { $played })mean(""value"") AS ""1% low FPS"" FROM ""wtf_sensor"" WHERE {where} GROUP BY ""process""" '' 'table' }
@@ -234,25 +243,26 @@ TableP 204 'Games in this range' "Every game PresentMon saw in the selected rang
 # Games: a line breaks after 15 s without frames (loading, menus, alt-tab), or three collection intervals if longer.
 $gameGap = [long][math]::Max(15000, 3000 * $CollectionIntervalSeconds)
 $gameTs = TSCustom 'line' 10 'none' $gameGap 'auto'
-TS 201 'FPS (per game, sampled)' 'Framerate per game (PresentMon; each point is a value over the game''s recent frames). Presented = frames the game rendered; Displayed = frames actually shown (differs with frame generation/VRR). The 1%/0.1% lows here cover a few seconds each, they are not session-wide percentiles. Gaps = the game was not presenting frames (loading, minimised, hung, crashed) - compare with the red event markers.' @(
+TS 201 'FPS (per game, sampled)' ('Framerate per game (' + (T 'PresentMon; ' '') + 'each point is a value over the game''s recent frames). Presented = frames the game rendered; Displayed = frames actually shown (differs with frame generation/VRR). The 1%/0.1% lows here cover a few seconds each, they are not session-wide percentiles. Gaps = the game was not presenting frames (loading, minimised, hung, crashed)' + (T ' - compare with the red event markers.' '.')) @(
     GameGraph 'mean' 'fps' ([ordered]@{ framerate_presented_avg = 'Presented (avg)'; framerate_presented_1_low = 'Presented (1% low)'; framerate_presented_0_1_low = 'Presented (0.1% low)'; framerate_displayed_avg = 'Displayed (avg)' })
 ) 'suffix: FPS' 0 $null 'green:0' @() $gameTs
-TS 202 'Frame time & pacing (per game, worst per interval)' 'Frame time in ms (lower is better). Avg = typical frame, 99% = the slow frames you feel as stutter, Animation Error = pacing irregularity. Uses the worst sample per interval so spikes are not averaged away; short single-frame hitches can still be smoothed out.' @(
+TS 202 'Frame time & pacing (per game, worst per interval)' ('Frame time in ms (lower is better). Avg = typical frame, 99% = the slow frames you feel as stutter' + (T ', Animation Error = pacing irregularity' '') + '. Uses the worst sample per interval so spikes are not averaged away; short single-frame hitches can still be smoothed out.') @(
     GameGraph 'max' 'ms' ([ordered]@{ frame_time_presented_avg = 'Frame time (avg)'; frame_time_presented_99 = 'Frame time (99%)'; animation_error_avg = 'Animation error (avg)' })
 ) 'ms' 0 $null 'green:0' @() $gameTs
-TS 203 'CPU-bound vs GPU-bound (per game)' 'PresentMon per-frame timings (averaged). GPU Busy close to the frame time = GPU-bound. CPU Busy close to the frame time with GPU Busy well below (GPU Wait rising) = CPU-bound. A CPU Busy spike with flat GPU Busy = CPU/shader-compile/streaming stutter.' @(
+TS 203 'CPU-bound vs GPU-bound (per game)' (T 'PresentMon per-frame timings (averaged). GPU Busy close to the frame time = GPU-bound. CPU Busy close to the frame time with GPU Busy well below (GPU Wait rising) = CPU-bound. A CPU Busy spike with flat GPU Busy = CPU/shader-compile/streaming stutter.' `
+        'Per-frame timings (averaged). GPU Busy close to the frame time = the GPU is the limit. Well below it = something else is: the CPU, V-Sync or a frame rate limit. CPU Busy, CPU Wait and GPU Wait are not measured on Linux yet.') @(
     GameGraph 'mean' 'ms' ([ordered]@{ cpu_busy_avg = 'CPU Busy'; gpu_busy_avg = 'GPU Busy'; cpu_wait_avg = 'CPU Wait'; gpu_wait_avg = 'GPU Wait'; frame_time_presented_avg = 'Frame time' })
 ) 'ms' 0 $null 'green:0' @() (TSCustom 'line' 0 'none' $gameGap 'auto')
 
 # ======================================================================== 3. GPU
-TS 301 'GPU temperatures' 'Core, hot spot and memory-junction temperature (peak per interval). Dashed red: the temperature at which the driver starts slowing the GPU (nvidia-smi), when reported. Hot spot more than ~20 C above core suggests poor paste/mount.' @(
+TS 301 'GPU temperatures' ('Core, hot spot and memory-junction temperature (peak per interval).' + (T ' Dashed red: the temperature at which the driver starts slowing the GPU (nvidia-smi), when reported.' '') + ' Hot spot more than ~20 C above core suggests poor paste/mount.') @(
     SQ 'max' (SR 'gpu' 'celsius' 'gpu_temperature') 'GPU core'
     SQ 'max' (SR 'gpu' 'celsius' 'gpu_hot_spot_temperature') 'Hot spot'
     SQ 'max' (SR 'gpu' 'celsius' 'gpu_memory_junction_temperature') 'Memory junction'
     SQ 'max' (SR 'gpu' 'celsius' 'gpu_vr_soc_temperature') 'SoC voltage regulator'
     Limit (Q "SELECT last(""temperature_slow_threshold"") FROM ""nvidia_smi"" WHERE $TF GROUP BY time(`$__interval), ""index"" fill(null)" 'Slowdown threshold (GPU $tag_index)' ($NV -and (SR 'gpu' 'celsius' '.*').HasValue))
 ) 'celsius' 0 $null 'green:0' @( (Ov 'byRegexp' '/Slowdown/' $REDLINE) )
-TS 302 'GPU power' 'Board power and its rails (peak per interval), with the power limit the driver currently enforces (dashed, nvidia-smi). Sitting at the limit is normal under heavy load. "% of TDP" (right axis). Sharp transients just before a black screen/reboot point to PSU or 12V connector issues.' @(
+TS 302 'GPU power' ((T 'Board power and its rails (peak per interval)' 'Board power (peak per interval)') + (T ', with the power limit the driver currently enforces (dashed, nvidia-smi)' '') + '. Sitting at the limit is normal under heavy load. "% of TDP" (right axis)' + (T '' ' = share of the power limit') + '. Sharp transients just before a black screen/reboot point to PSU or 12V connector issues.') @(
     SQ 'max' (SR 'gpu' 'watt' 'gpu_power') 'GPU power'
     SQ 'max' (SR 'gpu' 'watt' 'gpu_core_power') 'Core'
     SQ 'max' (SR 'gpu' 'watt' 'gpu_soc_power') 'SoC'
@@ -274,7 +284,7 @@ TS 303 'GPU clocks & core voltage' 'Core/memory clocks (MHz, left) and voltage (
     SQ 'mean' (SR 'gpu' 'volt' 'gpu_core_voltage') 'Core voltage'
     SQ 'mean' (SR 'gpu' 'volt' 'gpu_soc_voltage') 'SoC voltage'
 ) 'suffix: MHz' 0 $null 'green:0' @( (Ov 'byRegexp' '/voltage/' ([ordered]@{ 'unit' = 'volt'; 'custom.axisPlacement' = 'right' })) )
-TS 304 'GPU utilization' 'Core load, memory-controller load, PCIe bus load and video engine use. Core load well below 100% while FPS is low = CPU-bound or engine-limited.' @(
+TS 304 'GPU utilization' ((T 'Core load, memory-controller load, PCIe bus load and video engine use.' 'Core load, memory-controller load and video engine use.') + ' Core load well below 100% while FPS is low = CPU-bound or engine-limited.') @(
     SQ 'mean' (SR 'gpu' 'percent' 'gpu_core_usage') 'Core load'
     SQ 'mean' (SR 'gpu' 'percent' 'gpu_memory_controller_usage') 'Memory controller load'
     SQ 'mean' (SR 'gpu' 'percent' 'gpu_bus_usage') 'Bus load'
@@ -348,7 +358,7 @@ $q = @(
     SQ 'max' (SR 'cpu' 'watt' 'cpu_ppt_power') 'PPT'
     SQ 'max' (SR 'cpu' 'watt' 'cpu_(core|soc)_power_svi\d_tfn_power|ia_cores_power|system_agent_power|cpu_(cores|memory|graphics|platform)_power')
 )
-TS 402 'CPU power' 'Package power and its rails (peak per interval).' $q 'watt' 0 $null 'green:0' @(Get-NameOverride $q)
+TS 402 'CPU power' (T 'Package power and its rails (peak per interval).' 'CPU package power (peak per interval).') $q 'watt' 0 $null 'green:0' @(Get-NameOverride $q)
 TS 403 'CPU limit headroom (% of limit)' 'How close the CPU is to each limit: PPT (package power), TDC (sustained current), EDC (peak current) and Thermal. 100% = that limit is holding clocks back, which is normal boost behaviour. EDC at 100% exactly at crash times can point at an unstable PBO/Curve Optimizer setting.' @(
     SQ 'max' (SR 'cpu' 'percent' 'cpu_ppt_limit_usage') 'PPT'
     SQ 'max' (SR 'cpu' 'percent' 'cpu_tdc_limit_usage') 'TDC'
@@ -356,7 +366,8 @@ TS 403 'CPU limit headroom (% of limit)' 'How close the CPU is to each limit: PP
     SQ 'max' (SR 'cpu' 'percent' 'thermal_limit_usage') 'Thermal'
 ) 'percent' 0 100 'green:0,orange:90,red:100'
 TS 404 'CPU usage: total vs busiest thread' 'Total CPU usage vs the single busiest thread. Busiest thread near 100% while total is low = the game is limited by one main/render thread (classic CPU bottleneck / stutter source).' @(
-    Q "SELECT mean(""usage_user"") + mean(""usage_system"") FROM ""cpu"" WHERE $TF AND ""cpu"" = 'cpu-total' GROUP BY time(`$__interval) fill(null)" 'CPU total'
+    if ($KERNEL) { SQ 'mean' (SR 'cpu' 'percent' 'cpu_total_usage') 'CPU total' }
+    else { Q "SELECT mean(""usage_user"") + mean(""usage_system"") FROM ""cpu"" WHERE $TF AND ""cpu"" = 'cpu-total' GROUP BY time(`$__interval) fill(null)" 'CPU total' }
     SQ 'max' (SR 'cpu' 'percent' 'cpu_max_thread_usage') 'Busiest thread'
 ) 'percent' 0 100 'green:0'
 $effective = SR 'cpu' 'mhz' 'cpu_average_effective_clock|cpu_core_effective_clock|cpu_thread_effective_clock|(lp_)?[pe]_core_\d+_(t0_)?effective_clock'
@@ -381,10 +392,11 @@ $q = @(
 StateP 406 'CPU throttling' 'Red = active, empty = no data. AMD: HTC = thermal throttling; PROCHOT CPU = CPU hit its own hot limit; PROCHOT external = the motherboard (usually VRM) told the CPU to throttle. Intel: core/package thermal throttling and critical-temperature flags.' $q 'THROTTLING'
 
 # ======================================================================== 5. MEMORY
-TS 501 'System memory pressure' 'Physical RAM load, commit charge (% of commit limit) and page-file usage. Commit charge near 100% can cause "out of memory" game crashes even when RAM looks free; a crash at that point is consistent with it, not proof.' @(
+TS 501 'System memory pressure' (T 'Physical RAM load, commit charge (% of commit limit) and page-file usage. Commit charge near 100% can cause "out of memory" game crashes even when RAM looks free; a crash at that point is consistent with it, not proof.' `
+        'RAM and swap in use. With both nearly full the system ends programs to free memory, often the game; a crash at that point is consistent with it, not proof.') @(
     SQ 'max' (SR 'system' 'percent' 'system_memory_load') 'RAM used'
     SQ 'max' (SR 'system' 'percent' 'system_virtual_memory_load') 'Commit charge (% of limit)'
-    SQ 'max' (SR 'system' 'percent' 'page_file_usage') 'Page file used'
+    SQ 'max' (SR 'system' 'percent' 'page_file_usage') (T 'Page file used' 'Swap used')
 ) 'percent' 0 100 'green:0,orange:85,red:95'
 TS 502 'Commit charge vs limit' 'Stacked: committed memory + remaining commit headroom = the commit limit (RAM + page file). When the headroom band shrinks to ~0, allocations fail and games crash.' @(
     SQ 'mean' (SR 'system' 'bytes' 'system_virtual_memory_used') 'Committed'
@@ -416,12 +428,12 @@ $q = @(
     SQ 'min' (SR 'board' 'volt' 'board_voltage' @{ rail = '12v' }) 'Board +12V'
     SQ 'min' (SR 'gpu' 'volt' 'gpu_12vhpwr_voltage|gpu_16_pin_hvpwr_voltage|gpu_pcie_12v_input_voltage|gpu_8_pin_\d+_input_voltage')
 )
-TS 601 '12 V rails (lowest per interval)' 'Lowest 12 V reading per interval at the motherboard and at the GPU. ATX allows 11.4-12.6 V. Dips toward the red zone when GPU power spikes = PSU or cable/connector problem, a common cause of black screens and reboots.' $q 'volt' 11.2 12.8 'red:0,orange:11.4,green:11.6' @(Get-NameOverride $q)
+TS 601 '12 V rails (lowest per interval)' ('Lowest 12 V reading per interval at the motherboard' + (T ' and at the GPU' '') + '. ATX allows 11.4-12.6 V. Dips toward the red zone when GPU power spikes = PSU or cable/connector problem, a common cause of black screens and reboots.') $q 'volt' 11.2 12.8 'red:0,orange:11.4,green:11.6' @(Get-NameOverride $q)
 $q = @(
     SQ 'mean' (SR 'cpu' 'volt' 'cpu_(vddcr_vdd|vddcr_soc|vdd_misc|core)_voltage_svi\d_tfn_voltage|(core|soc)_svi\d_tfn_voltage|soc_voltage_svi\d_tfn_voltage|vcore_voltage|cpu_core_voltage|ia_cores_voltage')
     SQ 'mean' (SR 'board' 'volt' 'board_voltage' @{ rail = 'vcore|cpu_vddio_mc|cpu_nb_soc|cpu_soc|dram|vtt|cpu_vdd2|vccsa|vccio' }) 'Board $tag_rail'
 )
-TS 602 'CPU / SoC / memory-controller voltages' 'CPU core and SoC/uncore rails from CPU telemetry, plus board-reported Vcore and memory-controller rails. Crashes at idle/light load with low Vcore = Curve Optimizer / undervolt too aggressive.' $q 'volt' $null $null 'green:0' @(Get-NameOverride $q)
+TS 602 'CPU / SoC / memory-controller voltages' ((T 'CPU core and SoC/uncore rails from CPU telemetry, plus board-reported Vcore and memory-controller rails.' 'CPU, SoC and memory-controller rails as the motherboard reports them.') + ' Crashes at idle/light load with low Vcore = Curve Optimizer / undervolt too aggressive.') $q 'volt' $null $null 'green:0' @(Get-NameOverride $q)
 $q = @(SQ 'min' (SR 'board' 'volt' 'board_voltage' @{ rail = '5v|3_3v|3vcc|3vsb|avcc3?|avsb|vsb' }) '$tag_rail')
 TS 603 '5 V / 3.3 V rails (lowest per interval)' 'Secondary PSU rails. ATX allows +/-5%: 4.75-5.25 V and 3.14-3.47 V.' $q 'volt' $null $null 'green:0' @(Get-NameOverride $q)
 $q = @(SQ 'max' (SR 'board' 'celsius' 'board_temperature') '$tag_probe')
@@ -444,7 +456,13 @@ TS 606 'Fan duty (%)' 'How hard the motherboard and the GPU drive each fan heade
 # ======================================================================== 7. STORAGE
 $q = @(SQ 'max' (SR 'drive' 'celsius' $RX_DRIVE_TEMP) '$tag_driveId')
 TS 701 'SSD temperatures' 'NVMe/SATA drive temperatures (peak per interval). Most NVMe drives throttle around 70-80 C.' $q 'celsius' 0 $null 'green:0,orange:60,red:70' @(Get-NameOverride $q)
-Add-DiskIoPanel -TimeFilter $TF -SystemDrive @($Profiles | ForEach-Object { if ($_.SystemDrive) { $_.SystemDrive } else { 'C:' } })
+if ($KERNEL) {
+    $q = @(
+        SQ 'mean' (SR 'drive' 'bytes_per_second' 'drive_rate' @{ op = 'read' }) 'Read $tag_driveId'
+        SQ 'mean' (SR 'drive' 'bytes_per_second' 'drive_rate' @{ op = 'write' }) 'Write $tag_driveId'
+    )
+    TS 702 'Disk I/O' 'Read/write throughput per drive. Heavy streaming right before a hitch/crash can indicate asset streaming or swapping.' $q 'Bps' 0 $null 'green:0' @(Get-NameOverride $q)
+} else { Add-DiskIoPanel -TimeFilter $TF -SystemDrive @($Profiles | ForEach-Object { if ($_.SystemDrive) { $_.SystemDrive } else { 'C:' } }) }
 $q = @(
     SVal 'last' (SR 'drive' 'percent' 'drive_remaining_life') '$tag_driveId Remaining life' -PerInstance
     SVal 'last' (SR 'drive' 'percent' 'drive_available_spare') '$tag_driveId Available spare' -PerInstance
@@ -456,11 +474,27 @@ StatP 703 'SSD health (SMART)' 'Latest SMART values per drive. Remaining life an
 ) + @(Get-NameOverride $q)) 'value_and_name'
 
 # ======================================================================== 7b. NETWORK, 8. EVENT LOG + CHANGES
-Add-NetworkPanel -TimeFilter $TF
-Add-EventLogPanel -TimeFilter $TF
-Add-BenchmarkPanel -TimeFilter $TF -FrameCapture:$FrameCapture -SampledSource '"sampled" values come from the PC''s sensors; a PC whose sensors report no frame rates has none.'
+if ($KERNEL) {
+    # The collector's own readings, physical adapters only. Link speed, the event log and changes are not collected yet.
+    TS 1101 'Network throughput per adapter' 'Bits per second per network adapter: received above the line, sent below it (negative). A game stuttering while the line spikes points at downloads or streaming competing with the game; lag with a quiet line points at the network or the server, not the PC.' @(
+        SQ 'mean' (SR 'network' 'bytes_per_second' 'nic_rate' @{ op = 'download' }) 'In $tag_nicName' '*8'
+        SQ 'mean' (SR 'network' 'bytes_per_second' 'nic_rate' @{ op = 'upload' }) 'Out $tag_nicName' '*8'
+    ) 'bps' $null $null 'green:0' @( (Ov 'byRegexp' '/^Out /' @{ 'custom.transform' = 'negative-Y' }) )
+    TS 1102 'Network errors & discards' 'Packets per interval that the adapter received or sent with errors, or dropped. Should stay at 0: errors point at a cable, port, driver or Wi-Fi signal problem; discards at an overloaded adapter or driver.' @(
+        foreach ($r in @('nic_errors_total', 'Errors'), @('nic_discards_total', 'Discards')) {
+            SetQ (SR 'network' 'count' $r[0]) 'SELECT non_negative_difference(max("value")) FROM "wtf_sensor" WHERE {where} GROUP BY time($__interval), "nicName" fill(null)' "$($r[1]) `$tag_nicName" }
+    ) 'short' 0 $null 'green:0,red:1' @() (TSCustom 'bars' 60)
+    StatP 1104 'Peak network throughput (range)' 'Highest received and sent rate of any network adapter in the selected range.' @(
+        SVal 'max' (SR 'network' 'bytes_per_second' 'nic_rate' @{ op = 'download' }) 'Received' '*8'
+        SVal 'max' (SR 'network' 'bytes_per_second' 'nic_rate' @{ op = 'upload' }) 'Sent' '*8'
+    ) 'bps' 'blue:0' 'max' '0' @() 'value_and_name'
+} else {
+    Add-NetworkPanel -TimeFilter $TF
+    Add-EventLogPanel -TimeFilter $TF
+}
+Add-BenchmarkPanel -TimeFilter $TF -FrameCapture:$FrameCapture -Kernel:$KERNEL -SampledSource '"sampled" values come from the PC''s sensors; a PC whose sensors report no frame rates has none.'
 # A PC with HWiNFO as its source has HWiNFO's own reasons for a gap.
-if (@($Profiles | Where-Object { $_.Source -ceq 'hwinfo' }).Count) { Add-HelpPanel } else { Add-HelpPanel -SensorGap 'the sensors gave no values' }
+if (@($Profiles | Where-Object { $_.Source -ceq 'hwinfo' }).Count) { Add-HelpPanel } else { Add-HelpPanel -SensorGap 'the sensors gave no values' -Kernel:$KERNEL }
 
 # ======================================================================== 9. OTHER DEVICES
 # A device no panel above is made for (a fan or pump controller, a power supply, a battery, one nobody has written panels
@@ -490,7 +524,7 @@ foreach ($d in Get-SensorDevice -Component 'psu', 'addon', 'battery', 'other') {
 }
 
 # ======================================================================== 10. ALL OTHER SENSORS
-$PARTS = [ordered]@{ cpu = 'CPU'; gpu = 'GPU'; board = 'Motherboard'; memory = 'Memory'; dimm = 'DIMM'; drive = 'Drive'; system = 'Windows memory'; network = 'Network'; addon = 'Add-on device'
+$PARTS = [ordered]@{ cpu = 'CPU'; gpu = 'GPU'; board = 'Motherboard'; memory = 'Memory'; dimm = 'DIMM'; drive = 'Drive'; system = (T 'Windows memory' 'System memory'); network = 'Network'; addon = 'Add-on device'
     psu = 'Power supply'; battery = 'Battery'; other = 'Other device' }
 $restIds = @(); $nextId = 3001
 foreach ($component in $ReadingComponents) {
@@ -507,7 +541,7 @@ foreach ($component in $ReadingComponents) {
 foreach ($unit in $KINDS.Keys) {
     $rest = @($gameKinds | Select-Object -Unique | Where-Object { $_ -clike "*|$unit|*" -and -not $gamesPlaced.Contains($_) } | Group-Object { $_.Split('|')[0] })
     if (-not $rest.Count) { continue }
-    TS $nextId "Games: other $($KINDS[$unit][0])" "PresentMon readings without a panel of their own ($($KINDS[$unit][2]) per interval), per game." @(
+    TS $nextId "Games: other $($KINDS[$unit][0])" "$(T 'PresentMon' 'Frame rate') readings without a panel of their own ($($KINDS[$unit][2]) per interval), per game." @(
         foreach ($g in $rest) {
             $names = @($g.Group | ForEach-Object { $_.Split('|')[2] })
             GameQ $g.Name $unit $names "SELECT $($KINDS[$unit][2])(""value"") FROM ""wtf_sensor"" WHERE {where} GROUP BY time(`$__interval), ""process"", ""reading"" fill(null)" '$tag_process $tag_reading'
@@ -531,7 +565,7 @@ if ($silent.Count -or ($list.Count -and -not (Test-PanelHidden 'p3900'))) {
 
 # ------------------------------------------------------------------ layout (flow packing, stretches each line to 24 columns)
 $layout = @(
-    @{ Title = 'Legend & help: markers, how to use this dashboard, links'; Collapsed = $true; Fixed = $true; Lines = @(, @(@(1201, 10, 10), @(1202, 9, 10), @(1203, 5, 10))) }
+    @{ Title = (T 'Legend & help: markers, how to use this dashboard, links' 'Help: gaps, how to use this dashboard, links'); Collapsed = $true; Fixed = $true; Lines = @(, @(@(1201, 10, 10), @(1202, 9, 10), @(1203, 5, 10))) }
     @{ Title = 'Overview - what happened in this time range'; Lines = @(
             @(@(101, 4, 4), @(102, 4, 4), @(103, 4, 4), @(104, 4, 4), @(105, 4, 4), @(107, 4, 4)),
             @(@(109, 9, 9), @(110, 9, 9), @(108, 6, 9)),
@@ -567,7 +601,7 @@ $variables = @(
     $(if ($HostName) { New-ConstantVariable 'host' $HostName } else { New-QueryVariable 'host' 'Host' 'SHOW TAG VALUES FROM "wtf_sensor" WITH KEY = "host"' })
     Get-GpuVariable $Profiles
 )
-$dash = New-DashboardModel -Title $Title -Uid $Uid -Panels $panels -Variables $variables -Annotations @(Get-DashboardAnnotation -TimeFilter $TF) -Tags $tags -Links $links `
+$dash = New-DashboardModel -Title $Title -Uid $Uid -Panels $panels -Variables $variables -Annotations @(Get-DashboardAnnotation -TimeFilter $TF -Kernel:$KERNEL) -Tags $tags -Links $links `
     -Description ('Gaming PC health, performance and troubleshooting (wintelefluxana 2.0 sensor collector + Telegraf + InfluxDB). Panels selected from profiles of: ' + (($Profiles | ForEach-Object { $_.ComputerName }) -join ', '))
 Set-StableOrder $dash
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent ([IO.Path]::GetFullPath($OutFile))) | Out-Null

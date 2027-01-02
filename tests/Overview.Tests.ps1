@@ -58,8 +58,9 @@ BeforeAll {
     }
     function Test-TwoMatch([string]$Query, $Pair) {
         # Read-SensorQuery reads filters joined by AND: an (a OR b) group is taken one branch at a time.
-        $or = [regex]::Match($Query, '\(("rail" = ''[^'']*'') OR ("reading" =~ /[^/]*/)\)')
-        $branches = if ($or.Success) { @($Query.Replace($or.Value, $or.Groups[1].Value), $Query.Replace($or.Value, $or.Groups[2].Value)) } else { @($Query) }
+        # So is ("source" = 'kernel' OR (a AND b)), the games of a Linux PC and those of a Windows PC.
+        $or = [regex]::Match($Query, '\(("(?:rail|source)" = ''[^'']*'') OR (?:("reading" =~ /[^/]*/)|\(("process" =~ /[^/]*/ AND "process" !~ /[^/]*/)\))\)')
+        $branches = if ($or.Success) { @($Query.Replace($or.Value, $or.Groups[1].Value), $Query.Replace($or.Value, $or.Groups[2].Value + $or.Groups[3].Value)) } else { @($Query) }
         foreach ($b in $branches) {
             $part = @(Read-SensorQuery $b)
             if ($part.Count -ne 1) { throw "not a query on wtf_sensor: $b" }
@@ -100,6 +101,24 @@ Describe 'The All PCs overview for 1.x and 2.0 PCs' {
             $x.query | Should -Match 'GROUP BY (time\(\$__interval\), )?"host"( fill\(null\))?$'
         }
     }
+    It 'takes the CPU load from Windows, and from the collector on a Linux PC only' {
+        $t = @((Get-OverviewPanel 12).targets)
+        ($t.refId -join ',') | Should -Be 'A,B'
+        $t[0].query | Should -Match 'FROM "win_cpu" WHERE .*"instance" = ''_Total'''
+        # A Windows PC's collector has that reading too: without the source it would have a second value here.
+        $t[1].query | Should -Match 'FROM "wtf_sensor" WHERE .*"reading" = ''cpu_total_usage'' AND "source" = ''kernel'''
+        foreach ($x in $t) { $x.alias | Should -Be '$tag_host'; $x.query | Should -Match 'GROUP BY time\(\$__interval\), "host" fill\(null\)$' }
+        $now = @((Get-OverviewPanel 4).targets | Where-Object { $_.query -clike '*AS "CPU load" *' } | ForEach-Object query)
+        $now.Count | Should -Be 2
+        $now[0] | Should -Match 'FROM "win_cpu"'; $now[1] | Should -Match '"source" = ''kernel'''
+    }
+    It 'takes a game without .exe from a Linux PC only, and the desktop apps of no Windows PC' {
+        foreach ($id in 4, 16) {
+            $q = @((Get-OverviewPanel $id).targets | Where-Object { $_.query -match 'framerate_presented_avg' } | ForEach-Object query)
+            $q.Count | Should -Be 1
+            $q[0] | Should -Match '\("source" = ''kernel'' OR \("process" =~ /\\\.exe\$/ AND "process" !~ /\^\(.+\)\\\.exe\$/\)\)'
+        }
+    }
     It 'has one row per PC with its newest values, from both generations' {
         $p = Get-OverviewPanel 4; $t = @($p.targets); $script:Overview.title | Should -Be 'All PCs'
         foreach ($x in $t) { $x.resultFormat | Should -Be 'table'; $x.query | Should -Match '"host" =~ /\^\$host\$/'; $x.query | Should -Match 'GROUP BY "host"$'; $x.query | Should -Match '^SELECT \w+\("\w+"\) AS "' }
@@ -108,7 +127,7 @@ Describe 'The All PCs overview for 1.x and 2.0 PCs' {
     }
     It 'makes one of the two queries'' answers for panel <Id>' -TestCases @(
         @{ Id = 2; Steps = 'seriesToRows,groupBy,organize,sortBy' }, @{ Id = 3; Steps = 'seriesToRows,sortBy,groupingToMatrix' }
-        @{ Id = 10; Steps = 'seriesToRows,groupBy,sortBy,groupingToMatrix' }, @{ Id = 11; Steps = 'seriesToRows,groupBy,sortBy,groupingToMatrix' }
+        @{ Id = 10; Steps = 'seriesToRows,groupBy,sortBy,groupingToMatrix' }, @{ Id = 11; Steps = 'seriesToRows,groupBy,sortBy,groupingToMatrix' }, @{ Id = 12; Steps = 'seriesToRows,groupBy,sortBy,groupingToMatrix' }
         @{ Id = 13; Steps = 'seriesToRows,groupBy,sortBy,groupingToMatrix' }, @{ Id = 14; Steps = 'seriesToRows,groupBy,sortBy,groupingToMatrix' }
         @{ Id = 15; Steps = 'seriesToRows,groupBy,sortBy,groupingToMatrix' }, @{ Id = 16; Steps = 'seriesToRows,groupBy,sortBy,groupingToMatrix' }
     ) {

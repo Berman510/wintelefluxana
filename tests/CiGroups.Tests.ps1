@@ -6,7 +6,7 @@ BeforeAll {
     $script:Ci = [IO.File]::ReadAllText((Join-Path $Repo '.github\workflows\ci.yml')) -replace "`r`n", "`n"
     function New-Line([string]$Path, [string]$Id = 'a') { "100644 blob $($Id * 40)`t$Path" }
     $script:Tree = 'src/install.ps1', 'src/scripts/New-SensorDashboard.ps1', 'src/app/Wtf.App/Program.cs', 'src/dependencies.json', 'examples/x.json', 'msi/Open-Setup.ps1',
-        'docs/tray.md', 'tests/Common.Tests.ps1', 'tests/Fixtures.psm1' | ForEach-Object { New-Line $_ }
+        'docs/tray.md', 'tests/Common.Tests.ps1', 'tests/Fixtures.psm1', 'linux/ltfa/cli.py' | ForEach-Object { New-Line $_ }
     function Get-CiJob([string]$Id) { [regex]::Match($script:Ci, "(?ms)^  ${Id}:\n.*?(?=^  \S|\z)").Value }
 }
 
@@ -16,15 +16,23 @@ Describe 'Which test groups a change concerns' {
         @{ Path = 'website/content.json'; Groups = '' }
         @{ Path = 'docs/tray.md'; Groups = 'dotnet' }
         @{ Path = 'src/install.ps1'; Groups = 'dashboards dotnet lifecycle msi localstack' }
-        @{ Path = 'src/scripts/New-SensorDashboard.ps1'; Groups = 'dashboards dotnet integration lifecycle msi localstack' }
+        @{ Path = 'src/scripts/New-SensorDashboard.ps1'; Groups = 'dashboards dotnet integration lifecycle msi localstack linux' }
         @{ Path = 'src/app/Wtf.App/Program.cs'; Groups = 'dotnet lifecycle msi' }
         @{ Path = 'tests/Invoke-Lifecycle.ps1'; Groups = 'lifecycle' }
         @{ Path = 'tests/Invoke-Integration.ps1'; Groups = 'integration' }
         @{ Path = 'msi/Open-Setup.ps1'; Groups = 'msi' }
         @{ Path = 'tools/Build-App.ps1'; Groups = 'lifecycle msi' }
-        @{ Path = 'tests/Fixtures.psm1'; Groups = 'dashboards dotnet integration lifecycle msi localstack' }
-        @{ Path = 'src/dependencies.json'; Groups = 'dashboards dotnet integration lifecycle msi localstack' }
-        @{ Path = '.github/workflows/ci.yml'; Groups = 'dashboards dotnet integration lifecycle msi localstack' }
+        @{ Path = 'tests/Fixtures.psm1'; Groups = 'dashboards dotnet integration lifecycle msi localstack linux' }
+        @{ Path = 'src/dependencies.json'; Groups = 'dashboards dotnet integration lifecycle msi localstack linux' }
+        @{ Path = '.github/workflows/ci.yml'; Groups = 'dashboards dotnet integration lifecycle msi localstack linux' }
+        @{ Path = 'src/scripts/Tray.psm1'; Groups = 'dashboards dotnet integration lifecycle msi localstack' }
+        @{ Path = 'linux/ltfa/setup.py'; Groups = 'linux' }
+        @{ Path = 'linux/root/install'; Groups = 'linux' }
+        @{ Path = 'linux/tests/live_setup.py'; Groups = 'linux' }
+        @{ Path = 'linux/DESIGN.md'; Groups = '' }
+        @{ Path = 'tools/build_linux.py'; Groups = 'linux' }
+        @{ Path = 'tests/Invoke-LinuxTests.ps1'; Groups = 'linux' }
+        @{ Path = 'tests/KernelSource.Tests.ps1'; Groups = 'linux' }
     ) {
         $changed = @($script:Tree | Where-Object { -not $_.EndsWith("`t$Path") })
         @(Get-CiGroup | Where-Object { (Get-CiGroupKey $_ ($changed + (New-Line $Path 'b'))) -cne (Get-CiGroupKey $_ ($changed + (New-Line $Path 'c'))) }) -join ' ' | Should -BeExactly $Groups
@@ -77,12 +85,12 @@ Describe 'ci.yml and the groups' {
             $changes | Should -Match "(?m)^      ${g}: \`$\{\{ steps\.diff\.outputs\.code == 'true' && \(steps\.plan\.outputs\.full == 'true' \|\| steps\.$g\.outputs\.cache-hit != 'true'\) \}\}$"
             $changes | Should -Match "(?ms)- id: $g\n        uses: actions/cache/restore@[0-9a-f]{40} # v\S+\n        with: \{ path: \.ci-passed, key: 'passed-$g-\`$\{\{ steps\.plan\.outputs\.$g \}\}', lookup-only: true, enableCrossOsArchive: true \}"
         }
-        foreach ($j in @{ dotnet = 'app' }, @{ integration = 'integration-servers' }, @{ lifecycle = 'packages' }, @{ lifecycle = 'lifecycle-parts' }, @{ msi = 'msi-lifecycle' }, @{ localstack = 'localstack' }) {
+        foreach ($j in @{ dotnet = 'app' }, @{ integration = 'integration-servers' }, @{ lifecycle = 'packages' }, @{ lifecycle = 'lifecycle-parts' }, @{ msi = 'msi-lifecycle' }, @{ localstack = 'localstack' }, @{ linux = 'linux-parts' }, @{ linux = 'linux-package' }, @{ linux = 'linux-installs' }) {
             foreach ($g in $j.Keys) { Get-CiJob $j[$g] | Should -Match "(?m)^    if: needs\.changes\.outputs\.$g == 'true'$" }
         }
     }
     It 'remembers a group only as the last step of a job in which everything passed' {
-        foreach ($j in @{ dotnet = 'app' }, @{ integration = 'integration' }, @{ lifecycle = 'lifecycle' }, @{ msi = 'msi-lifecycle' }, @{ localstack = 'localstack' }, @{ dashboards = 'test-pwsh' }) {
+        foreach ($j in @{ dotnet = 'app' }, @{ integration = 'integration' }, @{ lifecycle = 'lifecycle' }, @{ msi = 'msi-lifecycle' }, @{ localstack = 'localstack' }, @{ dashboards = 'test-pwsh' }, @{ linux = 'linux' }) {
             foreach ($g in $j.Keys) {
                 $job = Get-CiJob $j[$g]
                 @([regex]::Matches($job, 'actions/cache/save@')).Count | Should -Be 1
@@ -90,5 +98,67 @@ Describe 'ci.yml and the groups' {
                 [regex]::Match($job, 'actions/cache/save@[^\n]*\n        if: ([^\n]*)').Groups[1].Value | Should -Match '^success\(\) && ' -Because 'a failed run must not count as passed'
             }
         }
+    }
+}
+
+Describe 'The Linux edition check branch protection requires' {
+    BeforeAll {
+        function Get-RepoText([string]$Path) { [IO.File]::ReadAllText((Join-Path $script:Repo $Path)) -replace "`r`n", "`n" }
+        $script:LinuxJobs = 'linux-parts', 'linux-package', 'linux-installs'
+    }
+    It 'passes only when every job of it did, or nothing was due and nothing ran' {
+        $check = Get-CiJob 'linux'
+        $check | Should -Match '(?m)^    name: Linux edition$'
+        $check | Should -Match "needs: \[changes, $($script:LinuxJobs -join ', ')\]"
+        $check | Should -Match 'if: \$\{\{ always\(\) && ' -Because 'a skipped required check counts as passed'
+        $check | Should -Match "RESULT: $(($script:LinuxJobs | ForEach-Object { [regex]::Escape("`${{ needs.$_.result }}") }) -join ' ')\n"
+        $check | Should -Match "(?m)^          \[ `"\`$RESULT`" = 'success success success' \]$"
+        $check | Should -Match "if \[ `"\`$DUE`" = false \] && \[ `"\`$RESULT`" = 'skipped skipped skipped' \]; then"
+        @([regex]::Matches($check, 'exit 0')).Count | Should -Be 1
+    }
+    It 'runs on ubuntu only, a few jobs at a time, and no Windows job waits for it' {
+        foreach ($j in $script:LinuxJobs) {
+            Get-CiJob $j | Should -Match '(?m)^    runs-on: ubuntu-latest$'
+            Get-CiJob $j | Should -Not -Match 'continue-on-error|secrets\.'
+        }
+        foreach ($j in 'linux-parts', 'linux-installs') { Get-CiJob $j | Should -Match '(?m)^      max-parallel: 3$' }
+        $needing = @([regex]::Matches($script:Ci, '(?m)^    needs: (.*)$') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -match 'linux' })
+        $needing | Should -Be '[changes, linux-package]', "[changes, $($script:LinuxJobs -join ', ')]"
+    }
+    It 'runs every part of the live tests and of the generator''s tests' {
+        $list = [regex]::Match((Get-RepoText 'linux/tests/live_setup.py'), '(?m)^PARTS = \{(.*)\}$').Groups[1].Value
+        $parts = @([regex]::Matches($list, '"(\w+)":') | ForEach-Object { $_.Groups[1].Value } | Sort-Object)
+        $parts.Count | Should -BeGreaterThan 3
+        $jobs = Get-CiJob 'linux-installs'
+        @([regex]::Matches($jobs, 'script: live_setup\.py, part: ([a-z ]+) \}') | ForEach-Object { $_.Groups[1].Value -split ' ' } | Sort-Object) | Should -Be $parts
+        $jobs | Should -Match 'script: live_localstack\.py, part: --quick --upgrade \}'
+        $of = [regex]::Match((Get-RepoText 'tests/Invoke-LinuxTests.ps1'), "ValidateSet\('all', ([^)]+)\)").Groups[1].Value -split ',\s*' | ForEach-Object { $_.Trim("'") }
+        @([regex]::Matches((Get-CiJob 'linux-parts'), "generator: ([a-z]+) \}") | ForEach-Object { $_.Groups[1].Value }) | Should -Be $of
+    }
+    It 'runs again when a file of the package or of its tests changes' {
+        $list = [regex]::Match((Get-RepoText 'tools/build_linux.py'), '(?ms)^GENERATOR = \(\n(.*?)^\)').Groups[1].Value
+        $generator = @([regex]::Matches($list, '"([^"]+)"') | ForEach-Object { "src/scripts/$($_.Groups[1].Value)" })
+        $generator.Count | Should -BeGreaterThan 10
+        $tests = @([regex]::Matches([regex]::Match((Get-RepoText 'tests/Invoke-LinuxTests.ps1'), '(?ms)^\$parts = \[ordered\]@\{\n(.*?)^\}').Groups[1].Value, "'([^']+)'") | ForEach-Object { "tests/$($_.Groups[1].Value).Tests.ps1" })
+        $tests.Count | Should -BeGreaterThan 5
+        foreach ($f in $generator + $tests + 'LICENSE', 'src/VERSION', 'src/scripts/canvas/fan.svg', 'linux/dependencies.json', 'tests/Invoke-LinuxTests.ps1') {
+            Join-Path $script:Repo $f | Should -Exist
+            Test-CiGroupInput linux $f | Should -BeTrue -Because $f
+        }
+        # And the modules these tests load, with what those load themselves.
+        $todo = [Collections.Generic.Queue[string]]::new([string[]]$tests); $seen = @{}
+        while ($todo.Count) {
+            $by = $todo.Dequeue()
+            foreach ($line in (Get-RepoText $by) -split '\n' -match '^[^#]*Import-Module') {
+                foreach ($m in [regex]::Matches($line, '[\w.-]+\.psm1')) {
+                    foreach ($f in "src/scripts/$($m.Value)", "tests/$($m.Value)") {
+                        if ($seen[$f] -or -not (Test-Path -LiteralPath (Join-Path $script:Repo $f))) { continue }
+                        $seen[$f] = $true; $todo.Enqueue($f)
+                        Test-CiGroupInput linux $f | Should -BeTrue -Because "$by loads $f"
+                    }
+                }
+            }
+        }
+        $seen.Keys | Should -Contain 'src/scripts/Influx.psm1'
     }
 }

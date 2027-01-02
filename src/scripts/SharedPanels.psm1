@@ -1,6 +1,7 @@
 # The panels of the main dashboard that do not depend on the sensor source: collector health, Windows events and
 # annotations, the GPU's PCIe link as nvidia-smi sees it, disk, network, benchmark sessions, legend and help. None
-# queries the hwinfo measurement. -TimeFilter is the WHERE clause of every query (time picker and host).
+# queries the hwinfo measurement. -TimeFilter is the WHERE clause of every query (time picker and host). -Kernel: for a Linux PC
+# (source "kernel"), where Telegraf has the uptime in the measurement "system" and no installer script or tray icon is meant.
 # Used by New-Dashboard.ps1 and New-SensorDashboard.ps1. The panel helpers come from DashboardKit.psm1, which the generator imports globally and
 # initializes first (not imported here: a second import could reset the panels already added).
 
@@ -14,27 +15,29 @@ function Get-CoverageNote {
 
 function Add-CollectorPanel {
     <# Panels 1003-1007: telemetry coverage, dropped and failed writes, uptime, throughput, buffer fill. #>
-    param([Parameter(Mandatory)][string]$TimeFilter, [Parameter(Mandatory)][double]$CollectionIntervalSeconds)
-    StatP 1003 'Telemetry coverage' "Share of the selected time range with Windows counter data from this PC (expects one sample every $CollectionIntervalSeconds s). Below 100% = gaps (PC off or asleep, collector stopped, network/InfluxDB outage beyond the buffer)." @(
+    param([Parameter(Mandatory)][string]$TimeFilter, [Parameter(Mandatory)][double]$CollectionIntervalSeconds, [switch]$Kernel)
+    $upTime = if ($Kernel) { @('"uptime"', '"system"') } else { @('"System_Up_Time"', '"win_system"') }
+    StatP 1003 'Telemetry coverage' "Share of the selected time range with $(if (-not $Kernel) { 'Windows counter ' })data from this PC (expects one sample every $CollectionIntervalSeconds s). Below 100% = gaps (PC off or asleep, collector stopped, network/InfluxDB outage beyond the buffer)." @(
         # Samples x interval / length of the selected range (${__from}/${__to}: epoch ms, filled in by Grafana from the dashboard's
         # time range). Exact for any range: no partial first/last time buckets. Not $__range_s: Grafana 13 no longer fills that in for
         # these queries (InfluxDB: "missing parameter: __range_s"). One sample more than fits (a sample on each edge) is shown as 100.
-        Q "SELECT count(""System_Up_Time"") * $CollectionIntervalSeconds * 100000 / (`${__to} - `${__from}) FROM ""win_system"" WHERE $TimeFilter" 'Coverage'
+        Q "SELECT count($($upTime[0])) * $CollectionIntervalSeconds * 100000 / (`${__to} - `${__from}) FROM $($upTime[1]) WHERE $TimeFilter" 'Coverage'
     ) 'percent' 'red:0,orange:50,green:95' 'lastNotNull' 'NO DATA' @() 'auto' @([ordered]@{ type = 'range'; options = [ordered]@{ from = 100; to = 1000000; result = [ordered]@{ text = '100%'; color = 'green' } } })
-    StatP 1004 'Lost or failed writes' 'Metrics Telegraf discarded because its buffer overflowed during an outage, and failed write attempts to InfluxDB. "not collected" = this PC''s collector does not report its own health (re-run install.ps1).' @(
+    StatP 1004 'Lost or failed writes' ('Metrics Telegraf discarded because its buffer overflowed during an outage, and failed write attempts to InfluxDB. "not collected" = this PC''s collector does not report its own health (' + $(if ($Kernel) { 'run setup again' } else { 're-run install.ps1' }) + ').') @(
         Q "SELECT sum(""d"") FROM (SELECT non_negative_difference(last(""metrics_dropped"")) AS ""d"" FROM ""internal_write"" WHERE $TimeFilter AND ""output"" =~ /^influxdb/ GROUP BY time(1m), ""output"")" 'Dropped metrics'
         Q "SELECT sum(""d"") FROM (SELECT non_negative_difference(last(""write_errors"")) AS ""d"" FROM ""internal_write"" WHERE $TimeFilter AND ""output"" =~ /^influxdb/ GROUP BY time(1m), ""output"")" 'Write errors'
         Q "SELECT sum(""d"") FROM (SELECT non_negative_difference(last(""gather_errors"")) AS ""d"" FROM ""internal_agent"" WHERE $TimeFilter GROUP BY time(1m))" 'Gather errors'
     ) 'none' 'green:0,orange:1,red:1000' 'lastNotNull' 'not collected' @() 'value_and_name'
-    StatP 1005 'PC uptime' 'Time since Windows last started (latest value). A reset you did not cause = an unexpected reboot; see Kernel-Power / EventLog 6008 in the event log.' @(
-        Q "SELECT last(""System_Up_Time"") FROM ""win_system"" WHERE $TimeFilter" 'Uptime'
+    StatP 1005 'PC uptime' $(if ($Kernel) { 'Time since this PC last started (latest value). A reset you did not cause = an unexpected restart.' }
+        else { 'Time since Windows last started (latest value). A reset you did not cause = an unexpected reboot; see Kernel-Power / EventLog 6008 in the event log.' }) @(
+        Q "SELECT last($($upTime[0])) FROM $($upTime[1]) WHERE $TimeFilter" 'Uptime'
     ) 's' 'text:0' 'lastNotNull' 'NO DATA'
     TS 1006 'Collector throughput' 'Metrics per second gathered by Telegraf and written to InfluxDB. Written dropping to 0 while gathered continues = InfluxDB/network problem (data is buffered until the buffer is full). Dropped (red) = data lost. A Telegraf restart resets its counters; that is not drawn as a drop.' @(
         Q "SELECT non_negative_derivative(last(""metrics_gathered""), 1s) FROM ""internal_agent"" WHERE $TimeFilter GROUP BY time(`$__interval) fill(null)" 'Gathered /s'
         Q "SELECT non_negative_derivative(last(""metrics_written""), 1s) FROM ""internal_write"" WHERE $TimeFilter AND ""output"" =~ /^influxdb/ GROUP BY time(`$__interval) fill(null)" 'Written /s'
         Q "SELECT non_negative_derivative(last(""metrics_dropped""), 1s) FROM ""internal_write"" WHERE $TimeFilter AND ""output"" =~ /^influxdb/ GROUP BY time(`$__interval) fill(null)" 'Dropped /s'
     ) 'short' 0 $null 'green:0' @( (Ov 'byName' 'Dropped /s' @{ 'color' = [ordered]@{ mode = 'fixed'; fixedColor = 'red' } }) )
-    TS 1007 'Output buffer fill' 'How full Telegraf''s output buffer is (peak per interval). It fills while InfluxDB is unreachable; at 100% the oldest metrics are dropped. The installer sizes it for about 5 minutes of outage.' @(
+    TS 1007 'Output buffer fill' ('How full Telegraf''s output buffer is (peak per interval). It fills while InfluxDB is unreachable; at 100% the oldest metrics are dropped.' + $(if (-not $Kernel) { ' The installer sizes it for about 5 minutes of outage.' })) @(
         Q "SELECT max(""buffer_size"") * 100 / max(""buffer_limit"") FROM ""internal_write"" WHERE $TimeFilter AND ""output"" =~ /^influxdb/ GROUP BY time(`$__interval), ""output"" fill(null)" '$tag_output'
     ) 'percent' 0 100 'green:0,orange:50,red:90'
 }
@@ -122,9 +125,11 @@ function Add-BenchmarkPanel {
     <#
     Panel 803: benchmark sessions; -FrameCapture adds the exact FPS and frame-time columns. -SampledSource: the
     sentence that says where the sampled values come from (the 2.0 dashboard gives its own).
+    -Kernel: of a Linux PC, where every benchmark records every frame (linux/ltfa/benchmark.py).
     #>
     param([Parameter(Mandatory)][string]$TimeFilter, [switch]$FrameCapture,
-        [string]$SampledSource = '"sampled" values come from HWiNFO, one per second.')
+        [string]$SampledSource = '"sampled" values come from HWiNFO, one per second.', [switch]$Kernel)
+    if ($Kernel) { $FrameCapture = $true }
     # Benchmark sessions. Sampled FPS comes from the sensors in every run. The exact columns are filled only by a
     # PresentMon capture of every frame, so they are there only where benchmarks capture (-FrameCapture); a run
     # without a capture says "no capture" there. Every column has a width that fits its values (Grafana does not
@@ -150,6 +155,11 @@ function Add-BenchmarkPanel {
         $(if ($FrameCapture) { '"exact" values and the frame-time columns come from a PresentMon capture of every frame; a run without one shows "no capture". Do not compare a sampled value with an exact one. ' }
           else { 'Exact FPS and frame-time columns appear when benchmarks capture every frame (install.ps1 -FrameCapture). ' }) +
         'Temperatures and power cover the time the game was drawing where every frame was captured, else the whole run. Differences of 1-3% are normal run-to-run noise. Start says "not recorded" for runs saved before 1.7.2 (End minus Duration is the start). Details and comparisons: Compare-Benchmark.ps1.'
+    if ($Kernel) {
+        $bmDesc = 'Completed benchmarks of this PC, newest first: compare before/after a change. ' + $SampledSource +
+            ' "exact" values and the frame-time columns come from every frame of the game; a benchmark without them shows "no capture". Do not compare a sampled value with an exact one.' +
+            ' Temperatures and power cover the time the game was drawing where every frame was recorded, else the whole benchmark. Differences of 1-3% are normal. Details and comparisons: ltfa benchmark compare, on that PC.'
+    }
     TableP 803 'Benchmark sessions' $bmDesc @(
         Q "SELECT $bmSelect FROM ""wtf_benchmark"" WHERE $TimeFilter AND ""status"" = 'completed' ORDER BY time DESC LIMIT 100" '' $true 'table'
     ) $bmOv @([ordered]@{ id = 'organize'; options = [ordered]@{ renameByName = [ordered]@{ Time = 'End' }; indexByName = $bmIndex } })
@@ -159,14 +169,40 @@ function Add-HelpPanel {
     <#
     Panels 1201-1203: legend, how to use, links. -VersionFile picks the docs of that release. -SensorGap: why the
     sensors alone can go missing, as part of the sentence on gaps (the 2.0 dashboard gives its source's reason).
+    -Kernel: of a Linux PC, whose only markers are its benchmarks.
     #>
     param([string]$VersionFile = (Join-Path (Split-Path -Parent $PSScriptRoot) 'VERSION'),
-        [string]$SensorGap = 'HWiNFO was closed or its shared memory expired (HWiNFO Free: 12 hours)')
+        [string]$SensorGap = 'HWiNFO was closed or its shared memory expired (HWiNFO Free: 12 hours)', [switch]$Kernel)
     # Docs of the version that generated this dashboard (its release tag), so an older install does not
     # point at instructions for features it lacks; a development checkout links to master.
     $docVer = if (Test-Path -LiteralPath $VersionFile) { "$(Get-Content -LiteralPath $VersionFile -TotalCount 1)".Trim() } else { '' }
     $docRef = if ($docVer -match '^\d+\.\d+\.\d+$') { "v$docVer" } else { 'master' }
     $docs = "https://github.com/Berman510/wintelefluxana/blob/$docRef/docs"
+    if ($Kernel) {
+        TextP 1201 'Gaps and markers in the graphs' @"
+A gap means nothing was collected, or nothing reached InfluxDB:
+
+- the PC was off or asleep, or collection was paused or stopped
+- $SensorGap
+- the network or InfluxDB was down for longer than the buffer lasts
+
+The **Collector & pipeline health** row helps to tell these apart.
+
+A purple region is a benchmark, from its start to its end (**Benchmark sessions** at the top of the dashboard; hover it for details). Events of the system log and notes are not recorded on Linux yet, so they have no markers.
+"@
+        TextP 1202 'How to use this dashboard' @"
+- **Time range** (top right): every panel, peak and count covers it. Drag across a graph to zoom in.
+- **GPU** (top left): which graphics card.
+- **Investigating a crash or stutter:** set the range around it, check the **Overview** counts, then look down through the rows for what changed at that moment.
+- A panel saying **No data** has no reading of that kind in the range; panels your hardware never reports are left out.
+"@
+        TextP 1203 'Links' @"
+- [Dashboard guide]($docs/dashboard.md): every row explained. Some panels it describes are not on a Linux PC.
+- [LTFA on Linux]($docs/linux.md): benchmarks, exports and everything else of this PC's collector
+- [wintelefluxana on GitHub](https://github.com/Berman510/wintelefluxana): releases, issues
+"@
+        return
+    }
     # Marker colours as symbols (this file stays ASCII): red, blue, purple circles, a grey square and a slate square.
     $red, $blue, $purple, $grey, $slate = 0x1F534, 0x1F535, 0x1F7E3, 0x2B1C, 0x2B1B | ForEach-Object { [char]::ConvertFromUtf32($_) }
     TextP 1201 'Markers on the graphs' @"
@@ -201,8 +237,11 @@ Gaps with no marker mean nothing was collected or nothing reached InfluxDB: the 
 }
 
 function Get-DashboardAnnotation {
-    <# The markers and regions drawn on the graphs, for New-DashboardModel -Annotations. #>
-    param([Parameter(Mandatory)][string]$TimeFilter)
+    <#
+    The markers and regions drawn on the graphs, for New-DashboardModel -Annotations. -Kernel: of a Linux PC, whose collector
+    writes benchmarks, but no events, changes, downtime or pauses.
+    #>
+    param([Parameter(Mandatory)][string]$TimeFilter, [switch]$Kernel)
     $ds = Get-DsRef
     $crashSource = '/^(nvlddmkm|amdkmdag|Display|Microsoft-Windows-WHEA-Logger|Microsoft-Windows-Kernel-Power|EventLog|Application Error|Application Hang)$/'
     $annotations = @(
@@ -225,6 +264,7 @@ function Get-DashboardAnnotation {
             query = "SELECT ""title"", ""text"", ""time_end"" FROM ""wtf_collection_pause"" WHERE $TimeFilter"
             titleColumn = 'wtf_collection_pause.title'; textColumn = 'wtf_collection_pause.text'; timeEndColumn = 'wtf_collection_pause.time_end' }
     )
+    if ($Kernel) { $annotations = @($annotations | Where-Object { $_.name -clike 'Benchmark *' }) }
     # Column names: Grafana 13's InfluxDB plugin (grafana-influxdb-datasource, src/response_parser.ts) names each column of
     # an annotation query "<measurement>.<field>" and matches titleColumn and timeEndColumn exactly, textColumn and
     # tagsColumn by "contains" (tags first). So every mapping carries the full name: with a bare "time_end" every region

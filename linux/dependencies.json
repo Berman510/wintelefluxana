@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "_comment": "Pinned third-party downloads of the Linux edition, read by linux/ltfa/downloads.py. Kept apart from src/dependencies.json, which ships with Windows. A download whose size or SHA-256 does not match is rejected.",
+  "dependencies": {
+    "telegraf": {
+      "version": "1.40.4",
+      "url": "https://dl.influxdata.com/telegraf/releases/telegraf-1.40.4_linux_amd64.tar.gz",
+      "sha256": "F7F255210961A6DC1601B3EF987C6547116D88A8D64438A5A0B644B8357D577B",
+      "size": 89031694,
+      "archive": "tar.gz",
+      "executable": "usr/bin/telegraf",
+      "license": "MIT",
+      "architecture": "linux-amd64",
+      "homepage": "https://github.com/influxdata/telegraf",
+      "usedBy": [
+        "linux/ltfa/downloads.py"
+      ],
+      "_note": "SHA-256 from the release notes of v1.40.4 on GitHub and the .DIGESTS file beside the download; there is no .sha256 file."
+    },
+    "influxdb": {
+      "version": "1.13.2",
+      "url": "https://dl.influxdata.com/influxdb/releases/v1.13.2/influxdb-1.13.2_linux_amd64.tar.gz",
+      "sha256": "4B1254EBCEF8361BAAB2E0E4313E7E2821D56BEA34BC0D5A63C0C2312CDD41C1",
+      "size": 52102197,
+      "archive": "tar.gz",
+      "executable": "influxd",
+      "license": "MIT",
+      "architecture": "linux-amd64",
+      "homepage": "https://github.com/influxdata/influxdb",
+      "usedBy": [
+        "linux/ltfa/downloads.py"
+      ],
+      "_note": "SHA-256 from the .sha256 file beside the download."
+    },
+    "grafana": {
+      "version": "13.4.1",
+      "url": "https://dl.grafana.com/oss/release/grafana-13.4.1.linux-amd64.tar.gz",
+      "sha256": "B5B19A018C5CD20BB94B6FDBE248A1572A04A51B060E9CF4EE16275CCC8F32BA",
+      "size": 495839722,
+      "archive": "tar.gz",
+      "executable": "bin/grafana",
+      "license": "AGPL-3.0",
+      "architecture": "linux-amd64",
+      "homepage": "https://github.com/grafana/grafana",
+      "usedBy": [
+        "linux/ltfa/downloads.py"
+      ],
+      "_note": "SHA-256 from the .sha256 file beside the download."
+    },
+    "powershell": {
+      "version": "7.7.1",
+      "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/powershell-7.7.1-linux-x64.tar.gz",
+      "sha256": "A65A8C81E51DBC4D4F492C737B0A0C635444107748BFB470B04819932DDE79EB",
+      "size": 76891659,
+      "archive": "tar.gz",
+      "executable": "pwsh",
+      "license": "MIT",
+      "architecture": "linux-amd64",
+      "homepage": "https://github.com/PowerShell/PowerShell",
+      "usedBy": [
+        "linux/ltfa/downloads.py"
+      ],
+      "_note": "SHA-256 from hashes.sha256 of the release."
+    }
+  }
+}

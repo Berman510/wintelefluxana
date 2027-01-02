@@ -3,7 +3,8 @@
 This is reference material for people who write their own queries or work on the code. To just look at your data, use the
 [dashboard](dashboard.md).
 
-2.0 stores every hardware reading the same way, whichever source measured it (LibreHardwareMonitor or HWiNFO). This page is
+2.0 stores every hardware reading the same way, whichever source measured it (LibreHardwareMonitor or HWiNFO, and on Linux
+[LTFA](linux.md), which reads the Linux kernel). This page is
 the storage contract: the collector (the program that reads the sensors) writes it, and the dashboards, alerts, benchmarks
 and case display read it. Which 1.x reading becomes which 2.0 reading is in the [sensor mapping](sensor-mapping.md). The
 1.x `hwinfo` measurement is never deleted or rewritten by an upgrade.
@@ -97,12 +98,12 @@ wtf_sensor,component=cpu,coreIndex=3,cpuIndex=0,host=<pc>,reading=cpu_core_clock
 
 | Tag | Values | Notes |
 |---|---|---|
-| `host` | the PC's name | Added by Telegraf, as in 1.x; one PC per value. It is the Windows DNS host name, in its own case and in full, and InfluxDB tells `gaming-pc` from `GAMING-PC`: the scripts that write or query it spell it the same way, not as `%COMPUTERNAME%` does (usually capitals, at most 15 characters). |
+| `host` | the PC's name | Added by Telegraf, as in 1.x; one PC per value. On Linux it is the name chosen at setup. On Windows it is the DNS host name, in its own case and in full, and InfluxDB tells `gaming-pc` from `GAMING-PC`: the scripts that write or query it spell it the same way, not as `%COMPUTERNAME%` does (usually capitals, at most 15 characters). |
 | `component` | `cpu`, `gpu`, `board`, `memory`, `dimm`, `drive`, `system`, `network`, `addon`, `psu`, `battery`, `other` | |
 | `sensor` | `cpu`, `gpu[0]`, `dimm[1]`, `drive[C:]`, `nic[ethernet]`, ... | One device; the index or id is in the name. |
 | `reading` | `cpu_core_clock`, `gpu_power`, `board_voltage`, ... | The quantity, from the equivalence table. |
 | `unit` | `celsius`, `volt`, `ampere`, `watt`, `rpm`, `mhz`, `percent`, `bytes`, `bytes_per_second`, `ms`, `s`, `fps`, `count`, `none` | Fixed per reading; values are converted to it (MB and GB to bytes, MB/s to bytes per second). |
-| `source` | `lhm`, `hwinfo` | Which source measured it. |
+| `source` | `lhm`, `hwinfo`, `kernel` | Which source measured it; `kernel` is a Linux PC. |
 | instance tags | `coreIndex`, `thread`, `logicalIndex`, `cstate`, `ccd`, `cpuIndex`, `gpuIndex`, `gpuKind`, `chip`, `fan`, `lane`, `engine`, `instance`, `lhmSensor`, `rail`, `probe`, `header`, `name`, `dimmSlot`, `driveId`, `op`, `nicName`, `addonVendor`, `process`, `hwinfoReading` | Only where the reading has them; they tell instances of one quantity apart. `hwinfoReading` (HWiNFO's id of the reading) only where a sensor lists two different readings under one name. |
 
 How tags are written (line protocol, InfluxDB's text format):

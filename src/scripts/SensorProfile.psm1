@@ -8,7 +8,7 @@ Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1')    # GPU vendor a
 
 $script:SchemaVersion = 2
 $script:ScanSchemaVersion = 1
-$script:Sources = @('lhm', 'hwinfo')
+$script:Sources = @('lhm', 'hwinfo', 'kernel')
 $script:GpuVendors = @('NVIDIA', 'AMD', 'Intel', 'Unknown')
 $script:CpuVendors = @('AMD', 'Intel', 'Unknown')
 $script:ReservedTags = @('component', 'sensor', 'reading', 'unit', 'source', 'host', 'time')
@@ -84,19 +84,20 @@ function Get-SensorProfileHostFact {
     .SYNOPSIS
     The facts about this PC that its sensor scan does not give. Every value can be given instead (tests, or a
     profile for another PC).
+    On Linux, where the profile's source is "kernel", the name is the system's host name and the system drive is /.
     .PARAMETER NvidiaSmiAvailable
     When not given: $true when nvidia-smi (NvidiaSmiPath) is there and lists a GPU.
     #>
     param(
-        [string]$ComputerName = $env:COMPUTERNAME,
-        [string]$SystemDrive = $env:SystemDrive,
+        [string]$ComputerName = $(if ($env:COMPUTERNAME) { $env:COMPUTERNAME } else { Get-WtfHostName }),
+        [string]$SystemDrive = $(if ($env:SystemDrive) { $env:SystemDrive } else { '/' }),
         [int]$LogicalProcessors,
         [bool]$NvidiaSmiAvailable,
-        [string]$NvidiaSmiPath = (Join-Path $env:SystemRoot 'System32\nvidia-smi.exe')
+        [string]$NvidiaSmiPath = $(if ($env:SystemRoot) { Join-Path $env:SystemRoot 'System32\nvidia-smi.exe' } else { '/usr/bin/nvidia-smi' })
     )
     if (-not $PSBoundParameters.ContainsKey('LogicalProcessors')) {
         # Environment.ProcessorCount counts one processor group only (at most 64) on Windows PowerShell.
-        $system = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
+        $system = if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) { Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue }
         $LogicalProcessors = if ($system.NumberOfLogicalProcessors) { [int]$system.NumberOfLogicalProcessors } else { [Environment]::ProcessorCount }
     }
     if (-not $PSBoundParameters.ContainsKey('NvidiaSmiAvailable')) {
@@ -203,7 +204,7 @@ function New-SensorProfile {
 
     $sources = New-Object 'Collections.Generic.SortedSet[string]' ([StringComparer]::Ordinal)
     foreach ($r in $all) { [void]$sources.Add("$($r.source)") }
-    if ($sources.Count -gt 1) { throw "Sensor scan $ScanPath mixes sources ($(@($sources) -join ', ')): a PC has one source, lhm or hwinfo." }
+    if ($sources.Count -gt 1) { throw "Sensor scan $ScanPath mixes sources ($(@($sources) -join ', ')): a PC has one source, lhm, hwinfo or kernel." }
 
     $fixed = New-Object 'Collections.Generic.List[object]'
     $kinds = New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
@@ -232,6 +233,8 @@ function New-SensorProfile {
             })
     }
 
+    $source = @($sources)[0]
+    $linux = $source -ceq 'kernel'      # no drive letters, and nvidia-smi is not collected there
     $readings = Get-ReadingOrder $fixed.ToArray()
     $gpus = [object[]]@(Get-ProfileGpuList $readings)
     $pm = $kinds.Count -gt 0
@@ -246,10 +249,10 @@ function New-SensorProfile {
         GeneratorVersion  = $GeneratorVersion
         GeneratedAt       = $generated
         ComputerName      = $HostFacts.ComputerName
-        SystemDrive       = $HostFacts.SystemDrive
+        SystemDrive       = $(if ($linux) { '/' } else { $HostFacts.SystemDrive })
         LogicalProcessors = $HostFacts.LogicalProcessors
-        Source            = @($sources)[0]
-        Gpu               = Get-ProfilePrimaryGpu $gpus ([bool]$HostFacts.NvidiaSmiAvailable)
+        Source            = $source
+        Gpu               = Get-ProfilePrimaryGpu $gpus ([bool]$HostFacts.NvidiaSmiAvailable -and -not $linux)
         Gpus              = $gpus
         Cpu               = Get-ProfileCpu $readings
         PresentMon        = [pscustomobject][ordered]@{ Enabled = $pm; State = $state; Exclude = [string[]]@($PresentMonExclude) }
@@ -259,6 +262,19 @@ function New-SensorProfile {
     $problems = @(Test-SensorProfile -Profile $result)
     if ($problems.Count) { throw "Sensor scan $ScanPath does not give a usable profile:$(Join-ProblemList $problems)" }
     $result
+}
+
+function Test-KernelProfile {
+    <#
+    Whether these 2.0 profiles are of Linux PCs: their source is "kernel" (linux/ltfa/collect.py). It is the source that decides what
+    a dashboard asks for and says, never the system the generator runs on. Linux and Windows PCs in one dashboard are refused:
+    their data has different names.
+    #>
+    param([Parameter(Mandatory)][AllowNull()][Alias('Profile')][object[]]$SensorProfile)
+    $of = @($SensorProfile | Where-Object { $_ })
+    $kernel = @($of | Where-Object { $_.Source -ceq 'kernel' }).Count
+    if ($kernel -and $kernel -lt $of.Count) { throw 'The profiles are a mix of Linux and Windows PCs: their data has different names, so make one dashboard for each.' }
+    $kernel -gt 0
 }
 
 function Get-ProfileGameReading {
@@ -287,7 +303,7 @@ function Set-ProfileGameReading {
 # ------------------------------------------------------------------ validation
 function Get-HeaderProblem($p) {
     if (-not (Test-Text $p.ComputerName)) { 'ComputerName is missing or has control characters' }
-    if (-not ($p.SystemDrive -is [string] -and $p.SystemDrive -match '^[A-Za-z]:\z')) { "SystemDrive must be a drive such as C: (got '$($p.SystemDrive)')" }
+    if (-not ($p.SystemDrive -is [string] -and ($p.SystemDrive -match '^[A-Za-z]:\z' -or ($p.Source -ceq 'kernel' -and $p.SystemDrive -ceq '/')))) { "SystemDrive must be a drive such as C: (got '$($p.SystemDrive)')" }
     if (-not (Test-Whole $p.LogicalProcessors) -or $p.LogicalProcessors -lt 1) { "LogicalProcessors must be a number above 0 (got '$($p.LogicalProcessors)')" }
     if (-not ($p.Source -is [string] -and $script:Sources -ccontains $p.Source)) { "Source must be $($script:Sources -join ' or ') (got '$($p.Source)')" }
 }
@@ -435,4 +451,4 @@ function Write-SensorProfile {
     Write-Utf8File -Path $full -Content ($json.Replace("`r`n", "`n") + "`n")
 }
 
-Export-ModuleMember -Function New-SensorProfile, Get-ProfileGameReading, Set-ProfileGameReading, Test-SensorProfile, Read-SensorProfile, Write-SensorProfile, Get-ProfileSchemaVersion, Get-SensorProfileHostFact
+Export-ModuleMember -Function New-SensorProfile, Test-KernelProfile, Get-ProfileGameReading, Set-ProfileGameReading, Test-SensorProfile, Read-SensorProfile, Write-SensorProfile, Get-ProfileSchemaVersion, Get-SensorProfileHostFact

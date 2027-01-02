@@ -20,6 +20,7 @@ $script:Index = @{}
 $script:Placed = $null
 $script:HasHidden = $null      # component|unit of the hidden readings
 $script:TF = ''
+$script:SystemName = 'Windows memory'      # the group of the component "system"
 # The words around an instance tag in a series name, in the order they are used; other tags follow by their value.
 $script:TagText = [ordered]@{ op = '$tag_op'; cpuIndex = 'CPU $tag_cpuIndex'; coreIndex = 'core $tag_coreIndex'; thread = 'T$tag_thread'; logicalIndex = 'thread $tag_logicalIndex'
     ccd = 'CCD $tag_ccd'; cstate = 'C$tag_cstate'; fan = 'fan $tag_fan'; chip = '$tag_chip'; lane = 'lane $tag_lane'; engine = '$tag_engine'; instance = '$tag_instance'
@@ -77,6 +78,7 @@ function Initialize-SensorQuery {
     $hidden = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal); foreach ($id in $Hide) { $null = $hidden.Add($id) }
     $script:HasHidden = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     $script:Placed = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $script:SystemName = if (@($SensorProfile | Where-Object { $_.Source -ceq 'kernel' }).Count) { 'System memory' } else { 'Windows memory' }
     $pc = 0
     $script:Items = @(foreach ($p in $SensorProfile) {
         foreach ($r in $p.Readings) {
@@ -334,10 +336,21 @@ function Get-GameFilter([object[]]$SensorProfile) {
     <#
     The filter for the games among the PresentMon readings, by the process tag: a stored series' sensor
     carries the process name, so no query selects by it. -SensorProfile: each one's PresentMon.Exclude is left out.
+    From Linux PCs (source "kernel") everything counts: their collector reports games only, and a native one has no .exe.
     #>
+    if (@($SensorProfile).Count -and -not @($SensorProfile | Where-Object { $_.Source -cne 'kernel' }).Count) { return '"source" = ''kernel''' }
     $exclude = @(@($SensorProfile | ForEach-Object { $_.PresentMon.Exclude }) + @(Get-DefaultPresentMonExclude) | Where-Object { $_ } | Select-Object -Unique |
             ForEach-Object { if ($_.Contains('/')) { [regex]::Replace($_, '\\.|/', { param($m) if ($m.Value -eq '/') { '\/' } else { $m.Value } }) } else { $_ } }) -join '|'
     '"process" =~ /\.exe$/ AND "process" !~ /^(' + $exclude + ')\.exe$/'
+}
+
+function Get-LinkErrorQuery([string]$Alias, [switch]$PerGpu) {
+    <#
+    How many PCIe errors (AER) the Linux kernel counted on the graphics cards' links in the range; dropped for a PC
+    without these counters. Counted as their rises: they begin at 0 again with every start of the PC.
+    #>
+    $set = SR 'gpu' 'count' 'pcie_aer_(correctable|nonfatal|fatal)_errors' -AllGpus
+    SetQ $set ('SELECT sum("d") FROM (SELECT non_negative_difference(max("value")) AS "d" FROM "wtf_sensor" WHERE {where} GROUP BY time(1m), "gpuIndex", "reading")' + $(if ($PerGpu) { ' GROUP BY "gpuIndex"' })) $Alias
 }
 
 # ------------------------------------------------------------------ what is left
@@ -410,8 +423,8 @@ function Get-GroupName([string]$Component, [string]$Sensor, [string[]]$SensorNam
     $kind = switch -CaseSensitive ($Component) {
         'cpu' { "CPU$index"; break } 'gpu' { "GPU$index"; break } 'dimm' { "DIMM$index"; break } 'board' { 'Motherboard'; break } 'drive' { 'Drive'; break }
         'network' { 'Network'; break } 'psu' { 'Power supply'; break } 'battery' { 'Battery'; break }
-        # The memory as a whole, and what Windows says about it: there is one of each, and its name says no more.
-        'memory' { return 'Memory' } 'system' { return 'Windows memory' }
+        # The memory as a whole, and what the system says about it: there is one of each, and its name says no more.
+        'memory' { return 'Memory' } 'system' { return $script:SystemName }
     }
     (@($kind, $name) | Where-Object { $_ }) -join ' - '
 }
@@ -515,5 +528,5 @@ function Set-StableOrder($Dashboard) {
     }
 }
 
-Export-ModuleMember -Function Get-GpuVariable, Set-StableOrder, Initialize-SensorQuery, SR, SQ, SVal, Get-FirstSensorSet, Join-SameName, SetQ, Get-GameFilter, Get-NameOverride, Get-UnplacedSensor, Get-SilentSensor, Get-SensorDevice,
+Export-ModuleMember -Function Get-GpuVariable, Set-StableOrder, Initialize-SensorQuery, SR, SQ, SVal, Get-FirstSensorSet, Join-SameName, SetQ, Get-GameFilter, Get-LinkErrorQuery, Get-NameOverride, Get-UnplacedSensor, Get-SilentSensor, Get-SensorDevice,
     Get-DeviceSensorSet, Get-RemainingSensorSet, Get-SensorCatalog, Get-SensorMatch, ConvertTo-SensorRegexText, ConvertTo-PanelText, Get-SensorDisplayName

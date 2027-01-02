@@ -93,7 +93,7 @@ release instead of a hand-kept copy (first published with 1.13.0).
    the setup, settings and update windows, the tray, the Start menu, messages, documentation and the website.
    - The long form becomes **Windows Telemetry and Failure Analysis**. A historical note stays: WinTeleFluxAna was put
      together from Windows, Telegraf, InfluxDB and Grafana.
-   - With Linux support (item 10), the Linux edition could be **LTFA**: Linux Telemetry and Failure Analysis, or LinTeleFluxAna.
+   - With Linux support (item 10), the Linux edition is **LTFA**: Linux Telemetry and Failure Analysis, or LinTeleFluxAna.
    - First a list of every place, split into what is only read and what other things depend on. Names that installs,
      scripts and links rely on stay for now: the service, folders, registry keys, `wintelefluxana.exe`, dashboard addresses,
      database names, file names of downloads, and this repository. Changing those belongs to a full rebrand, with a migration.
@@ -528,7 +528,11 @@ show an always-on view of the PC. Released in 1.3.0; the proposal as written on 
 
 ### Linux support
 
-Status: planned for 2.x ([2.0 plan](#phases), phase 8); not researched yet. Linux gaming PCs (regular distros) and immutable ones such as
+Status: a first edition, [LTFA](linux.md) (beta) for SteamOS, is built and not yet released ([2.0 plan](#phases), phase 8). What
+follows is how it was planned, after a first prototype on 2027-01-01 ([results](linux-spike.md)); where they differ, the guide
+is right.
+
+Linux gaming PCs (regular distros) and immutable ones such as
 SteamOS (Steam Deck, Steam Machines, Bazzite) could send to the same InfluxDB and dashboards.
 
 Decided: **first targets are SteamOS, CachyOS and Bazzite** (x86-64). They shape the first Linux packages:

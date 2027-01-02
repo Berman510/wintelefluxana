@@ -1,0 +1,16 @@
+[Unit]
+Description=LTFA sensor access (motherboard driver, CPU power, drive health)
+
+[Service]
+ExecStart=/opt/ltfa/ltfa-sensors.sh
+RuntimeDirectory=ltfa
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateNetwork=yes
+
+[Install]
+WantedBy=multi-user.target

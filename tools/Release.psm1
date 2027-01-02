@@ -41,7 +41,10 @@ function Get-ReleaseRequiredJob {
         'Install lifecycle (install, rollback, upgrade, uninstall)', 'MSI lifecycle (install, upgrade, take-over, uninstall)',
         'Local stack (real InfluxDB + Grafana start, rollback)',
         'Release package (build + smoke test)', 'Secret scan (Gitleaks)', 'Docker Compose examples', 'Traffic statistics tools',
-        'Pinned components inventory', 'Website content', 'App build and tests (.NET)', 'Program packages (.NET)')
+        'Pinned components inventory', 'Website content', 'App build and tests (.NET)', 'Program packages (.NET)',
+        'Linux edition', 'Linux edition package (built twice)', 'Linux edition part (Python 3.11)', 'Linux edition part (newest Python)', 'Linux edition part (desktop)', 'Linux edition part (dashboard generator)', 'Linux edition part (canvas generator)',
+        'Linux edition install (servers on the PC)', 'Linux edition install (existing servers)', 'Linux edition install (InfluxDB 2 and 3)', 'Linux edition install (failing steps)', 'Linux edition install (interrupted)',
+        'Linux edition install (another drive)', 'Linux edition install (going back)', 'Linux edition install (moving to other servers)', 'Linux edition install (InfluxDB and Grafana)')
 }
 
 function Test-WorkflowPath([string]$Path, [string]$Expected) { $Path -eq $Expected -or $Path -like "$Expected@*" }
@@ -194,6 +197,43 @@ function Test-ReleaseHasProgram {
     $v -ge [version]'2.0.0'
 }
 
+function Test-ReleaseHasLinux {
+    <# Whether a version's release contains the package of the Linux edition: every one after 2.1.2. #>
+    param([Parameter(Mandatory)][string]$Version)
+    $v = ConvertTo-ReleaseVersion $Version
+    if (-not $v) { throw "'$Version' is not MAJOR.MINOR.PATCH." }
+    $v -gt [version]'2.1.2'
+}
+
+function Get-ReleaseLinuxName {
+    <# The files tools/build_linux.py builds for a version's release: the package, its checksum and its SBOM. Nothing before they were part of it. #>
+    param([Parameter(Mandatory)][string]$Version)
+    if (Test-ReleaseHasLinux $Version) { 'wintelefluxana-linux-x64.tar.gz', 'wintelefluxana-linux-x64.tar.gz.sha256', 'wintelefluxana-linux-x64.sbom.cdx.json' }
+}
+
+function Get-ReleaseLinuxProblem {
+    <#
+    Why the three files of the Linux package in -Path are not this release's ('' when they are): its checksum file, and an SBOM that
+    names these bytes, this version and this commit. -CiDir: the CI run's linux-package artifact, which must have the same bytes.
+    #>
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Sha, [string]$CiDir)
+    $package, $sum, $sbom = Get-ReleaseLinuxName $Version
+    foreach ($n in $package, $sum, $sbom) { if (-not (Test-Path -LiteralPath (Join-Path $Path $n) -PathType Leaf)) { return "$n is missing" } }
+    $hash = (Get-FileHash -LiteralPath (Join-Path $Path $package) -Algorithm SHA256).Hash.ToLower()
+    $line = "$hash  $package`n"
+    if ([IO.File]::ReadAllText((Join-Path $Path $sum)) -cne $line) { return "$sum is not the checksum of $package" }
+    $about = ([IO.File]::ReadAllText((Join-Path $Path $sbom)) | ConvertFrom-Json).metadata.component
+    if ($about.version -cne $Version -or @($about.hashes)[0].content -cne $hash) { return "$sbom is not of this package" }
+    if (-not "$(@($about.externalReferences)[0].url)".EndsWith("/tree/$Sha")) { return "$sbom is not of this commit" }
+    if ($CiDir) {
+        $ci = Join-Path $CiDir $sum
+        if (-not (Test-Path -LiteralPath $ci -PathType Leaf)) { return "the CI run's linux-package artifact has no $sum" }
+        $built = [IO.File]::ReadAllText($ci)
+        if ($built -cne $line) { return "the rebuilt package ($hash) differs from the one CI built ($($built.Trim().Split(' ')[0]))" }
+    }
+    ''
+}
+
 function Get-ReleaseNoteText {
     <#
     The written notes of a version, docs/release-notes-<version>.md in -Repo, for the body of its GitHub release: without
@@ -222,7 +262,9 @@ function Get-ReleaseAssetName {
     param([Parameter(Mandatory)][string]$Version, [switch]$WithoutMsi)
     "wintelefluxana-$Version.zip", "wintelefluxana-$Version.zip.sha256", 'wintelefluxana.zip', 'wintelefluxana.zip.sha256', "wintelefluxana-$Version.sbom.cdx.json", 'get.ps1',
         "website-content-$Version.zip", "website-content-$Version.zip.sha256", "website-content-$Version.manifest.json"
-    if (-not $WithoutMsi -and (Test-ReleaseHasMsi $Version)) { "wintelefluxana-$Version.msi", "wintelefluxana-$Version.msi.sha256" }
+    if ($WithoutMsi) { return }
+    if (Test-ReleaseHasMsi $Version) { "wintelefluxana-$Version.msi", "wintelefluxana-$Version.msi.sha256" }
+    Get-ReleaseLinuxName $Version
 }
 
 function Get-ReleaseMsiArtifactName {
@@ -315,4 +357,4 @@ function Invoke-Gh {
     $out
 }
 
-Export-ModuleMember -Function ConvertTo-ReleaseVersion, Test-VersionBump, Get-ReleaseRequiredJob, Test-ReleaseChecksum, Test-PullRequestRunTrust, Test-ReleaseTrigger, Select-PreviousRelease, Test-ShouldBeLatest, Get-ReleaseAction, Test-ReleaseHasMsi, Test-ReleaseHasProgram, Test-VersionChanged, Get-ReleaseAssetName, Get-ReleaseMsiArtifactName, Select-ReleaseMsiArtifact, Get-ReleaseMsiPlan, Invoke-PackageSmokeTest, Invoke-Gh, Get-ReleaseNoteText
+Export-ModuleMember -Function ConvertTo-ReleaseVersion, Test-VersionBump, Get-ReleaseRequiredJob, Test-ReleaseChecksum, Test-PullRequestRunTrust, Test-ReleaseTrigger, Select-PreviousRelease, Test-ShouldBeLatest, Get-ReleaseAction, Test-ReleaseHasMsi, Test-ReleaseHasProgram, Test-ReleaseHasLinux, Get-ReleaseLinuxName, Get-ReleaseLinuxProblem, Test-VersionChanged, Get-ReleaseAssetName, Get-ReleaseMsiArtifactName, Select-ReleaseMsiArtifact, Get-ReleaseMsiPlan, Invoke-PackageSmokeTest, Invoke-Gh, Get-ReleaseNoteText

@@ -3,6 +3,7 @@
 [Back to the README](../README.md) · Reporting a vulnerability: [SECURITY.md](../.github/SECURITY.md)
 
 What runs on your PC with which rights, where passwords are kept, how downloads are checked, and what data is recorded.
+This page is about the Windows edition; for Linux, see [privacy and what runs as root](linux.md#privacy-and-what-runs-as-root).
 
 - [What runs with which privileges](#what-runs-with-which-privileges)
 - [Credentials](#credentials)
@@ -268,7 +269,7 @@ Windows Installer writes and only administrators can change.
 From 1.3.0, each release's ZIP, `get.ps1` and SBOM carry a signed **build provenance attestation**:
 a statement, signed through GitHub (Sigstore), that these exact bytes were built by this
 repository's release workflow from a given commit. From 1.14.0 on the Windows Installer package has one
-too. Before a release is published, the workflow also rebuilds the ZIP and checks that it is
+too, and so has the Linux package in every release that contains it. Before a release is published, the workflow also rebuilds the ZIP and checks that it is
 byte-identical to the one CI tested (from 2.0.0 on, both without the signed app and collector, which the
 published ZIP adds). With the [GitHub CLI](https://cli.github.com/):
 

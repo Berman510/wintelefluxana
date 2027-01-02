@@ -18,7 +18,7 @@ screen whatever its exact resolution:
 -Tiles chooses which tiles and their order (default: all, in the order above).
 
 The profiles are 1.x ones (HWiNFO, measurement hwinfo) or 2.0 ones (SchemaVersion 2, SensorProfile.psm1: the 2.0
-collector's wtf_sensor), not a mix. From 2.0 profiles a tile is made when its reading had a value in the scan.
+collector's wtf_sensor), not a mix; nor Linux PCs (source "kernel") with Windows PCs. From 2.0 profiles a tile is made when its reading had a value in the scan.
 
 The two generations have different uids, because they read different data and 1.x PCs share one case display on a
 shared Grafana: wintelefluxana-case for 1.x, wintelefluxana-case2 for 2.0. With -HostName (2.0 profiles only) it is
@@ -54,6 +54,7 @@ if ($HostName -and -not $sensorProfiles) { throw '-HostName needs a 2.0 hardware
 if ($sensorProfiles -and -not $PSBoundParameters.ContainsKey('Uid')) { $Uid = if ($HostName) { Get-PcCaseDisplayUid $HostName } else { 'wintelefluxana-case2' } }
 if ($HostName) { $Title = "${Title}: $HostName" }
 $Profiles = @($ProfilePath | ForEach-Object { if ($sensorProfiles) { Read-SensorProfile -Path $_ } else { Read-HardwareProfile -Path $_ } })
+$KERNEL = $sensorProfiles -and (Test-KernelProfile $Profiles)
 $kitReadings = @(if (-not $sensorProfiles) { $Profiles | ForEach-Object { $_.Readings } })
 Initialize-DashboardKit -Readings $kitReadings -NoPrune:$NoPrune
 
@@ -111,13 +112,14 @@ if ($sensorProfiles) {
     }
 }
 $fpsFrom = if ($sensorProfiles) { 'PresentMon' } else { 'HWiNFO PresentMon' }
+$cpuLoad = if ($KERNEL) { LiveSensor 'cpu' 'percent' 'cpu_total_usage' }
+    else { Q "SELECT mean(""Percent_Processor_Time"") FROM ""win_cpu"" WHERE $TF AND ""instance"" = '_Total' GROUP BY time(`$__interval) fill(null)" }
 
 $ids = [ordered]@{}
 $ids.CpuTemp = 1; Tile 1 'CPU temp' 'CPU temperature (Tctl/Tdie on AMD, Package on Intel), latest value.' $live.CpuTemp 'celsius' "green:0,orange:80,red:$CPUHOT"
 $ids.GpuTemp = 2; Tile 2 'GPU temp' 'GPU core temperature, latest value.' $live.GpuTemp 'celsius' 'green:0,orange:75,red:85'
-$ids.Fps = 3; Tile 3 'FPS' "Frame rate of the game running now ($fpsFrom, desktop apps excluded). ""no game"" when none runs." $live.Fps 'none' 'red:0,orange:30,green:60' 'no game'
-$ids.CpuLoad = 4; Tile 4 'CPU load' 'Total CPU usage (Windows), latest value.' `
-    (Q "SELECT mean(""Percent_Processor_Time"") FROM ""win_cpu"" WHERE $TF AND ""instance"" = '_Total' GROUP BY time(`$__interval) fill(null)") 'percent' 'blue:0'
+$ids.Fps = 3; Tile 3 'FPS' "Frame rate of the game running now$(if (-not $KERNEL) { " ($fpsFrom, desktop apps excluded)" }). ""no game"" when none runs." $live.Fps 'none' 'red:0,orange:30,green:60' 'no game'
+$ids.CpuLoad = 4; Tile 4 'CPU load' $(if ($KERNEL) { 'Total CPU usage, latest value.' } else { 'Total CPU usage (Windows), latest value.' }) $cpuLoad 'percent' 'blue:0'
 $ids.GpuLoad = 5; Tile 5 'GPU load' 'GPU core load, latest value.' $live.GpuLoad 'percent' 'blue:0'
 $ids.GpuPower = 6; Tile 6 'GPU power' $(if ($sensorProfiles) { 'GPU power (its core''s where the board''s is not reported), latest value.' } else { 'GPU board power, latest value.' }) $live.GpuPower 'watt' 'blue:0'
 $ids.CpuPower = 7; Tile 7 'CPU power' 'CPU package power (PPT on AMD), latest value.' $live.CpuPower 'watt' 'blue:0'

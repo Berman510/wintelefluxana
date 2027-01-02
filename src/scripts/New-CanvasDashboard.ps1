@@ -49,6 +49,7 @@ Import-Module (Join-Path $PSScriptRoot 'CanvasPhone.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'CanvasPreview.psm1') -Force
 
 $pc = Read-SensorProfile -Path $ProfilePath
+$KERNEL = Test-KernelProfile $pc      # a Linux PC: what only Windows records is not asked for
 $setting = if ($SettingsPath) { Read-CanvasSetting -Path $SettingsPath } else { New-CanvasSetting }
 $choices = if ($ChoicesPath) { Read-SensorChoice -Path $ChoicesPath } else { New-SensorChoice }
 $hide = @($choices.NotCollected) + @($choices.HiddenSensors)
@@ -98,7 +99,7 @@ Add-CanvasFormat 'rail12' 'suffix: V' 2 (& $below $limits.Rail12); Add-CanvasFor
 Add-CanvasFormat 'rpm' 'none' 0 @('text') @(& $word ([ordered]@{ '0' = & $is 'Stopped' 'none' }))      # not a fault: many fans stop when cool
 Add-CanvasFormat 'fps' 'none' 0; Add-CanvasFormat 'ms' 'suffix: ms' 1
 Add-CanvasFormat 'fpsAverage' 'suffix: FPS average' 0; Add-CanvasFormat 'fpsLow' 'suffix: FPS sampled 1% low' 0
-Add-CanvasFormat 'game' 'none' $null @('text') @((& $word ([ordered]@{ '-1' = & $is 'No game recorded' 'label' 0; '0' = & $is 'No game running' 'label' 1 })), [ordered]@{ type = 'regex'; options = [ordered]@{ pattern = '^(.{1,28})(.*)\.exe$'; result = [ordered]@{ text = '$1'; index = 0 } } })
+Add-CanvasFormat 'game' 'none' $null @('text') @((& $word ([ordered]@{ '-1' = & $is 'No game recorded' 'label' 0; '0' = & $is 'No game running' 'label' 1 })), [ordered]@{ type = 'regex'; options = [ordered]@{ pattern = $(if ($KERNEL) { '^(?:(.{1,28}?)(?:\.exe)?|(.{28}).+)$' } else { '^(.{1,28})(.*)\.exe$' }); result = [ordered]@{ text = $(if ($KERNEL) { '$1$2' } else { '$1' }); index = 0 } } })
 Add-CanvasFormat 'games' 'suffix: games' 0 @('label') @(& $word ([ordered]@{ '1' = & $is '1 game' 'label' }))
 Add-CanvasFormat 'text' 'none'
 Add-CanvasFormat 'link' 'suffix:  GT/s' 1 @('text') @($i = 0; foreach ($g in @('2.5', 1), @('5', 2), @('8', 3), @('16', 4), @('32', 5), @('64', 6)) { & $word ([ordered]@{ $g[0] = [ordered]@{ text = "Gen $($g[1]) ($($g[0]) GT/s)"; index = $i++ } }) })
@@ -274,12 +275,14 @@ SideRows 'health' 'Health' 'latest' @(
     if ($turning.Count) { , @('fans', "Fans turning (of $($turning.Count))", (Set-CanvasField 'fans turning' 'count'), 605) }
     if ($needed.Count) { , @('known', 'Checks with current values', (Set-CanvasField 'checks known' 'checks'), 1002) })
 $events = [ordered]@{ 'gpu faults' = @(103, 'GPU driver faults'); 'whea' = @(104, 'Hardware errors (WHEA)'); 'crashes' = @(105, 'Crashes and power losses') }
+$linkErrors = if ($KERNEL) { Get-LinkErrorQuery }
+if ($KERNEL) { $events = [ordered]@{}; if ($linkErrors.Need) { $events['pcie errors'] = @(104, 'PCIe errors (GPU link)') } }
 $peak = @(
     if ($gpu -and $gpu.Junction) { , @('vramPeak', 'Peak GPU memory temp.', (Peak $gpu.Junction 'temp'), 301) }
     if ($cpu.Power) { , @('cpuPeak', 'Peak CPU power', (Peak $cpu.Power 'watt'), 402) }
     if ($gpu -and $gpu.Power) { , @('gpuPeak', "Peak GPU $($gpu.PowerName.ToLowerInvariant())", (Peak $gpu.Power 'watt'), 302) })
 SideRows 'range' 'In the selected range' '' (@(
-    foreach ($k in $events.Keys) { , @(($k -replace ' ', '-'), $events[$k][1], (Set-CanvasField $k 'events' 'Not known'), 801) }
+    foreach ($k in $events.Keys) { , @(($k -replace ' ', '-'), $events[$k][1], (Set-CanvasField $k 'events' 'Not known'), $(if ($KERNEL) { $events[$k][0] } else { 801 })) }
     , @('benchmark', 'Benchmarks', (Set-CanvasField 'benchmark' 'benchmark' 'Not known'), 803)
     , @('coverage', 'Collection coverage', (Set-CanvasField 'coverage' 'coverage' 'No data'), 1003)) + $peak)
 $system = if ($view.Drives.Count) { $view.Drives[0] }
@@ -359,10 +362,10 @@ Add-CanvasElement 'board' $boardX $boardY $boardW $boardH -Fill 'board' -Art 'bo
 
 # ------------------------------------------------------------------ which PC this is
 $parts = @(if ($cpu.Name) { $cpu.Name -creplace '^(AMD|Intel( Core)?) ' }; if ($gpu) { $gpu.Name -creplace '^GeForce ' }; if ($view.OtherGpus.Count) { "$($view.GpuCount) GPUs" }) | ForEach-Object { ConvertTo-PanelText $_ }
-Label 'id.brand' $PAD ($PAD - 4) 44 'WTFA' $FONT.title 'cooling'
+Label 'id.brand' $PAD ($PAD - 4) 44 $(if ($KERNEL) { 'LTFA' } else { 'WTFA' }) $FONT.title 'cooling'
 Label 'id.host' ($PAD + 48) ($PAD - 4) 280 (Fit (ConvertTo-PanelText $HostName) 280 $FONT.title) $FONT.title 'text'
 Label 'id.parts' ($PAD + 336) ($PAD - 4) 480 (Fit ($parts -join " $([char]0xB7) ") 480 $FONT.label) $FONT.label 'label' 'center'
-Label 'id.source' ($caseW - $PAD - 300) ($PAD - 4) 160 $(if ($pc.Source -ceq 'lhm') { 'LibreHardwareMonitor' } else { 'HWiNFO' }) $FONT.note 'label' 'right'
+Label 'id.source' ($caseW - $PAD - 300) ($PAD - 4) 160 $(switch -CaseSensitive ($pc.Source) { 'lhm' { 'LibreHardwareMonitor' } 'kernel' { 'Linux kernel' } default { 'HWiNFO' } }) $FONT.note 'label' 'right'
 Label 'id.uptime.label' ($caseW - $PAD - 126) ($PAD - 4) 56 'Uptime' $FONT.note 'label' 'right'
 Value 'id.uptime' ($caseW - $PAD - 68) ($PAD - 4) 68 (Set-CanvasField 'uptime' 'uptime' ' ') $FONT.note
 Hit 'id' ($caseW - $PAD - 126) ($PAD - 4) 126 20 1005 'Uptime'
@@ -549,7 +552,7 @@ if ($noteH) {
         Label "unmeasured.$n" ($ix + 14 + ($n % 3) * $tw) ($noteY + 40 + 34 * [math]::Floor($n / 3)) ($tw - 8) "$($x.Substring(0, 1).ToUpperInvariant())$($x.Substring(1))" $FONT.label 'label' 'center' 28; $n++
     }
     # Only what is certain: of the two sources one reads more than the other.
-    Label 'unmeasured.why' ($ix + 14) ($noteY + $noteH - 30) ($inner - 28) $(if ($pc.Source -ceq 'lhm') { 'LibreHardwareMonitor gives no reading of these. HWiNFO, the other sensor source, reads more sensors on many PCs.' } else { 'HWiNFO gives no reading of these on this PC.' }) $FONT.note
+    Label 'unmeasured.why' ($ix + 14) ($noteY + $noteH - 30) ($inner - 28) $(if ($KERNEL) { 'No reading of these, or the part of LTFA that needs a password is not installed.' } elseif ($pc.Source -ceq 'lhm') { 'LibreHardwareMonitor gives no reading of these. HWiNFO, the other sensor source, reads more sensors on many PCs.' } else { 'HWiNFO gives no reading of these on this PC.' }) $FONT.note
 }
 
 # ------------------------------------------------------------------ the board's own line
@@ -694,11 +697,11 @@ if ($measured.Count) {
 # What is known about the moment shown, as a sum of different powers of two (CanvasPreview.psm1), below zero to tell it from a
 # state. InfluxDB never sums over two measurements, so each has a query: the first that answers is the one shown.
 $bit = Get-TelemetryBit; $past = [math]::Max(120, 2 * $window)
-$health = "FROM ""wtf_collector_health"" WHERE $NOW"; $wrote = "(SELECT sum(""written"") AS ""w"" $health)"; $agent = "FROM ""win_system"" WHERE $NOW"
+$health = "FROM ""wtf_collector_health"" WHERE $NOW"; $wrote = "(SELECT sum(""written"") AS ""w"" $health)"; $upField, $upFrom = if ($KERNEL) { '"uptime"', '"system"' } else { '"System_Up_Time"', '"win_system"' }; $agent = "FROM $upFrom WHERE $NOW"
 $known = { param($Ref, [string[]]$From) Ask $Ref "SELECT sum(""b"") AS ""telemetry"", sum(""b"") AS ""state|all"", sum(""b"") AS ""issue"" FROM $($From -join ', ')" '' 'table' }
 & $known 'KNOWN_COLLECTOR' @("(SELECT last(""written"") * 0 - $($bit.Collector) AS ""b"" $health)", "(SELECT ""w"" * 0 - $($bit.Values) AS ""b"" FROM $wrote WHERE ""w"" > 0)", "(SELECT last(""written"") * 0 - $($bit.Past) AS ""b"" $health AND time < now() - ${past}s)")
 & $known 'KNOWN_PAUSE' @("(SELECT ""e"" * 0 - $($bit.Paused) AS ""b"" FROM (SELECT last(""time_end"") AS ""e"" FROM ""wtf_collection_pause"" WHERE time <= `${__to}ms AND time > `${__to}ms - 90d AND $HOSTF) WHERE ""e"" >= `${__to})")
-& $known 'KNOWN_PC' @("(SELECT last(""System_Up_Time"") * 0 - $($bit.Agent) AS ""b"" $agent)", "(SELECT last(""System_Up_Time"") * 0 - $($bit.Later) AS ""b"" FROM ""win_system"" WHERE time > `${__to}ms + ${past}s AND $HOSTF)")
+& $known 'KNOWN_PC' @("(SELECT last($upField) * 0 - $($bit.Agent) AS ""b"" $agent)", "(SELECT last($upField) * 0 - $($bit.Later) AS ""b"" FROM $upFrom WHERE time > `${__to}ms + ${past}s AND $HOSTF)")
 # "Today" and "This week" end later than now, and nothing can be recorded there yet.
 & $known 'KNOWN_AHEAD' @("(SELECT last(""written"") * 0 - $($bit.Ahead) AS ""b"" FROM ""wtf_collector_health"" WHERE time > now() - ${window}s AND time <= `${__to}ms - $($window + 15)s AND $HOSTF)")
 # The database answers, though with nothing about this moment: not the same as no answer. Its field gets its name from an
@@ -707,7 +710,7 @@ $answers = [ordered]@{ ANSWER_1 = 'telemetry'; ANSWER_2 = 'state|all'; ANSWER_3 
 foreach ($ref in $answers.Keys) { Ask $ref 'SHOW MEASUREMENTS LIMIT 1' '' 'table' }
 Ask 'SEEN' "SELECT last(""written"") AS ""seen values"" FROM ""wtf_collector_health"" WHERE time <= `${__to}ms + 5s AND time > `${__to}ms - 30d AND $HOSTF AND ""written"" > 0" '' 'table'
 & $rename 'SEEN' ([ordered]@{ Time = 'last seen' })
-Ask 'UPTIME' "SELECT last(""System_Up_Time"") $agent" 'uptime'
+Ask 'UPTIME' "SELECT last($upField) $agent" 'uptime'
 if ($view.Memory) { Ask 'MEMORY' "SELECT last(""used"") AS ""memory used"", last(""total"") AS ""memory total"" FROM ""mem"" WHERE $NOW" '' 'table' }
 foreach ($d in $view.Drives | Select-Object -First $view.DrivesDrawn) { if (-not $d.Used -and $d.Letters.Count -eq 1) { Ask "FULL_$($d.Letters[0][0])" "SELECT 100 - last(""Percent_Free_Space"") FROM ""win_disk"" WHERE $NOW AND ""instance"" = '$($d.Letters[0])'" "drive full $($d.Letters[0])" } }
 $hidden = @($view.Drives | Select-Object -Skip $view.DrivesDrawn | Where-Object { $_.Temperature })
@@ -736,12 +739,16 @@ foreach ($x in @(@('NET_DOWN', 'net down', 'download', $view.Down), @('NET_UP', 
 }
 # The full dashboard's own counts of events, so both always agree. That Telegraf read the event log in the range is what tells
 # "none" from "nobody looked".
-Add-CrashStatPanel -TimeFilter $RANGE
-Add-CollectorPanel -TimeFilter $RANGE -CollectionIntervalSeconds $CollectionIntervalSeconds
+if (-not $KERNEL) { Add-CrashStatPanel -TimeFilter $RANGE }
+Add-CollectorPanel -TimeFilter $RANGE -CollectionIntervalSeconds $CollectionIntervalSeconds -Kernel:$KERNEL
 $kit = Get-DashboardPanels
-foreach ($k in $events.Keys) { Ask ('EVENT_' + ($k -replace ' ', '_').ToUpperInvariant()) $kit["p$($events[$k][0])"].targets[0].query $k }
-$zero = @(foreach ($k in $events.Keys) { "last(""metrics_gathered"") * 0 AS ""$k""" }) -join ', '
-Ask 'EVENTS_READ' "SELECT $zero FROM ""internal_gather"" WHERE $RANGE AND ""input"" = 'win_eventlog'" '' 'table'
+if ($KERNEL) {      # the kernel's counters answer 0 themselves
+    if ($linkErrors.Need) { Ask 'EVENT_PCIE_ERRORS' $linkErrors.Target.query.Replace($NOW, $RANGE) 'pcie errors' }
+} else {
+    foreach ($k in $events.Keys) { Ask ('EVENT_' + ($k -replace ' ', '_').ToUpperInvariant()) $kit["p$($events[$k][0])"].targets[0].query $k }
+    $zero = @(foreach ($k in $events.Keys) { "last(""metrics_gathered"") * 0 AS ""$k""" }) -join ', '
+    Ask 'EVENTS_READ' "SELECT $zero FROM ""internal_gather"" WHERE $RANGE AND ""input"" = 'win_eventlog'" '' 'table'
+}
 Ask 'COVERAGE' $kit['p1003'].targets[0].query 'coverage'
 # A session writes "started", and one more row when it ends. One without an end in six hours was cut off.
 $session = { param($Test) "FROM ""wtf_benchmark"" WHERE time > `${__to}ms - 6h AND time <= `${__to}ms + 5s AND $HOSTF AND ""status"" $Test" }
@@ -786,7 +793,7 @@ if ($Preview) {      # made-up readings, and what follows from them (CanvasPrevi
 $missing = [ordered]@{}; foreach ($f in $fields) { $missing[$f.Field] = $f.Missing }
 $targets.Add((New-CanvasFrameTarget 'MISSING' $missing))
 $about = @("The parts of this PC with their values at the end of the selected time range. Click a part for its history in the full dashboard. Colours follow the full dashboard's limits; a dash means the reading gave no value in the last $window s."
-    'Pump and CPU fan are the ones at the motherboard''s CPU and pump headers. Memory chips are in the sensors'' order, not their place on the card. "Board" voltages are measured by the motherboard, not by the power supply. The connector''s power is what the WireView measures; the card''s board power also has what it takes through its slot.') -join "`n`n"
+    if (-not $KERNEL) { 'Pump and CPU fan are the ones at the motherboard''s CPU and pump headers. Memory chips are in the sensors'' order, not their place on the card. "Board" voltages are measured by the motherboard, not by the power supply. The connector''s power is what the WireView measures; the card''s board power also has what it takes through its slot.' }) -join "`n`n"
 $canvas = New-CanvasPanel -Id 1 -Targets $targets.ToArray() -Transformations $transform.ToArray() -Description $about
 if (-not $Preview) {
     $canvas.fieldConfig.overrides += @(foreach ($ref in $answers.Keys) {
@@ -835,8 +842,9 @@ $variables[0].hide = 2
 $full = [ordered]@{ title = 'Full dashboard'; type = 'link'; url = "/d/$MainUid"; icon = 'dashboard'; keepTime = $true; includeVars = $false; asDropdown = $false; targetBlank = $false; tags = @(); tooltip = 'Every reading and its history' }
 $phoneLink = [ordered]@{ title = 'Phone view'; type = 'link'; url = "/d/$OtherUid"; icon = 'external link'; keepTime = $true; includeVars = $false; asDropdown = $false; targetBlank = $false; tags = @(); tooltip = 'The same values in one column, for a small screen' }
 $top = @(if (-not $Phone) { if (-not $NoFullDashboard) { $full }; if ($OtherUid) { $phoneLink } })      # the phone overview has buttons at its end
+$marks = if (-not $Preview) { Get-DashboardAnnotation -TimeFilter $RANGE -Kernel:$KERNEL } elseif ($KERNEL) { , @() }      # no empty entry in the list
 $dash = New-DashboardModel -Title "${Title}: $HostName" -Uid $Uid -Panels $panels -Variables $variables -From 'now-1h' -Links $top -Tags @('wintelefluxana', $(if ($Phone) { 'phone' } else { 'canvas' })) `
-    -Annotations $(if ($Preview) { @() } else { @(Get-DashboardAnnotation -TimeFilter $RANGE) }) -Description "$(if ($Preview) { "$banner " })$(if ($Phone) { 'This PC at a glance, in one column for a phone.' } else { 'A schematic of this PC with live values, next to the full dashboard.' }) Generated by wintelefluxana."
+    -Annotations $marks -Description "$(if ($Preview) { "$banner " })$(if ($Phone) { 'This PC at a glance, in one column for a phone.' } else { 'A schematic of this PC with live values, next to the full dashboard.' }) Generated by wintelefluxana."
 if (-not $Preview) { $dash.tags += Get-PcDashboardTag }      # listed in the full dashboard's "All PCs" menu: the way back
 else { $dash.refresh = ''; $dash.time = [ordered]@{ from = '2025-12-31T23:30:00.000Z'; to = '2026-01-01T00:30:00.000Z' } }
 if ($Phone) { foreach ($a in $dash.annotations.list | Where-Object { $_ }) { $a['hide'] = $true } }      # the markers stay, their switches would fill a phone's first screen

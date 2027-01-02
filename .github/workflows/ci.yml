@@ -45,6 +45,8 @@ jobs:
       msi-key: ${{ steps.plan.outputs.msi }}
       localstack: ${{ steps.diff.outputs.code == 'true' && (steps.plan.outputs.full == 'true' || steps.localstack.outputs.cache-hit != 'true') }}
       localstack-key: ${{ steps.plan.outputs.localstack }}
+      linux: ${{ steps.diff.outputs.code == 'true' && (steps.plan.outputs.full == 'true' || steps.linux.outputs.cache-hit != 'true') }}
+      linux-key: ${{ steps.plan.outputs.linux }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,10 +97,13 @@ jobs:
       - id: localstack
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: .ci-passed, key: 'passed-localstack-${{ steps.plan.outputs.localstack }}', lookup-only: true, enableCrossOsArchive: true }
+      - id: linux
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: .ci-passed, key: 'passed-linux-${{ steps.plan.outputs.linux }}', lookup-only: true, enableCrossOsArchive: true }
       - name: What runs
         env:
           FULL: ${{ steps.plan.outputs.full }}
-          PASSED: dashboards=${{ steps.dashboards.outputs.cache-hit }} dotnet=${{ steps.dotnet.outputs.cache-hit }} integration=${{ steps.integration.outputs.cache-hit }} lifecycle=${{ steps.lifecycle.outputs.cache-hit }} msi=${{ steps.msi.outputs.cache-hit }} localstack=${{ steps.localstack.outputs.cache-hit }}
+          PASSED: dashboards=${{ steps.dashboards.outputs.cache-hit }} dotnet=${{ steps.dotnet.outputs.cache-hit }} integration=${{ steps.integration.outputs.cache-hit }} lifecycle=${{ steps.lifecycle.outputs.cache-hit }} msi=${{ steps.msi.outputs.cache-hit }} localstack=${{ steps.localstack.outputs.cache-hit }} linux=${{ steps.linux.outputs.cache-hit }}
         run: |
           echo "Everything runs: $FULL. Passed before with the same files: $PASSED"
 
@@ -643,6 +648,219 @@ jobs:
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: success() && needs.changes.outputs.localstack == 'true'
         with: { path: .ci-passed, key: 'passed-localstack-${{ needs.changes.outputs.localstack-key }}', enableCrossOsArchive: true }
+
+  # The Linux edition (linux/, docs/development.md), only on ubuntu and only when one of its files or of the dashboard generator's has
+  # changed (the group "linux" in tools/CiGroups.psm1). A few at a time, so that the Windows jobs need not wait for a free machine.
+  linux-parts:
+    name: Linux edition part (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.linux == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - { name: Python 3.11, python: '3.11', generator: '' }      # the oldest it is for
+          - { name: newest Python, python: '3.x', generator: '' }
+          - { name: desktop, python: '', generator: '' }      # tray, its service and the setup window, with the system's Python, GTK and D-Bus
+          - { name: dashboard generator, python: '3.x', generator: dashboards }
+          - { name: canvas generator, python: '3.x', generator: canvas }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: matrix.python != ''
+        with:
+          python-version: ${{ matrix.python }}
+          check-latest: true
+      - name: Install ShellCheck (pinned version and SHA-256)
+        if: matrix.generator == '' && matrix.python != ''
+        env:
+          SC_VERSION: 0.12.0
+          SC_SHA256: 11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/sc.tgz" "https://github.com/koalaman/shellcheck/releases/download/v${SC_VERSION}/shellcheck-v${SC_VERSION}.linux.x86_64.tar.gz"
+          echo "${SC_SHA256}  $RUNNER_TEMP/sc.tgz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/sc" && tar -xzf "$RUNNER_TEMP/sc.tgz" -C "$RUNNER_TEMP/sc" --strip-components=1
+          echo "$RUNNER_TEMP/sc" >> "$GITHUB_PATH"
+      # The tests of the part that runs as root run it unchanged, as root of a user namespace of their own.
+      - name: Allow user namespaces
+        if: matrix.generator == '' && matrix.python != ''
+        run: if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi
+      - name: Unit tests and ShellCheck
+        if: matrix.generator == '' && matrix.python != ''
+        run: |
+          set -euo pipefail
+          # These tests put an empty folder in the place of /opt, where setup-python keeps Python.
+          cp -a "$pythonLocation" "$RUNNER_TEMP/python"
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/python/lib" PATH="$RUNNER_TEMP/python/bin:$PATH"
+          python -c 'import sys; print(sys.version, sys.prefix); assert not sys.prefix.startswith("/opt/")'
+          # A skipped test is one that nobody would miss. Only those that need PyGObject may be: the part "desktop" runs them.
+          python -B linux/tests/run.py --may-skip 'PyGObject (python3-gi)'
+      - name: Tests of the tray, its service, the side menu and the setup window
+        if: matrix.name == 'desktop'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends python3-gi gir1.2-gtk-3.0 dbus-daemon dbus-bin xvfb
+          # The side menu is tested in the Chrome that is on this machine, and with React from npm: the versions and hashes are in the file.
+          export LTFA_TEST_BROWSER=/opt/google/chrome/chrome LTFA_TEST_REACT="$RUNNER_TEMP/react"
+          "$LTFA_TEST_BROWSER" --version || { echo "::error::No Chrome at $LTFA_TEST_BROWSER. Where is it now on this runner image?"; exit 1; }
+          mkdir "$LTFA_TEST_REACT"
+          jq -r '.files | to_entries[] | "\(.key) \(.value)"' linux/tests/fixtures/sidemenu-react.json | while read -r file hash; do
+            curl -fsSL --retry 3 -o "$LTFA_TEST_REACT/$file" "https://registry.npmjs.org/${file%-*}/-/$file"
+            [ "sha512-$(openssl dgst -sha512 -binary "$LTFA_TEST_REACT/$file" | base64 -w0)" = "$hash" ] || { echo "::error::$file is not the pinned one"; exit 1; }
+          done
+          /usr/bin/python3 -B linux/tests/run.py --may-skip '' test_control test_tray test_updates test_setup_window test_sidemenu
+      - name: Install Pester (pinned)
+        if: matrix.generator != ''
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Save-Module Pester -RequiredVersion 5.7.1 -Path (Join-Path $env:RUNNER_TEMP 'psmodules') -Force
+      - name: Tests of the dashboard generator, with the PowerShell that setup installs
+        if: matrix.generator != ''
+        env:
+          PART: ${{ matrix.generator }}
+          POWERSHELL_TELEMETRY_OPTOUT: '1'
+        run: |
+          set -euo pipefail
+          folder=$(cd linux && python -B -c 'import sys; from pathlib import Path; from ltfa import downloads; print(downloads.fetch("powershell", Path(sys.argv[1])))' "$RUNNER_TEMP/tools")
+          "$folder/pwsh" -NoProfile -File tests/Invoke-LinuxTests.ps1 -Part "$PART" -PesterPath "$RUNNER_TEMP/psmodules/Pester/5.7.1/Pester.psd1"
+
+  linux-package:
+    name: Linux edition package (built twice)
+    needs: changes
+    if: needs.changes.outputs.linux == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.x
+          check-latest: true
+      # The second time from a checkout as Windows makes it, with another Python, time zone and umask.
+      - name: Build it twice and compare
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -B tools/build_linux.py --out "$RUNNER_TEMP/package"
+          git -c core.autocrlf=true worktree add --quiet --detach "$RUNNER_TEMP/windows checkout"
+          grep -q $'\r' "$RUNNER_TEMP/windows checkout/src/scripts/Dashboards.psm1"
+          (umask 077; TZ=Asia/Tokyo python -B "$RUNNER_TEMP/windows checkout/tools/build_linux.py" --out "$RUNNER_TEMP/again")
+          diff -r "$RUNNER_TEMP/package" "$RUNNER_TEMP/again"
+          cd "$RUNNER_TEMP/package" && sha256sum --check --strict wintelefluxana-linux-x64.tar.gz.sha256
+          tar -tvzf wintelefluxana-linux-x64.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-package
+          path: ${{ runner.temp }}/package
+          if-no-files-found: error
+
+  # The package installed, run again, upgraded, broken and removed, with the real servers and real services of made-up users. Stand-ins
+  # are only the sensors and the step as root, which the unit tests cover.
+  linux-installs:
+    name: Linux edition install (${{ matrix.name }})
+    needs: [changes, linux-package]
+    if: needs.changes.outputs.linux == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - { name: servers on the PC, script: live_setup.py, part: local }
+          - { name: existing servers, script: live_setup.py, part: existing }
+          - { name: InfluxDB 2 and 3, script: live_setup.py, part: versions }
+          - { name: failing steps, script: live_setup.py, part: failures }
+          - { name: interrupted, script: live_setup.py, part: cut }
+          - { name: another drive, script: live_setup.py, part: drive }
+          - { name: going back, script: live_setup.py, part: back }
+          - { name: moving to other servers, script: live_setup.py, part: moves }
+          - { name: InfluxDB and Grafana, script: live_localstack.py, part: --quick --upgrade }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-package
+          path: ${{ runner.temp }}/package
+      # Beside the extracted package the link "src" leads to its generator, where the tests look for the repository's.
+      - name: Extract the package, with the tests in it
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/package" && sha256sum --check --strict wintelefluxana-linux-x64.tar.gz.sha256)
+          mkdir -p "$RUNNER_TEMP/extracted/LTFA package"
+          cd "$RUNNER_TEMP/extracted"
+          tar -xzf "$RUNNER_TEMP/package/wintelefluxana-linux-x64.tar.gz" -C "LTFA package"
+          ln -s "LTFA package/src" src
+          cp -R "$GITHUB_WORKSPACE/linux/tests" "LTFA package/tests"
+      # Not in a full run, which a release can rest on: code of a pull request could have written it.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.changes.outputs.full == 'false'
+        with:
+          path: ${{ runner.temp }}/programs
+          key: linux-programs-${{ hashFiles('linux/dependencies.json') }}
+      - name: Download the pinned programs (verified like setup does)
+        run: |
+          cd linux && python3 -B -c '
+          import sys; from pathlib import Path; from ltfa import downloads
+          for name in downloads.pins(): print(downloads.fetch(name, Path(sys.argv[1])), flush=True)' "$RUNNER_TEMP/programs"
+      - name: Start a user service manager
+        run: |
+          set -euo pipefail
+          # What SteamOS has for the control service and the tray.
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends python3-gi dbus-user-session
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi
+          sudo loginctl enable-linger "$USER"
+          sudo systemctl start "user@$(id -u).service"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      - name: Run
+        env:
+          SCRIPT: ${{ matrix.script }}
+          PART: ${{ matrix.part }}
+        run: |
+          set -euo pipefail
+          programs=$RUNNER_TEMP/programs
+          if [ "$SCRIPT" = live_localstack.py ]; then      # only these two are its own, and it adds older ones, which the cache must not get
+            programs=$RUNNER_TEMP/servers; mkdir "$programs"
+            cp -al "$RUNNER_TEMP"/programs/influxdb-* "$RUNNER_TEMP"/programs/grafana-* "$programs/"
+          fi
+          read -ra part <<< "$PART"
+          python3 -B "$RUNNER_TEMP/extracted/LTFA package/tests/$SCRIPT" --programs "$programs" "${part[@]}"
+
+  # The check branch protection requires: green only when every job above is.
+  linux:
+    name: Linux edition
+    needs: [changes, linux-parts, linux-package, linux-installs]
+    if: ${{ always() && needs.changes.outputs.code == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job of the Linux edition passed
+        env:
+          DUE: ${{ needs.changes.outputs.linux }}
+          RESULT: ${{ needs.linux-parts.result }} ${{ needs.linux-package.result }} ${{ needs.linux-installs.result }}
+        run: |
+          echo "Parts, package, installs: $RESULT"
+          if [ "$DUE" = false ] && [ "$RESULT" = 'skipped skipped skipped' ]; then echo "Passed before with the same files"; exit 0; fi
+          [ "$RESULT" = 'success success success' ]
+      - name: Remember that this passed
+        shell: bash
+        run: mkdir -p .ci-passed && echo passed > .ci-passed/linux
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: success() && needs.changes.outputs.linux == 'true'
+        with: { path: .ci-passed, key: 'passed-linux-${{ needs.changes.outputs.linux-key }}', enableCrossOsArchive: true }
 
   package:
     name: Release package (build + smoke test)

@@ -16,7 +16,7 @@ $script:QuotableRx = '^(README\.md|docs/[^/]+\.md|src/[^/]+\.ps1|src/scripts/[^/
 $script:DocRx = '^(README\.md|LICENSE|docs/[^/]+\.md)$'
 # Docs for people who work on this project: not pages of the website's Documentation section. Every other one is, with "site" in
 # the "docs" list of website/content.json.
-$script:NotOnSiteRx = '^docs/(.+-checklist|app-design|tray-design|development|overhead-protocol|remediation-2\.0|roadmap|roadmap-history|screenshots|security-scanning|website-content)\.md$'
+$script:NotOnSiteRx = '^docs/(.+-checklist|app-design|linux-spike|tray-design|development|overhead-protocol|remediation-2\.0|roadmap|roadmap-history|screenshots|security-scanning|website-content)\.md$'
 $script:ImageRx = '^docs/images/[a-z0-9][a-z0-9-]*\.png$'
 $script:MaxFileBytes = 5MB
 $script:linkProblems = @()

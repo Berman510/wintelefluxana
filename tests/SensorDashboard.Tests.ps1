@@ -42,8 +42,9 @@ BeforeAll {
         <# Every reading of a profile, the PresentMon kinds as the reading of a game unless they are turned off. #>
         $p = [IO.File]::ReadAllText($Path) | ConvertFrom-Json
         $p.Readings
+        $tags = if ($p.Source -ceq 'kernel') { @{ process = 'synthetic-game'; source = 'kernel' } } else { @{ process = 'synthetic-game.exe' } }
         foreach ($k in Get-ProfileGameReading $p) {
-            New-SensorReading $k.component 'other[presentmon_synthetic_game_exe]' $k.reading $k.unit @{ process = 'synthetic-game.exe' }
+            New-SensorReading $k.component 'other[presentmon_synthetic_game_exe]' $k.reading $k.unit $tags
         }
     }
     function Get-ProfilePc([string]$Path) {
@@ -184,6 +185,13 @@ Describe 'New-SensorDashboard: the example PC (LibreHardwareMonitor)' {
     BeforeAll { $script:Lhm = Get-Dashboard $LhmProfile }
     It 'has nothing wrong with its panels, layout and queries, and shows every reading' {
         @(Get-DashboardProblem $Lhm $LhmProfile) -join "`n" | Should -BeNullOrEmpty
+    }
+    It 'has nothing wrong for a Linux PC either (<Name>)' -ForEach @(@{ Name = 'all'; Without = '^$' }, @{ Name = 'no games'; Without = '^other$' }, @{ Name = 'no motherboard sensors'; Without = '^board$' }, @{ Name = 'no graphics card'; Without = '^gpu$' }) {
+        $p = [IO.File]::ReadAllText((Join-Path $Repo 'examples\sensor-profile-kernel.json')) | ConvertFrom-Json
+        $p.Readings = @($p.Readings | Where-Object { $_.component -notmatch $Without }); $p.ProcessReadings = @($p.ProcessReadings | Where-Object { $_.component -notmatch $Without })
+        $path = Join-Path $TestDrive "kernel-$($Name -replace ' ', '-').json"; [IO.File]::WriteAllText($path, (ConvertTo-Json $p -Depth 20))
+        @(Get-DashboardProblem (Get-Dashboard $path) $path) -join "`n" | Should -BeNullOrEmpty
+        @(Get-DashboardProblem (Get-Dashboard $path -CaseDisplay) $path -CaseDisplay) -join "`n" | Should -BeNullOrEmpty
     }
     It 'has the rows and panels of the 1.x dashboard this PC has readings for' {
         @($Lhm.panels | Where-Object type -eq 'row' | ForEach-Object { $_.title -replace ' - .*|: .*' }) | Should -Be @('Legend & help', 'Overview', 'Collector & pipeline health', 'Gaming', 'GPU',
