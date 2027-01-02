@@ -1441,6 +1441,15 @@ Describe 'Dashboard links to a remote Grafana' {
         $w = New-FakeWeb @{ 'https://nas.lan/grafana/api/health' = $script:Health }
         Resolve-GrafanaRoot -Url 'https://nas.lan/grafana/d/abc/name' -Get $w.Get | Should -Be 'https://nas.lan/grafana'
     }
+    It 'keeps a host that is called like one of Grafana''s pages: <Url>' -ForEach @(
+        @{ Url = 'http://login'; Root = 'http://login' }, @{ Url = 'http://login/login'; Root = 'http://login' }
+        @{ Url = 'https://dashboards/d/abc/name?orgId=1'; Root = 'https://dashboards' }, @{ Url = 'http://d/'; Root = 'http://d' }
+        @{ Url = 'http://d-solo/grafana/dashboards'; Root = 'http://d-solo/grafana' }, @{ Url = 'http://login:3000/d/abc'; Root = 'http://login:3000' }
+    ) {
+        $w = New-FakeWeb @{ "$Root/api/health" = $script:Health }
+        Resolve-GrafanaRoot -Url $Url -Get $w.Get | Should -Be $Root
+        $w.Seen[0] | Should -Be "$Root/api/health"
+    }
     It 'returns nothing when no Grafana answers, redirects loop, or the address has a password in it' {
         (Resolve-GrafanaRoot -Url 'http://grafana.lan:3000' -Get (New-FakeWeb @{}).Get) | Should -BeNullOrEmpty
         $w = New-FakeWeb @{ 'http://grafana.lan:3000/api/health' = @{ Status = 200; Location = $null; Body = '<html>a router page</html>' } }
