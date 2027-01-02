@@ -65,6 +65,7 @@ STATES: dict[str, dict] = {
     "benchmark runs": {"status": state(benchmarks=benchmarks({}), exports=True, actions={"benchmark": ""})},
     "benchmark stops": {"status": state(benchmarks=benchmarks({}), actions={"benchmark": "stopping"})},
     "benchmark cut short by a restart": {"status": state(benchmarks=benchmarks({"interrupted": True, "open_because": "restart"}))},
+    "benchmark cut short before its start": {"status": state(benchmarks=benchmarks({"interrupted": True, "open_because": "not begun"}))},
     "benchmark whose result needs InfluxDB": {"status": state(benchmarks=benchmarks({"interrupted": True, "open_because": "influxdb"}))},
     "two programs drew in the last one": {"status": state(benchmarks=benchmarks(last={"id": "1", "name": "Run", "programs": PROGRAMS}))},
     "exporting": {"status": state(exports=True, actions={"export": "checking it for names"})},
@@ -139,6 +140,8 @@ class Menu(unittest.TestCase):
         self.assertNotIn("Cancel benchmark (kept, marked aborted)", self.has("benchmark stops", "[Stopping the benchmark...]"))
         self.has("benchmark cut short by a restart", "Finish benchmark that was cut short: Run...", "Cancel benchmark (kept, marked aborted)")
         self.has("benchmark whose result needs InfluxDB", "Finish benchmark (its result needs InfluxDB): Run...", "Cancel benchmark (kept, marked aborted)")
+        shown = self.has("benchmark cut short before its start", "[Benchmark cut short before its start: Run]", "Cancel benchmark (nothing was recorded)")
+        self.assertFalse([text for text in shown if "Finish" in text or "aborted" in text or text == "Start benchmark..."])
         self.assertIn("Finish benchmark: Run...", menu(view(state(benchmarks=benchmarks({"interrupted": True})))), "no reason is known")
         self.has("two programs drew in the last one", "Start benchmark...", "Change the game of the last benchmark...")
         for doing, running, text in (("starting", None, "[Starting the benchmark...]"), ("working out", None, "[Working out the benchmark...]"),
@@ -310,6 +313,20 @@ class Files(unittest.TestCase):
         self.calls.clear()
         tray.install()
         self.assertIn(("try-restart", tray.UNIT), self.calls, "one that was closed stays closed")
+        tray.install(autostart=True)
+        self.assertEqual(self.calls[-1], ("start", tray.UNIT))
+
+    def test_without_the_icon_there_is_none_in_an_open_desktop(self):
+        """Neither at a first install nor when somebody does not want it any more: one that runs goes at once."""
+        self.panel = True
+        for times in (1, 2):
+            tray.install(autostart=False)
+            self.assertEqual(self.calls[-1], ("stop", tray.UNIT), times)
+            self.assertFalse([c for c in self.calls if c[0] in ("start", "try-restart")])
+        self.calls.clear()
+        tray.install()
+        self.assertEqual(self.calls[-1], ("try-restart", tray.UNIT), "an upgrade does not bring it back")
+        self.assertFalse(tray.files()[1].exists())
 
     def test_remove_leaves_nothing(self):
         tray.install()
@@ -636,6 +653,34 @@ class Live(unittest.TestCase):
         self.answer({}, {})
         self.assertEqual(self.click_for_window("Check for updates", 2)["heading"], "Version 999.3.0 is available")
         self.assertEqual(self.started()[-1], "https://github.com/Berman510/wintelefluxana/releases/tag/v999.3.0")
+
+    def test_an_answer_about_updates_while_the_last_one_is_open(self):
+        """The open window goes on showing the old answer. The new one comes as a notification, for the menu's entry and for a click on a notice."""
+        self.start()
+        (self.home / "keep-open").touch()
+        self.panel.shows("Check for updates")
+        self.panel.click("Check for updates")
+        self.assertEqual(self.window()["heading"], "Could not check for updates")
+        self.panel.click("Check for updates")
+        self.assertTrue(self.bus.turn(lambda: self.panel.notices))
+        self.assertEqual(self.panel.notices[0][4], "Could not check for updates Cannot reach GitHub.")
+        (self.home / "update").write_text("999.3.0")
+        self.panel.click("Check for updates")
+        self.assertTrue(self.bus.turn(lambda: len(self.panel.notices) == 2))
+        self.assertTrue(self.panel.notices[1][4].startswith("Version 999.3.0 is available Installed version:"))
+        self.assertEqual(len(self.windows()), 1)
+
+    def test_a_click_on_the_notice_while_an_older_answer_is_open(self):
+        self.start(SETTLED=0, EVERY=1)
+        (self.home / "update").write_text("999.3.0")
+        self.assertTrue(self.bus.turn(lambda: self.panel.notices))
+        (self.home / "keep-open").touch()
+        for number in (1, 2):                           # the first click opens the window, and the second one finds it open
+            self.panel.bus.emit_signal(None, "/org/freedesktop/Notifications", tray.NOTIFICATIONS, "ActionInvoked", GLib.Variant("(us)", (1, "default")))
+            self.assertTrue(self.bus.turn(lambda number=number: len(self.windows()) + len(self.panel.notices) == 1 + number), number)
+            self.panel.shows("Check for updates")
+        self.assertEqual(len(self.windows()), 1)
+        self.assertTrue(self.panel.notices[1][4].startswith("Version 999.3.0 is available Installed version:"))
 
     def test_an_update_is_said_once(self):
         self.start(SETTLED=0, EVERY=1)

@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from dataclasses import asdict, replace
@@ -24,6 +25,7 @@ from unittest import mock
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from ltfa import http as web
 from ltfa import paths, pcidentity, program, rootpart, setup, setup_window, tray
 from ltfa import settings as store
 from ltfa.collector import Missing
@@ -57,11 +59,69 @@ def existing(**values: object) -> Answers:
 class FilledIn(unittest.TestCase):
     """Answers, without a screen."""
 
+    def setUp(self):
+        """A PC that never had LTFA, and not the one that the tests run on."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        home = mock.patch.dict(os.environ, {"HOME": folder.name, "USERPROFILE": folder.name, "XDG_CONFIG_HOME": "", "XDG_DATA_HOME": "", "XDG_STATE_HOME": ""})
+        home.start()
+        self.addCleanup(home.stop)
+
     def test_a_first_install_begins_with_servers_on_this_pc(self):
         a = Answers()
         self.assertEqual(a.pages(), [Page.SERVERS, Page.LOCAL, Page.SERVICES, Page.NAME, Page.OPTIONS, Page.SUMMARY])
         self.assertIsNone(a.first_problem())
-        self.assertEqual(a.choices(), setup.Choices(mode=LOCAL, lan=False, days=30, dashboards=("Canvas", "Full"), system_services=True, tray=True))
+        self.assertEqual(a.choices(), setup.Choices(mode=LOCAL, lan=False, dashboards=("Canvas", "Full"), system_services=True, tray=True))
+        self.assertEqual((a.get("days"), a.deletes()), ("30", ""))
+
+    def test_how_long_history_is_kept_goes_to_setup_only_when_somebody_changed_it(self):
+        """What was recorded here is deleted only by a number that somebody typed, and then the window says so."""
+        paths.influxdb_data_dir().mkdir(parents=True)               # what an LTFA recorded that was uninstalled, or had servers of its own before
+        unknown = replace(HERE, settings=replace(HERE.settings, days=None))
+        for what, made, shown, words in (("a first install", lambda: first(), "", "as it is now"), ("from existing servers", lambda: Answers.of(REMOTE), "", "as it is now"),
+                                         ("settings", lambda: Answers.of(HERE), "90", "90 days"), ("settings, not known", lambda: Answers.of(unknown), "", "as it is now"),
+                                         ("settings, all of it", lambda: Answers.of(replace(HERE, settings=replace(HERE.settings, days=0))), "0", "forever")):
+            with self.subTest(what):
+                a = made()
+                a.put("mode", LOCAL)
+                self.assertEqual((a.get("days"), a.choices().days, a.deletes(), a.problem(Page.LOCAL)), (shown, None, "", None))
+                self.assertIn(words, dict(row[:2] for row in a.summary())["Keep data"])
+                a.put("days", "x")
+                self.assertEqual((a.problem(Page.LOCAL)[0], a.deletes()), ("days", ""))
+                a.put("days", " 7 ")
+                self.assertEqual(a.choices().days, 7)
+                self.assertRegex(a.deletes(), "older than 7 days is deleted .* for good")
+                a.put("days", "0")
+                self.assertEqual((a.choices().days, a.deletes()), (None if shown == "0" else 0, ""))
+                a.put("days", shown)
+                self.assertIsNone(a.choices().days)
+        self.assertEqual(first().choices().days, None)
+        longer = Answers.of(HERE)
+        longer.put("days", "91")
+        self.assertEqual((longer.choices().days, longer.deletes()), (91, ""))
+
+    def test_a_first_install_over_kept_data_goes_on_with_the_name_it_had(self):
+        store.save_pc(Pc("00000000-0000-4000-8000-000000000001", "deck-oled"))
+        for a in (first(), existing()):
+            self.assertEqual((dict(row[:2] for row in a.summary())["This PC's name"], a.choices().pc_name), ("deck-oled", ""))
+        self.assertEqual(Answers.of(HERE).name_now(), "deck-oled")
+
+    def test_another_pc_is_asked_for_only_where_that_is_offered(self):
+        """A new database knows no other PC."""
+        a = first(mode=EXISTING, naming=OTHER)
+        self.assertTrue(a.choices().another_pc)
+        a.put("mode", LOCAL)
+        self.assertEqual((a.naming, a.choices().another_pc), (KEEP, False))
+        a = Answers.of(REMOTE)                                      # from servers to new ones on this PC
+        a.put("naming", OTHER)
+        a.put("mode", LOCAL)
+        self.assertEqual(a.naming, KEEP)
+        a = Answers.of(HERE)
+        a.put("naming", OTHER)
+        self.assertTrue(a.choices().another_pc)
+        a = first(mode=EXISTING, naming=OWN, name="deck")
+        a.put("mode", LOCAL)
+        self.assertEqual(a.choices().pc_name, "deck")
 
     def test_each_answer_reaches_setup(self):
         a = first(lan=True, days="0", services=False, tray=False, naming=OWN, name=" deck-oled ", dashboards={"Phone", "AllPCs"})
@@ -138,7 +198,10 @@ class FilledIn(unittest.TestCase):
         self.assertIsNone(a.problem(Page.GRAFANA))
 
     def test_what_was_not_changed_stays_as_it_is(self):
-        self.assertEqual(Answers.of(HERE).choices(), setup.Choices(mode=LOCAL, lan=False, days=90, dashboards=("Canvas", "Full"), system_services=True))
+        self.assertEqual(Answers.of(HERE).choices(), setup.Choices(mode=LOCAL, lan=False, dashboards=("Canvas", "Full"), system_services=True))
+        every = Answers.of(replace(HERE, settings=replace(HERE.settings, dashboards=("Canvas", "Full", "AllPCs"))))        # as ltfa setup allows
+        self.assertEqual(every.choices().dashboards, ("Canvas", "Full", "AllPCs"))
+        self.assertIn("All PCs", str(every.summary()))
         unknown = Answers.of(replace(HERE, settings=replace(HERE.settings, days=None)))
         self.assertIsNone(unknown.choices().days)
         unknown.put("days", "31")
@@ -176,6 +239,14 @@ class FilledIn(unittest.TestCase):
                 ("Another PC stores its data as deck. Give --continue-pc deck if it is this PC, or --pc-name with another.", "Another PC stores its data as deck."),
                 ("Give its package: ltfa setup --package FILE, with its .sha256 beside it.",) * 2, ("The disk is full.",) * 2, ("Give --x only",) * 2):
             self.assertEqual(for_people(said), want)
+
+    def test_why_no_other_pc_can_be_continued(self):
+        here = pcidentity.Here("steamdeck", pcidentity.new_id())
+        for database, want in ((pcidentity.Database(True), "The database knows no other PC"), (pcidentity.Database(), "needs a look at the database, and no sign-in here can")):
+            with self.assertRaises(pcidentity.IdentityError) as caught:
+                pcidentity.answer(here, database, pick=True, ask=lambda q: None)
+            self.assertIn(want, for_people(str(caught.exception)))
+            self.assertNotIn("--", for_people(str(caught.exception)))
 
     def test_choices_survive_the_way_to_the_other_process(self):
         for choices in (setup.Choices(), existing().choices(), setup.Choices(data_folder=Path("x"), package=Path("y"))):
@@ -332,12 +403,15 @@ class Screen:
         elif not display and not shutil.which("Xvfb"):
             cls.why = "needs Xvfb (xvfb)"
         else:
-            if not display:
+            for _ in range(0 if display else 10):           # two that start at the same time can choose the same number, and one of them ends
+                cls.stop()
                 out, into = os.pipe()
                 cls.process = subprocess.Popen(["Xvfb", "-displayfd", str(into), "-screen", "0", "1280x800x24"], pass_fds=[into], stderr=subprocess.DEVNULL)
                 os.close(into)
                 display = ":" + os.read(out, 20).decode().strip() if select.select([out], [], [], 20)[0] else ""
                 os.close(out)
+                if len(display) > 1:
+                    break
             os.environ.update(DISPLAY=display, GDK_BACKEND="x11", NO_AT_BRIDGE="1")
             os.environ.pop("WAYLAND_DISPLAY", None)
             cls.why = setup_window._load_gtk() if len(display) > 1 else "Xvfb did not start"
@@ -355,10 +429,12 @@ def tearDownModule() -> None:
 
 
 class Desk(contextlib.AbstractContextManager):
-    """A made-up PC, and the window on it. was: the LTFA that is there."""
+    """A made-up PC, and the window on it. was: the LTFA that is there. kept: the name of one that was uninstalled, whose data stayed.
+    size: None for the window's own."""
 
-    def __init__(self, was: Install | None = None, *, password: bool | None = True, root: str | None = None, status: dict | None = None):
-        self.was, self.folder = was, tempfile.TemporaryDirectory()
+    def __init__(self, was: Install | None = None, *, password: bool | None = True, root: str | None = None, status: dict | None = None, kept: str = "",
+                 size: tuple[int, int] | None = (1280, 800)):
+        self.was, self.kept, self.size, self.folder = was, kept, size, tempfile.TemporaryDirectory()
         home = {"HOME": self.folder.name, "XDG_CONFIG_HOME": "", "XDG_DATA_HOME": "", "XDG_STATE_HOME": "", "XDG_CURRENT_DESKTOP": "KDE"}
         self.orders: list[dict] = []
         self.status = status or {"state": "working", "problems": []}
@@ -387,12 +463,15 @@ class Desk(contextlib.AbstractContextManager):
             store.save_pc(Pc("00000000-0000-4000-8000-000000000001", self.was.name))
             if self.was.tray:
                 store.write_file(next(f for f in tray.files() if f.parent == paths.autostart_dir()), "")
-            if self.was.settings.mode == LOCAL:
-                paths.influxdb_data_dir().mkdir(parents=True)
+        if self.kept:
+            store.save_pc(Pc("00000000-0000-4000-8000-000000000001", self.kept))
+        if self.kept or self.was and self.was.settings.mode == LOCAL:
+            paths.influxdb_data_dir().mkdir(parents=True)
         self.closed = []
         self.w = setup_window.Window(lambda: self.closed.append(1))
         self.w.window.move(0, 0)
-        self.w.window.resize(1280, 800)
+        if self.size:
+            self.w.window.resize(*self.size)
         self.wait()
         self.w.window.get_window().focus(0)
         self.wait()
@@ -501,7 +580,7 @@ def tour() -> list[tuple[str, dict, list]]:
         return lambda d: (d.w.run(task, {"do": do, "choices": {}}), d.hear(*messages))
     there = dict(mode=EXISTING, influx_url="http://192.0.2.10:8086", grafana_url="http://192.0.2.10:3000", major=1)
     own = there | dict(admin=False, influx_write__user="ltfa_writer", influx_read__user="ltfa_reader")
-    first_, remote, here = {}, {"was": REMOTE, "root": "2.2.0"}, {"was": HERE, "root": "2.2.0"}
+    first_, remote, here, kept = {}, {"was": REMOTE, "root": "2.2.0"}, {"was": HERE, "root": "2.2.0"}, {"kept": "deck-oled"}
     removing = [{"kind": "step", "name": n, "title": t, "state": s, "detail": "", "done": 0, "size": 0} for n, t, s in (
         ("tray", "Tray icon and control service", "done"), ("collector", "Collector", "done"), ("services", "System services (asks for your password)", "running"))]
     return [
@@ -539,10 +618,15 @@ def tour() -> list[tuple[str, dict, list]]:
         ("32-uninstall-sure", here, [call("uninstall"), lambda d: d.choose("data=True"), lambda d: d.press("Uninstall...")]),
         ("33-uninstall-at-work", here, [run("uninstall", *removing, do="uninstall")]),
         ("34-uninstalled", here, [run("uninstall", ends("done", notes=["What was recorded stays in /home/deck/.local/share/ltfa."]), do="uninstall")]),
+        ("35-on-this-pc-with-data", kept, [page(Page.LOCAL)]),
+        ("36-fewer-days", kept, [page(Page.LOCAL, days="7")]),
+        ("37-name-from-before", kept, [page(Page.NAME)]),
+        ("38-summary-fewer-days", kept, [page(Page.SUMMARY, days="7")]),
+        ("39-settings-fewer-days", here, [page(Page.SUMMARY, days="7")]),
     ]
 
 
-class OnScreen(unittest.TestCase):
+class Shown(unittest.TestCase):
     def setUp(self):
         if why := Screen.start():
             self.skipTest(why)
@@ -553,6 +637,8 @@ class OnScreen(unittest.TestCase):
         self.addCleanup(made.__exit__)
         return made
 
+
+class OnScreen(Shown):
     def test_a_first_install_from_its_beginning_to_its_end(self):
         d = self.desk()
         self.assertEqual(d.title(), "What do you want to do?")
@@ -561,7 +647,8 @@ class OnScreen(unittest.TestCase):
             self.assertEqual(d.title(), page.value)
         self.assertEqual(d.orders, [])
         d.press("Install")
-        self.assertEqual(setup_window.unpack(d.orders[0]["choices"]), Answers().choices())
+        self.assertEqual(setup_window.unpack(d.orders[0]["choices"]), setup.Choices(
+            mode=LOCAL, lan=False, dashboards=("Canvas", "Full"), system_services=True, tray=True))
         d.hear(*AT_WORK)
         self.assertIn("Grafana (61 of 214 MB)", d.text())
         d.hear(*PASSWORD)
@@ -612,6 +699,106 @@ class OnScreen(unittest.TestCase):
         d.press("Install")
         d.hear(DONE)
         self.assertNotIn(SECRET, str(vars(d.w)) + str(d.w.answers.typed))
+
+    def test_an_address_that_is_changed_during_the_look_up_is_asked_for_itself(self):
+        d = self.desk()
+        d.w.answers.put("mode", EXISTING)
+        for works in (True, False):
+            with self.subTest(works=works):
+                d.w.show(Page.INFLUX)
+                d.type(influx_url="http://192.0.2.10:8086")
+                asked, go_on = [], threading.Event()
+
+                def look(url, **_):
+                    asked.append(url)
+                    go_on.wait(10)
+                    if not works:
+                        raise web.ClientError("Cannot reach the old one.")
+                    return mock.Mock(major=1)
+                with mock.patch.object(setup_window, "Influx", look):
+                    d.press("Next >")
+                    d.type(influx_url="http://192.0.2.77:8086")
+                    go_on.set()
+                    d.wait(0.3)
+                    self.assertEqual((d.title(), d.w.answers.major, asked), ("InfluxDB server", 0, ["http://192.0.2.10:8086"]))
+                    self.assertNotIn("the old one", d.text())
+                    self.assertNotIn("Looking for", d.text())
+                    self.assertEqual(d.w.fields["influx_url"].get_text(), "http://192.0.2.77:8086")
+                    d.press("Next >")
+                    d.wait(0.3)
+                self.assertEqual(asked[1:], ["http://192.0.2.77:8086"])
+                self.assertEqual(d.title(), "Account for InfluxDB" if works else "InfluxDB server")
+
+    def test_an_address_that_cannot_be_read_leaves_the_page_as_it_is(self):
+        d = self.desk()
+        d.w.answers.put("mode", EXISTING)
+        d.w.show(Page.GRAFANA)
+        fields = list(d.w.fields)
+        for wrong in ("http://[fe80::1:3000", "http://[", "http://a:port"):
+            d.type(grafana_url=wrong)
+            d.press("Next >")
+            self.assertEqual((d.title(), list(d.w.fields)), ("Grafana dashboard", fields))
+            self.assertIn("Enter a full address such as http://192.168.1.10:3000.", d.text())
+        d.w.show(Page.INFLUX)
+        d.type(influx_url="http://[fe80::1:8086")
+        d.press("Next >")
+        self.assertIn("Enter a full address such as http://192.168.1.10:8086.", d.text())
+
+    def test_the_choice_that_is_shown_is_the_answer(self):
+        """Another PC was chosen, and then servers on this PC, where nobody can continue one."""
+        d = self.desk()
+        d.choose(f"mode={EXISTING}")
+        d.w.show(Page.NAME)
+        d.choose(f"naming={OTHER}")
+        d.w.show(Page.SERVERS)
+        d.choose(f"mode={LOCAL}")
+        d.w.show(Page.NAME)
+        self.assertNotIn(f"naming={OTHER}", d.w.fields)
+        self.assertTrue(d.w.fields[f"naming={d.w.answers.naming}"].get_active())
+        d.w.show(Page.SUMMARY)
+        self.assertNotIn("another PC", d.text())
+        d.press("Install")
+        self.assertFalse(d.orders[0]["choices"]["another_pc"])
+        d.hear(ends("failed", text="The database knows no other PC to continue with --continue-pc."))
+        self.assertNotIn("--", d.text())
+
+    def test_what_was_recorded_before_is_kept_unless_fewer_days_are_typed(self):
+        for what, pc, go in (("a first install", {"kept": "deck-oled"}, "Install"), ("from existing servers", {"was": REMOTE, "kept": "deck-oled"}, "Apply")):
+            with self.subTest(what):
+                d = self.desk(**pc)
+                d.w.show(Page.SERVERS)
+                d.choose(f"mode={LOCAL}")
+                d.press("Next >")
+                self.assertEqual((d.title(), d.w.fields["days"].get_text()), ("InfluxDB and Grafana on this PC", ""))
+                self.assertIn("is still on this PC", d.text())
+                while d.title() not in ("Summary", "Settings"):
+                    d.press("Next >")
+                self.assertIn("as it is now", d.text())
+                self.assertNotIn("for good", d.text())
+                d.press(go)
+                self.assertIsNone(d.orders[0]["choices"]["days"])
+                d.hear(ends("failed", text="x"))
+                self.assertIsNone(d.w.answers.days)
+                d.press("< Back")
+                d.w.show(Page.LOCAL)
+                d.type(days="7")
+                self.assertIn("older than 7 days is deleted from this PC for good", d.text())          # while it is typed
+                d.type(days="0")
+                self.assertNotIn("for good", d.text())
+                d.type(days="7")
+                d.w.show(Page.SUMMARY)
+                self.assertRegex(d.text(), r"(?s)(Summary|Settings)\nWhat is older than 7 days is deleted from this PC for good.*Keep data")
+                d.press(go)
+                self.assertEqual(d.orders[1]["choices"]["days"], 7)
+
+    def test_the_name_from_before_is_shown(self):
+        d = self.desk(kept="deck-oled")
+        d.w.show(Page.NAME)
+        self.assertIn("Keep the name deck-oled", d.text())
+        self.assertNotIn("steamdeck", d.text())
+        d.w.show(Page.SUMMARY)
+        self.assertIn("deck-oled", d.text())
+        self.assertNotIn("steamdeck", d.text())
 
     def test_passwords_cannot_be_read_on_the_screen(self):
         d = self.desk(REMOTE)
@@ -831,13 +1018,74 @@ class OnScreen(unittest.TestCase):
                 self.assertGreater(*seen[1])
 
 
+class AtItsOwnSize(Shown):
+    """As the window opens, without a resize: 980x680, on a screen of 1280x800."""
+
+    def test_no_page_and_no_question_makes_the_window_larger(self):
+        """Or the buttons, and the question in their place, would be below the edge of the screen. It would also stay that large."""
+        Gtk = setup_window.Gtk
+
+        def look(d: Desk, name: str) -> None:
+            d.wait(0.1)
+            (width, height), least = d.w.window.get_size(), d.w.window.get_preferred_size()[0]
+            self.assertEqual((width, height), (980, 680), name)
+            self.assertLessEqual((least.width, least.height), (980, 600), name)
+            foot = [d.w.foot, d.w.status, *d.widgets(Gtk.Button, d.w.foot)]
+            for one in foot:
+                (x, y), box = one.translate_coordinates(d.w.window, 0, 0), one.get_allocation()
+                self.assertTrue(x >= 0 and y >= 0 and x + box.width <= width and y + box.height <= height, (name, x, y, box.width, box.height))
+        for name, pc, steps in tour():
+            with self.subTest(name), Desk(**pc, size=None) as d:
+                look(d, "its beginning")
+                for go in steps:
+                    go(d)
+                    look(d, name)
+                if d.w.job and not d.w.confirming and d.w.task != "uninstall":          # every page of a setup at work can be closed
+                    d.w.close()
+                    self.assertIn("Stop it?", d.text())
+                    look(d, name + ", stop?")
+                    d.press("Stop setup")
+                    look(d, name + ", stopping")
+                elif d.w.confirming:
+                    d.key("Escape")
+                    look(d, name + ", no")
+
+    def test_ctrl_c_and_the_end_of_the_session_end_the_window(self):
+        """ltfa settings in a terminal, with the handlers of the command around it, and the window alone."""
+        linux = str(Path(__file__).resolve().parent.parent)
+        script = f"""
+import sys
+sys.path.insert(0, {linux!r})
+from ltfa import cli, setup_window
+class Window(setup_window.Window):
+    def __init__(self, closed):
+        super().__init__(closed)
+        setup_window.GLib.idle_add(lambda: print("open", flush=True))
+setup_window.Window = Window
+sys.exit(cli.main(["settings"]) if sys.argv[1] == "command" else setup_window.main())
+"""
+        for number, how in ((signal.SIGINT, "command"), (signal.SIGTERM, "command"), (signal.SIGHUP, "command"), (signal.SIGINT, "window")):
+            with self.subTest(number, how=how), tempfile.TemporaryDirectory() as home:
+                env = os.environ | {"HOME": home, "XDG_CONFIG_HOME": "", "XDG_DATA_HOME": "", "XDG_STATE_HOME": "", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nowhere"}
+                with subprocess.Popen([sys.executable, "-IBc", script, how], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env) as window:
+                    try:
+                        self.assertEqual(window.stdout.readline(), "open\n")
+                        window.send_signal(number)
+                        _, said = window.communicate(timeout=20)
+                    finally:
+                        window.kill()
+                self.assertNotIn("Traceback", said)
+                self.assertEqual(window.returncode, 0)
+
+
 class Opening(unittest.TestCase):
     @unittest.skipUnless(LINUX, "needs Linux")
     def test_without_gtk_or_a_screen_it_says_what_to_do(self):
         linux = str(Path(__file__).resolve().parent.parent)
         for code, want in (("sys.modules['gi'] = None", "needs GTK 3"), ("pass", "GTK 3 |There is no screen")):
             script = f"import sys; sys.path.insert(0, {linux!r}); {code}; from ltfa import setup_window; sys.exit(setup_window.main())"
-            env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+            # Without the names GTK still tries the desktop's usual Wayland socket, and would open a window there.
+            env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")} | {"GDK_BACKEND": "x11"}
             done = subprocess.run([sys.executable, "-IBc", script], capture_output=True, text=True, env=env, timeout=30, check=False)
             self.assertEqual(done.returncode, setup_window.NO_WINDOW)
             self.assertRegex(done.stderr, want)

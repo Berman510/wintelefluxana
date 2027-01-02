@@ -569,6 +569,30 @@ class Runs(Home):
                 go_on.set()
                 first.join()
 
+    def test_others_can_see_that_it_is_at_work(self):
+        """A benchmark, which setup would cut off, looks late whether one runs."""
+        self.assertFalse(setup.busy())
+        self.assertEqual(self.files(), {})
+        seen, real = [], setup._Run._check
+        with mock.patch.object(setup._Run, "_check", lambda run: seen.append(setup.busy()) or real(run)):
+            self.run_setup()
+        with mock.patch.object(setup._Run, "_scan", lambda run: seen.append(setup.busy())):
+            setup.rescan()
+        self.assertFalse(setup.busy())
+        with mock.patch.object(collector, "remove", lambda: seen.append(setup.busy()) or []):
+            setup.uninstall()
+        self.assertEqual(seen, [True] * 3)
+        self.assertFalse(setup.busy())
+
+    @unittest.skipIf(setup.fcntl is None, "needs the locks of Linux")
+    def test_looking_disturbs_neither_setup_nor_another_look(self):
+        self.run_setup()
+        with open(paths.data_dir() / ".setup.lock", "rb") as look:
+            setup.fcntl.flock(look, setup.fcntl.LOCK_SH)
+            self.assertFalse(setup.busy())
+            threading.Timer(0.1, lambda: setup.fcntl.flock(look, setup.fcntl.LOCK_UN)).start()
+            self.run_setup()
+
     def test_data_on_another_drive(self):
         drive = self.home / "drive"
         drive.mkdir()

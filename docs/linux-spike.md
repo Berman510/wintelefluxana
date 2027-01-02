@@ -1,6 +1,8 @@
 # Linux spike: SteamOS (2027-01-01)
 
-Status: working prototype in [`linux/`](../linux), not part of any package. It answers the first step of
+This is the record of the first trial. To install and use the Linux edition, read [LTFA on Linux](linux.md).
+
+Status then: working prototype in [`linux/`](../linux), not part of any package. It answers the first step of
 [Linux support](roadmap.md#linux-support) for one SteamOS desktop (Ryzen 7 9800X3D, Radeon RX 9070 XT, ASRock B850
 Steel Legend WiFi, kernel 7.3 from Valve). CachyOS, Bazzite, NVIDIA, Intel and the Steam Deck are not tested.
 

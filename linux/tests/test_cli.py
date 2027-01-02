@@ -193,6 +193,32 @@ sys.exit(cli.main(["setup"]))
             self.assertFalse(uninstall.call_args.args[0])
             self.assertIn("a note", out)
 
+    def test_fewer_days_of_what_is_recorded_are_asked_about(self):
+        """What is older is deleted for good. Nothing is asked where nothing can be lost."""
+        local = Settings(days=30)
+        for was, data, arguments, asked in (
+                (local, True, ("--days", "7"), True), (local, True, ("--days", "30"), False), (local, True, ("--days", "90"), False), (local, True, ("--days", "0"), False),
+                (Settings(days=0), True, ("--days", "90"), True), (Settings(), True, ("--days", "90"), True), (local, True, ("--days", "90", "--database", "games"), True),
+                (None, True, ("--days", "7", "--local"), True), (None, False, ("--days", "7", "--local"), False), (local, True, (), False),
+                (Settings(mode=EXISTING), True, ("--days", "7"), False), (Settings(mode=EXISTING), True, ("--days", "7", "--local"), True),
+                (local, True, ("--days", "7", "--influx-url", "http://db:8086"), False)):
+            there = self.folder / "data"
+            there.mkdir(exist_ok=True) if data else there.exists() and there.rmdir()
+            with self.subTest(was=was and (was.mode, was.days), data=data, arguments=arguments), mock.patch.object(cli.store, "load_settings", lambda: was), \
+                    mock.patch.object(setup, "installed", lambda: was is not None), mock.patch.object(cli.paths, "influxdb_data_dir", lambda: there), \
+                    mock.patch.object(cli.paths, "telegraf_env", lambda: self.folder / "none"):
+                self.run.reset_mock()
+                code, out, _ = self.ltfa("setup", *arguments, answers=[""])
+                self.assertEqual((code, self.run.called), (130, False) if asked else (0, True))
+                if asked:
+                    self.assertRegex(out, "older than .* days is deleted from this PC for good")
+                    self.assertEqual(self.ltfa("setup", *arguments, answers=["y"])[0], 0)
+                    self.assertEqual(self.chosen().days, int(arguments[1]))
+                self.assertEqual(self.ltfa("setup", "--yes", *arguments, answers=[])[0], 0)          # as it says
+        with contextlib.redirect_stdout(io.StringIO()) as said, self.assertRaises(SystemExit):
+            cli._parser().parse_args(["setup", "--help"])
+        self.assertIn("what is older is deleted", " ".join(said.getvalue().split()))
+
     def test_the_others(self):
         for name, where in (("pause", control), ("resume", setup)):
             with mock.patch.object(where, name) as action:

@@ -141,7 +141,10 @@ def _benchmark_items(items: dict[int, Item], s: dict, paused: bool | None, usabl
     name = _short(runs["name"], 40) if runs else ""
     # By what it does where that is known: after the clock was set back its start can be later than now although it runs.
     waits = bool(runs) and not runs["interrupted"] and runs["started"] > now and not (doing or "").startswith("measuring")
-    if runs and runs["interrupted"]:
+    empty = bool(runs) and runs["interrupted"] and runs.get("open_because") == "not begun"
+    if empty:                                   # there is nothing to finish: it can only be removed, which is what Cancel does
+        item = Item(f"Benchmark cut short before its start: {name}", False)
+    elif runs and runs["interrupted"]:
         item = Item({"restart": f"Finish benchmark that was cut short: {name}...", "influxdb": f"Finish benchmark (its result needs InfluxDB): {name}..."}.get(
             runs.get("open_because", ""), f"Finish benchmark: {name}..."), usable)
     elif doing == "stopping":
@@ -160,8 +163,8 @@ def _benchmark_items(items: dict[int, Item], s: dict, paused: bool | None, usabl
     else:
         item = Item("Start benchmark...", usable)
     items[Id.BENCHMARK] = Item(item.label, item.enabled, there)
-    items[Id.CANCEL] = Item("Cancel benchmark (nothing is recorded yet)" if waits else "Cancel benchmark (kept, marked aborted)", usable,
-                            bool(runs) and (item.enabled or waits and doing != "stopping"))
+    items[Id.CANCEL] = Item(f"Cancel benchmark ({'nothing is recorded yet' if waits else 'nothing was recorded' if empty else 'kept, marked aborted'})",
+                            usable, bool(runs) and (item.enabled or empty or waits and doing != "stopping"))
     last = b["last"]
     items[Id.CHANGE_GAME] = Item("Change the game of the last benchmark...", usable, not runs and doing is None and bool(last) and len(last["programs"]) > 1)
 
@@ -560,7 +563,7 @@ class Tray:
             self.tell("message", _message("That could not be opened", "", problem=error.message))
 
     def tell(self, key: str, shown: dict, then: Callable[[dict], object] = lambda values: None) -> None:
-        """A window for what nobody has asked for just now. While the last one of its key is still open, the text comes as a notification."""
+        """A window for what has come just now. While the last one of its key is still open, the text comes as a notification."""
         if f"window {key}" in self.sent:
             self._say(shown)
         else:
@@ -647,7 +650,7 @@ class Tray:
                 self._start(["xdg-open", updates.release_page(answer["latest"])])
             else:
                 self._ask_github(self._show_update)
-        self.window("update", update_window(answer), go_on)
+        self.tell("update", update_window(answer), go_on)
 
     def _say_update(self, answer: dict) -> None:
         """After a check of the tray's own, which says nothing when there is no update. Once for each version."""
@@ -964,8 +967,8 @@ Categories=System;
 def install(autostart: bool | None = None) -> None:
     """
     Write the tray's files, or those of a newer version, and restart one that runs. autostart: whether it starts with the desktop; None:
-    as it was, and a first install does. In a desktop that is open it appears at once. Call it after control.install(). Raises
-    collector.CollectorError. An install works without the tray, so a setup must not fail with it.
+    as it was, and a first install does. In a desktop that is open it appears at once, and goes at once when it is not wanted. Call it
+    after control.install(). Raises collector.CollectorError. An install works without the tray, so a setup must not fail with it.
     """
     from . import collector
     first = not (paths.user_units_dir() / UNIT).exists()
@@ -977,7 +980,7 @@ def install(autostart: bool | None = None) -> None:
         write_file(_autostart(), _desktop_entry("Shows an icon while the desktop is open"), 0o644)
     collector.systemctl("daemon-reload")
     collector.systemctl("reset-failed", UNIT, check=False)
-    collector.systemctl("start" if (autostart or first) and _has_panel() else "try-restart", UNIT)
+    collector.systemctl("stop" if autostart is False else "start" if (autostart or first) and _has_panel() else "try-restart", UNIT)
 
 
 def _has_panel() -> bool:

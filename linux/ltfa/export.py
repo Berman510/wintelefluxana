@@ -39,6 +39,7 @@ from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
+from itertools import accumulate
 from pathlib import Path
 from typing import Any, BinaryIO, TextIO
 from urllib.parse import quote, urlencode, urlsplit
@@ -319,11 +320,13 @@ def transform(lines: Iterable[str], out: TextIO, columns: dict[str, str], clean:
         series: set[tuple[str, ...]] = set()
 
         @lru_cache(maxsize=50_000)                  # the same few values come again and again
-        def written(rule: str, text: str) -> str:
+        def written(rule: str, text: str, game: str = "") -> str:
             if clean and rule == "session":
                 text = re.sub(r"^(\d{8}-\d{6})-.*", r"\1", text, flags=re.S)         # the rest is made of the benchmark's name
             if clean and rule == "adapter" and text.startswith("nic["):
                 return adapters.setdefault(text, f"nic[adapter {len(adapters) + 1}]")
+            if clean and rule == "adapter" and text.startswith("other[presentmon_") and REMOVED in clean(game):
+                return f"other[presentmon_{REMOVED}]"           # made of the program's name, without the letters that are not ASCII
             return _quoted(no_formula(clean(text) if clean else text))
         tags_of = lru_cache(maxsize=10_000)(_tags)
         where = [(name, rule, at.get(name)) for name, rule in columns.items()]
@@ -340,11 +343,13 @@ def transform(lines: Iterable[str], out: TextIO, columns: dict[str, str], clean:
                     found["full"] = True
                     break
                 tags = tags_of(row[at["tags"]]) if "tags" in at else {}
+                game = tags.get("process", "") if "process" not in at else row[at["process"]]
                 values = []
                 for name, rule, i in where:
                     text = tags.get(name, "") if i is None else row[i]
                     # A field can have been a text once, and is called a number all the same.
-                    values.append(_time(text) if rule == "time" else text if rule == "number" and VALUE.fullmatch(text) else written(rule, text))
+                    values.append(_time(text) if rule == "time" else text if rule == "number" and VALUE.fullmatch(text) else
+                                  written(rule, text, game if rule == "adapter" else ""))
                 series.add(tuple(v for v, yes in zip(values, is_tag) if yes))
                 found["first"] = min(found["first"] or values[0], values[0])
                 found["last"] = max(found["last"] or values[0], values[0])
@@ -531,13 +536,18 @@ def identify(settings: store.Settings, secrets: store.Secrets, pc: store.Pc) -> 
     return found
 
 
-# What a name is recognised by: its letters and digits. Case, accents, what is between them and how they are escaped make no difference.
-# These letters are no other ones with an accent, and people write some as two where they cannot type them.
-LIKE = str.maketrans({"æ": "ae", "œ": "oe", "ø": "o", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ı": "i"})
-AS_TWO = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ø": "oe", "å": "aa"})
+# What a name is recognised by: its letters and digits. Case, what is between them and how they are escaped make no difference, and a letter
+# that is not ASCII can be written in three ways: without its accent, as two letters, or left out, as in the ids of sensors. A name and a
+# text are brought into the same three forms (_forms), and where they share one, it is the name: whichever of the two was written how.
+# Where neither shows the letter any more, as in m_ller for a mueller, they are compared more loosely (_Loose).
+LIKE = str.maketrans({"æ": "ae", "œ": "oe", "ø": "o", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ı": "i"})       # no accents, for Unicode
+AS_TWO = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ø": "oe", "å": "aa", "đ": "dj"})
+TWO = re.compile("a[ae]+|oe+|ue+|dj+|ss|th")         # the same, and after another letter that is written so
+MISSING = re.compile("[acdegilnorstuyz\x80-\U0010ffff]{1,2}|dj|th")       # what can be left out: letters that are common with an accent
 ESCAPED = re.compile(r"(?:%[0-9a-f]{2})+|(?:\\u[0-9a-f]{4})+", re.IGNORECASE)
 GONE = "\0"                         # stands for REMOVED, letter by letter, while a text is searched: no name goes across it
 ASCII = str.maketrans({c: " " for c in map(chr, range(1, 128)) if not c.isalnum()})
+DROPPED, LEFT_OUT = 0, 2            # places in _forms()
 
 
 @lru_cache(maxsize=10_000)
@@ -548,46 +558,102 @@ def _letters(text: str) -> str:
     return "".join(c if c.isalnum() or c == GONE else " " for c in text)
 
 
-def _readings(text: str) -> Iterator[tuple[str, list[tuple[int, int]] | None]]:
-    """The letters of a text, each with the place in the text it is from (None: the same). Twice when something in it may be escaped: in
-    "100%declan" it is not, although "%de" looks like it."""
+def _forms(characters: Iterable[str]) -> tuple[list[str], list[str], list[str]]:
+    """The letters of each character in the three ways: without accents, as two letters, and with a gap for what is not ASCII."""
+    characters = list(characters)
+    dropped = [_letters(c) for c in characters]
+    return dropped, [_letters(c.casefold().translate(AS_TWO)) for c in characters], [found if c.isascii() else " " for c, found in zip(characters, dropped)]
+
+
+def _characters(text: str, runs: Iterable[re.Match] = ()) -> list[tuple[str, int, int]]:
+    """Each character, composed, and the place in the text it is from. runs: where something is escaped."""
+    meant = {}                                              # where such a run begins: its end and what it means
+    for run in runs:
+        with contextlib.suppress(ValueError):
+            meant[run.start()] = run.end(), (bytes.fromhex(run[0].replace("%", "")).decode() if run[0][0] == "%" else json.loads(f'"{run[0]}"'))
+    found, at = [], 0
+    while at < len(text):
+        end, part = meant.get(at, (at + 1, text[at]))
+        for c in part:
+            if unicodedata.combining(c) and found:          # an accent belongs to the letter before it
+                found[-1] = unicodedata.normalize("NFC", found[-1][0] + c), found[-1][1], end
+            else:
+                found.append((c, at, end))
+        at = end
+    return found
+
+
+def _readings(text: str) -> Iterator[tuple[int, str, list[tuple[int, int]] | None]]:
+    """The forms of a text, each with the place in the text that its letters are from (None: the same). Twice when something in it may be
+    escaped: in "100%declan" it is not, although "%de" looks like it."""
     if text.isascii():
-        yield text.lower().translate(ASCII), None
+        yield DROPPED, text.lower().translate(ASCII), None
     escaped = [*ESCAPED.finditer(text)]
     for runs in ([] if text.isascii() else [[]]) + ([escaped] if escaped else []):
-        meant = {}                                          # where such a run begins: its end and what it means
-        for run in runs:
-            with contextlib.suppress(ValueError):
-                meant[run.start()] = run.end(), (bytes.fromhex(run[0].replace("%", "")).decode() if run[0][0] == "%" else json.loads(f'"{run[0]}"'))
-        letters, places, at = [], [], 0
-        while at < len(text):
-            end, part = meant.get(at, (at + 1, text[at]))
-            found = _letters(part)
-            letters.append(found)
-            places += [(at, end)] * len(found)
-            if not found and places:                        # an accent belongs to the letter before it
-                places[-1] = places[-1][0], end
-            at = end
-        yield "".join(letters), places
+        characters, seen = _characters(text, runs), set()
+        for form, letters in enumerate(_forms(c for c, _, _ in characters)):
+            if (joined := "".join(letters)) not in seen:
+                seen.add(joined)
+                yield form, joined, [(begin, end) for (_, begin, end), found in zip(characters, letters) for _ in found]
 
 
 def _patterns(value: str, whole: bool = False) -> set[str]:
     """
     For a name, in a text as _readings() gives it. Its parts may have anything that is no letter between them, or nothing, and from 6
     letters on so may all its letters: a PC called annasdeck is found in "Annas Deck". whole, and a name of less than 4 letters: only on
-    its own, because it is a part of many words.
+    its own, because it is a part of many words. Letters without capitals count twice: of Chinese, Japanese and Korean two are a name, and
+    the next word follows without a space.
     A name of digits only counts on its own too, and with less than 4 of them not at all: every export is full of such numbers.
     """
-    value, found = unicodedata.normalize("NFC", value), set()
-    # As it is; with two letters for one; and with a gap for what is not ASCII, as in the ids of sensors and benchmarks.
-    for text in {value, value.casefold().translate(AS_TWO), re.sub(r"[^\x00-\x7f]", " ", value)}:
-        parts = _letters(text).split()
+    found = set()
+    for form, letters in enumerate(_forms(c for c, _, _ in _characters(value))):
+        parts = "".join(letters).split()
         name = "".join(parts)
-        if len(name) < (4 if name.isdecimal() else 3 if text.isascii() and not value.isascii() else 1):
+        if len(name) < (4 if name.isdecimal() else 3 if form == LEFT_OUT and not value.isascii() else 1):
             continue
         pattern = " *".join(parts if len(name) < 6 or name.isdecimal() else name)
-        found.add(rf"(?<!\w){pattern}(?!\w)" if whole or len(name) < 4 or name.isdecimal() else pattern)
+        weight = sum(2 if unicodedata.category(c) == "Lo" else 1 for c in unicodedata.normalize("NFC", name))
+        found.add(rf"(?<!\w){pattern}(?!\w)" if whole or weight < 4 or name.isdecimal() else pattern)
     return found
+
+
+def _one(text: str) -> str:
+    """One letter for each two that are written for one."""
+    return TWO.sub(lambda m: "ß" if m[0] == "ss" else m[0][0], text)
+
+
+class _Loose:
+    """
+    A name whose letters may be missing in a text, or be one there and two here. That is a guess, so it counts only on its own, and with
+    at least 3 letters and half of the name there. A gap is for one or two letters that can have an accent; at the ends of the name only
+    for one that is written as two, or an e: "max" is no "maxi". short: _one(), or str for a name in which the two letters are two.
+    """
+
+    def __init__(self, value: str, short: Callable[[str], str]):
+        parts = _letters(value).split() or [""]
+        self._short, self.name = short, "".join(map(short, parts))
+        # Where words of the text may follow each other without a letter missing: as in _patterns().
+        self._ends = set(range(len(self.name) + 1)) if len(self.name) >= 6 else {0, *accumulate(len(short(p)) for p in parts)}
+        first, last = TWO.match(parts[0]), re.search(f"(?:{TWO.pattern}|e)$", parts[-1])
+        self._starts = {0, len(short(first[0][:2])) if first else 0}
+        self._last = len(self.name) - (len(short(last[0])) if last else 0)
+
+    def find(self, letters: str) -> Iterator[tuple[int, int]]:
+        for run in re.finditer(f"[^{GONE}]+", letters):
+            words = [(run.start() + m.start(), run.start() + m.end(), self._short(m[0])) for m in re.finditer("[^ ]+", run[0])]
+            for i, (begin, _, _) in enumerate(words):
+                at, seen = set(), 0                         # how far the words until now can go in the name
+                for _, end, word in (words[j] for j in range(i, len(words))):       # no copy: a text can have many
+                    at = {p + len(word) for p in (self._after(at) if seen else self._starts) if self.name.startswith(word, p)}
+                    seen += len(word)
+                    if not at:
+                        break
+                    if max(at) >= self._last and 2 * seen >= len(self.name) and end - begin >= 3:
+                        yield begin, end
+
+    def _after(self, at: set[int]) -> set[int]:
+        """Where the next word can begin."""
+        return (at & self._ends) | {p + n for p in at for n in (1, 2) if MISSING.fullmatch(self.name[p:p + n])}
 
 
 def _address_forms(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> set[str]:
@@ -601,34 +667,45 @@ class Check:
     """Finds what belongs to this PC in a text, and takes it out. Both by the same rules: what is found can be taken out."""
 
     def __init__(self, identity: Identity, full: bool):
-        self._secrets = [(kind, form) for kind, value in identity.secrets
-                         for form in {value, quote(value, safe=""), json.dumps(value)[1:-1], value.replace('"', '""')}]
+        secrets = [(kind, form) for kind, value in identity.secrets
+                   for form in {value, quote(value, safe=""), json.dumps(value)[1:-1], value.replace('"', '""')}]
+        # One of digits only is no part of a longer number, and with less than 4 it cannot be told from others, as with names. short: it can
+        # be in LTFA's own numbers, times and checksums by chance.
+        self._secrets = [(kind, re.compile(rf"(?<!\d){form}(?!\d)" if form.isdecimal() else re.escape(form)), form.isdecimal() or len(form) < 8)
+                         for kind, form in secrets if len(form) > 3 or not form.isdecimal()]
         self._full, self._own = full, {a for a in identity.addresses if a.version == 4}
         found = {pattern: kind for values, whole in ((identity.names, False), (identity.whole, True)) for kind, value in values
                  for pattern in _patterns(value, whole)} | {" *".join(mac): "a MAC address" for mac in identity.macs}
         self._names = [(kind, re.compile(pattern)) for pattern, kind in found.items()]
         self._any = re.compile("|".join(found) or r"(?!)")
+        self._loose = [(kind, loose) for value, kind in {value: kind for kind, value in identity.names}.items()
+                       for loose in {loose.name: loose for loose in (_Loose(value, str), _Loose(value, _one))}.values()
+                       if not loose.name.isdecimal()]
         forms = {form for address in identity.addresses for form in _address_forms(address)}
         self._addresses = re.compile(rf"(?<![^\W_])(?:{'|'.join(map(re.escape, sorted(forms, key=len, reverse=True)))})(?![^\W_])" if forms else r"(?!)",
                                      re.IGNORECASE)
         # Those that a column of numbers can hold. Shorter ones are there by chance.
-        self._numbers = {text: kind for kind, text in [*self._secrets, *([] if full else [*identity.whole, *(("a MAC address", m) for m in identity.macs),
+        self._numbers = {text: kind for kind, text in [*secrets, *([] if full else [*identity.whole, *(("a MAC address", m) for m in identity.macs),
                                                                                       *(("a network address", f) for f in forms)])]
                          if text.isdecimal() and len(text) >= 8}
 
     def _called(self, text: str) -> Iterator[tuple[int, int, str]]:
         """Where a name is in a text, from, to and its kind."""
-        for letters, places in _readings(text.replace(REMOVED, GONE * len(REMOVED))):
+        for form, letters, places in _readings(text.replace(REMOVED, GONE * len(REMOVED))):
+            found = []
             if self._any.search(letters):
-                for kind, pattern in self._names:
-                    for match in pattern.finditer(letters):
-                        yield (*(match.span() if places is None else (places[match.start()][0], places[match.end() - 1][1])), kind)
+                # A gap is there for a letter: without one in it, "mon" is no name in "Pokémon".
+                found = [(*match.span(), kind) for kind, pattern in self._names for match in pattern.finditer(letters) if form != LEFT_OUT or " " in match[0]]
+            if form == DROPPED:
+                found += [(*span, kind) for kind, loose in self._loose for span in loose.find(letters)]
+            for begin, end, kind in found:
+                yield (begin, end, kind) if places is None else (places[begin][0], places[end - 1][1], kind)
 
     def clean(self, text: str) -> str:
         """The text with all of it replaced."""
         text = unicodedata.normalize("NFC", text)
-        for _, secret in self._secrets:
-            text = text.replace(secret, REMOVED)
+        for _, secret, _ in self._secrets:
+            text = secret.sub(REMOVED, text)
         kept, at = [], 0
         for begin, end, _ in sorted(self._called(text)):
             if begin >= at:
@@ -650,12 +727,13 @@ class Check:
         """The first thing in a text that must not be there, as its kind and its place. own: a text that LTFA writes, whose numbers, times
         and checksums are no names."""
         text = text.replace(REMOVED, GONE * len(REMOVED))               # the word itself is nobody's name
-        for kind, secret in self._secrets:
-            if (at := text.find(secret)) >= 0:
-                return kind, at
+        others = OWN_VALUE.sub(lambda m: " " * len(m[0]), text) if own else text
+        for kind, secret, short in self._secrets:
+            if match := secret.search(others if short else text):
+                return kind, match.start()
         if self._full:
             return None
-        if called := min(self._called(OWN_VALUE.sub(lambda m: " " * len(m[0]), text) if own else text), default=None):
+        if called := min(self._called(others), default=None):
             return called[2], called[0]
         if match := self._addresses.search(text):
             return "a network address", match.start()

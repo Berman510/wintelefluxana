@@ -1,7 +1,8 @@
 """The setup window: a first install, and for an LTFA that is there its settings, repair, rescan and uninstall.
 
-It decides nothing. It gathers setup.Choices, lets setup do the work and shows its steps, its question and its result. Order and words are
-those of the Windows setup (src/app/Wtf.Wizard). Three parts: Answers, what was filled in and what of it is wrong; Job and _work(), setup
+It decides nothing. It gathers setup.Choices, lets setup do the work and shows its steps, its question and its result. What nobody changed
+goes to setup as not chosen, and a choice that deletes recorded data says so beside it and on the last page. Order and words are those of
+the Windows setup (src/app/Wtf.Wizard). Three parts: Answers, what was filled in and what of it is wrong; Job and _work(), setup
 in a process of its own; Window, the GTK 3 part. Only Window needs a screen.
 
 Setup runs in the main thread of its own process, because only there can it be interrupted, which it answers by going back to what was
@@ -91,7 +92,7 @@ class Answers:
     """What was filled in. Fields of a sign-in are in typed, as "influx_write.password"."""
     was: Install | None = None
     mode: str = LOCAL
-    days: str = str(localstack.DAYS)
+    days: str | None = None                 # of history, as typed; None: not touched
     lan: bool = False
     influx_url: str = ""
     major: int = 0                          # the version of the InfluxDB that answered at this address, 0: not asked yet
@@ -113,12 +114,14 @@ class Answers:
         """The settings of an install. Of a saved sign-in only the user name is filled in."""
         s, existing = was.settings, was.settings.mode == EXISTING
         users = {f"{kind}.user": getattr(was.secrets, kind).user for kind in ("influx_write", "influx_read", "grafana")} if existing else {}
-        return cls(was, s.mode, str(localstack.DAYS if s.days is None else s.days), s.lan, s.influx_url if existing else "",
-                   s.influx_major if existing else 0, s.database, s.org, admin=not existing, send=bool(s.grafana_url),
+        return cls(was, s.mode, None, s.lan, s.influx_url if existing else "", s.influx_major if existing else 0, s.database, s.org,
+                   admin=not existing, send=bool(s.grafana_url),
                    grafana_url=s.grafana_url if existing else "", by_token=not (existing and was.secrets.grafana.user), services=s.system_services,
                    tray=was.tray, dashboards={*s.dashboards, *(() if existing else ("AllPCs",))}, typed=users)
 
     def get(self, name: str) -> Any:
+        if name == "days" and self.days is None:
+            return self.days_now()
         return self.typed.get(name, "") if "." in name else getattr(self, name)
 
     def put(self, name: str, value: Any) -> None:
@@ -128,13 +131,35 @@ class Answers:
             setattr(self, name, value)
         if name == "influx_url":
             self.major = 0                  # another server may have another version
+        if self.naming == OTHER and not self.offers_other():
+            self.naming = KEEP
 
     def forget(self) -> None:
         """The passwords and tokens, once they are not needed any more."""
         self.typed = {name: text for name, text in self.typed.items() if name.endswith(".user")}
 
+    def days_now(self) -> str:
+        """The days of history that the database on this PC keeps, or will when it is made. '' when one is there and nobody knows."""
+        if self.was and self.was.settings.mode == LOCAL:
+            return "" if self.was.settings.days is None else str(self.was.settings.days)
+        return "" if data_from_before() else str(localstack.DAYS)
+
+    def deletes(self) -> str:
+        """What these answers delete of what was recorded on this PC, in words."""
+        return "" if self.mode != LOCAL or self.problem(Page.LOCAL) else setup.deletes_older(self.choices(), self.was and self.was.settings)
+
+    def name_now(self) -> str:
+        """This PC's name until now, also of an LTFA that was uninstalled. '' when it never had one."""
+        pc = None if self.was else store.load_pc()
+        return self.was.name if self.was else pc.name if pc else ""
+
+    def offers_other(self) -> bool:
+        """Whether another PC's history can go on here: a database that is made now knows none."""
+        return self.mode == EXISTING or bool(self.was and self.was.settings.mode == LOCAL)
+
     def offers(self, dashboard: str) -> bool:
-        return dashboard != "AllPCs" or self.mode == EXISTING
+        """All PCs is for a database that several send to, unless the command made it here too."""
+        return dashboard != "AllPCs" or self.mode == EXISTING or bool(self.was and dashboard in self.was.settings.dashboards)
 
     def saved(self, kind: str) -> Login:
         """The saved sign-in that counts while nothing else is typed: only for the server that it was given for."""
@@ -171,7 +196,8 @@ class Answers:
 
     def problem(self, page: Page) -> Problem | None:
         """What is wrong or missing on a page. Whether the servers take it, setup finds out before it changes anything."""
-        if page is Page.LOCAL and not (self.days.strip().isdecimal() and int(self.days) < 1_000_000):
+        days = self.get("days").strip()
+        if page is Page.LOCAL and days != self.days_now() and not (days.isdecimal() and int(days) < 1_000_000):
             return "days", "Enter a whole number of days (0 keeps everything)."
         if page is Page.INFLUX:
             if wrong := address_problem(self.influx_url, "http://192.168.1.10:8086"):
@@ -213,8 +239,8 @@ class Answers:
                                    "grafana_url": self.grafana_url.strip() if self.send else ""}
         kinds = (("influx_admin",) if self.admin else ("influx_write", "influx_read")) + (("grafana",) if self.send else ())
         if local:
-            unknown = was and was.settings.mode == LOCAL and was.settings.days is None and int(self.days) == localstack.DAYS
-            servers, kinds = {"lan": self.lan, "days": None if unknown else int(self.days)}, ()
+            days = self.get("days").strip()
+            servers, kinds = {"lan": self.lan, "days": None if days == self.days_now() else int(days)}, ()
         return setup.Choices(
             mode=self.mode, **servers, **{kind: self.login(kind) for kind in kinds},
             dashboards=tuple(k for k in dashboards.KINDS if k in self.dashboards and self.offers(k)), system_services=self.services,
@@ -225,8 +251,8 @@ class Answers:
         """What was chosen, in words, and the page to change it. Of a secret only whether there is one."""
         rows = [("InfluxDB and Grafana", "on this PC" if self.mode == LOCAL else "servers that are there already", Page.SERVERS)]
         if self.mode == LOCAL:
-            days = self.days.strip()
-            rows += [("Keep data", "forever" if days.strip("0") == "" else f"{days} day{'' if days == '1' else 's'}", Page.LOCAL),
+            days = self.get("days").strip()
+            rows += [("Keep data", "as it is now" if not days else "forever" if days.strip("0") == "" else f"{days} day{'' if days == '1' else 's'}", Page.LOCAL),
                      ("Grafana on the network", "yes" if self.lan else "no", Page.LOCAL)]
         else:
             version = f" (version {self.major}.x)" if self.major else ""
@@ -234,7 +260,7 @@ class Answers:
                      ("Account for InfluxDB", "an administrator's, used once and not stored" if self.admin else self._in_words("influx_write"), Page.ACCOUNT),
                      ("Grafana", f"{self.grafana_url.strip()}, {self._in_words('grafana')}" if self.send else "you import the dashboards yourself", Page.GRAFANA)]
         made = [DASHBOARDS[k][0] for k in dashboards.KINDS if k in self.dashboards and self.offers(k)]
-        there = self.was.name if self.was else socket.gethostname()
+        there = self.name_now() or socket.gethostname()
         return [*rows, ("System services", f"no: without {', '.join(MORE)}" if not self.services else
                           "yes" if self.was and self.was.settings.system_services else "yes; the system asks for your password", Page.SERVICES),
                 ("This PC's name", {KEEP: there, OWN: self.name.strip(), OTHER: "that of another PC, which setup asks for"}[self.naming], Page.NAME),
@@ -246,6 +272,11 @@ class Answers:
         if self._with_token(kind):
             return "token given" if new else "the saved token"
         return f"user {new.user} (password given)" if new else f"user {saved.user} (the saved password)" if saved else "no sign-in"
+
+
+def data_from_before() -> bool:
+    """Whether a database is on this PC: of this install, or of one before it."""
+    return os.path.lexists(paths.influxdb_data_dir())
 
 
 def address_problem(address: str, example: str) -> str:
@@ -261,7 +292,8 @@ def address_problem(address: str, example: str) -> str:
 
 def for_people(text: str) -> str:
     """A message of setup without the options of its command, for which the window has fields. Whole commands stay."""
-    text = re.sub(r" \(--[a-z][^)]*\)", "", text)
+    text = re.sub(r" \(--[a-z][^)]*\)", "", text).replace(" with --continue-pc.", f'. Choose something else under "{Page.NAME.value}".')
+    text = text.replace("--continue-pc needs", "To continue another PC's history, setup needs")
     kept = [part for part in re.split(r"(?<=[.?!]) (?=[A-Z])", text) if "--" not in part or "ltfa " in part]
     return " ".join(kept) or text
 
@@ -477,6 +509,8 @@ class Window:
         self.foot = Gtk.Box(spacing=10)
         self.foot.get_style_context().add_class("foot")
         whole = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        # GTK asks for the height that the page needs at its least width. At the width of a word a question is as high as the screen.
+        whole.set_size_request(640, -1)
         for part in (banner, self.scroll, self.foot):
             whole.add(part)
         self.window.add(whole)
@@ -772,16 +806,19 @@ class Window:
         if page is not Page.INFLUX:
             self.show(after)
             return
+        asked, before = a.influx_url, self._foot
 
         def found(major: int | None, wrong: str) -> None:
-            if major:
+            if a.influx_url != asked:               # changed meanwhile: this says nothing about the new one
+                self.buttons(*before[0], escape=before[2], status=before[1])
+            elif major:
                 a.major = major
                 self.show(after)
             else:
                 self.show(page, ("influx_url", wrong))
         self.go.set_sensitive(False)
         self.status.set_text("Looking for the server...")
-        self.away(lambda: Influx(a.influx_url, timeout=10).major, found)
+        self.away(lambda: Influx(asked, timeout=10).major, found)
 
     def apply(self) -> None:
         if wrong := self.answers.first_problem():
@@ -803,7 +840,17 @@ class Window:
 
     def _local(self, page: Page, problem: Problem | None) -> str:
         a = self.answers
-        self.ask_for("days", "Days of history to keep", "0 keeps everything.", problem)
+        if not (a.was and a.was.settings.mode == LOCAL) and data_from_before():
+            self.say("What was recorded before is still on this PC, and setup goes on with it.")
+
+        def warn() -> None:
+            lost.set_text(a.deletes())
+            lost.set_visible(bool(lost.get_text()))
+        self.entry("days", "Days of history to keep", a.get("days"), lambda text: (a.put("days", text), warn()),
+                   ("" if a.days_now() else "Leave it empty to keep it as it is now. ") + "0 keeps everything.", problem[1] if problem else "")
+        lost = self.say("", "note")
+        lost.set_no_show_all(True)
+        warn()
         self.tick("lan", "Share Grafana with the home network", "phones and other PCs can open the dashboards, after signing in; InfluxDB stays on this PC only",
                   a.lan, lambda on: a.put("lan", on))
         self.say("Grafana's user name is admin. Setup makes a password for it, and says at the end where it is.", "soft")
@@ -874,10 +921,11 @@ class Window:
 
     def _name(self, page: Page, problem: Problem | None) -> str:
         a, was = self.answers, self.answers.was
-        options = [(KEEP, f"Keep the name {was.name}", "its history goes on") if was else
+        known = a.name_now()
+        options = [(KEEP, f"Keep the name {known}", "its history goes on" if was else "this PC had it before; its history goes on, when it is in the database") if known else
                    (KEEP, f"Use the name {socket.gethostname()}", "this PC's own; setup asks when another PC has it, or when it knows this PC from before"),
-                   (OWN, "Another name", "from now on the data goes there; what was recorded stays under the old name" if was else "for example when several PCs have the same one")]
-        if was or a.mode == EXISTING:
+                   (OWN, "Another name", "from now on the data goes there; what was recorded stays under the old name" if known else "for example when several PCs have the same one")]
+        if a.offers_other():
             options.append((OTHER, "Continue another PC's history...", "setup shows the PCs in the database, and you choose one; nothing is moved"))
         self.say("The data of this PC is stored under this name, and the dashboards show it.")
         self.pick(page, "naming", options)
@@ -901,6 +949,8 @@ class Window:
 
     def _summary(self, page: Page, problem: Problem | None) -> str:
         """Before a first install a list. For an install each line leads to its page."""
+        if lost := self.answers.deletes():          # above them, where it is seen without scrolling
+            self.say(lost, "note")
         grid = Gtk.Grid(column_spacing=24, row_spacing=14)
         for number, (name, text, its) in enumerate(self.answers.summary()):
             if self.answers.was:
@@ -1121,4 +1171,8 @@ def main() -> int:
             app.add_window(opened[0].window)
         opened[0].window.present()
     app.connect("activate", activate)
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):       # Ctrl+C, and the end of the session. Setup at work is a process of its own
+        if signal.getsignal(number) != signal.SIG_IGN:                  # as under nohup
+            signal.signal(number, signal.SIG_DFL)                       # else Python's own, which only leaves a traceback in GTK's loop
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, number, app.quit)
     return app.run([])

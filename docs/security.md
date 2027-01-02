@@ -3,6 +3,7 @@
 [Back to the README](../README.md) · Reporting a vulnerability: [SECURITY.md](../.github/SECURITY.md)
 
 What runs on your PC with which rights, where passwords are kept, how downloads are checked, and what data is recorded.
+This page is about the Windows edition; for Linux, see [privacy and what runs as root](linux.md#privacy-and-what-runs-as-root).
 
 - [What runs with which privileges](#what-runs-with-which-privileges)
 - [Credentials](#credentials)

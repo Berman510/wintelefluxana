@@ -45,6 +45,10 @@ What was there is noted on disk before the first change (_Before), also what the
 leaves that note. The next run finishes it, and if it fails goes back to before the first. Unless values have arrived since:
 then that install works, and what is there now is what a later run goes back to.
 
+RECORDED DATA. Nothing that was recorded on this PC is deleted, and its history is not shortened, unless this very run was told to: by
+Choices.days, or by uninstall(remove_data). What asked for it has said before what is lost (deletes_older). So a number that is only in the
+settings is never applied: Settings.days says how long the database keeps its data, as the database itself says it.
+
 Two rules, which tests/test_goback.py checks after every run:
 - No account is deleted while the settings on this PC, its collector or a datasource in Grafana name it. So this PC goes back first, then
   the datasources, then the accounts, and only _drop_logins deletes any.
@@ -70,6 +74,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import IO
 from urllib.parse import quote
 
 from . import collector, dashboards, downloads, grafana, localstack, paths, program, rootpart
@@ -87,7 +92,7 @@ except ImportError:      # not Linux: only the tests run here
     fcntl = None
 
 __all__ = ["Choices", "Step", "Result", "SetupError", "STEPS", "run", "rescan", "uninstall", "status", "pause", "resume",
-           "space_needed", "installed", "ERRORS"]
+           "space_needed", "installed", "deletes_older", "busy", "ERRORS"]
 
 STEPS = {
     "check": "Check this PC",
@@ -122,7 +127,7 @@ class Choices:
     """What someone wants. Everything left out stays as it is, or is the default of a first install."""
     mode: str = ""                          # LOCAL or EXISTING
     lan: bool | None = None                 # share the local Grafana with the home network
-    days: int | None = None                 # of history in a local database, or in one made now; 0: forever
+    days: int | None = None                 # of history in a local database, or in one made now; 0: forever. Fewer delete what is older
     data_folder: Path | None = None         # for the local database, for instance on another drive
     influx_url: str = ""
     database: str = ""
@@ -528,7 +533,7 @@ class _Run:
             try:
                 self.old_days()
             except localstack.StackError as error:
-                self.left.append(f"the new length of history, {self.settings.days} days ({error})")
+                self.left.append(f"the new length of history, {self.choices.days} days ({error})")
 
     def _take_back(self) -> None:
         """What was changed on the servers, newest first. What does not work is named in left: a server that is gone stops nothing."""
@@ -684,7 +689,7 @@ class _Run:
             raise SetupError("The servers are 'local' or 'existing'.")
         if c.dashboards is not None and (wrong := [k for k in c.dashboards if k not in dashboards.KINDS]):
             raise SetupError(f"There is no dashboard {', '.join(wrong)}. Choose from {', '.join(dashboards.KINDS)}.")
-        mode = c.mode or (EXISTING if c.influx_url or c.grafana_url else was.mode if was else EXISTING if old else LOCAL)
+        mode = _mode(c, was)
         new = was or Settings()
         if mode == LOCAL:
             if c.influx_url or c.grafana_url or c.influx_admin or c.influx_write or c.influx_read or c.grafana or c.org:
@@ -708,7 +713,8 @@ class _Run:
         if c.days is not None:
             if c.days < 0:
                 raise SetupError("The days of history cannot be negative.")
-            new = replace(new, days=c.days)
+            if mode == EXISTING:                    # for a local database: when it has them
+                new = replace(new, days=c.days)
         if c.system_services is not None:
             new = replace(new, system_services=c.system_services)
         self.settings = replace(new, mode=mode, version=program.version())
@@ -860,7 +866,7 @@ class _Run:
         def made(database: str) -> None:
             if self.before.data["data"]:            # a first install's data is named as a whole
                 self.before.add("stays", f"the new database {database} in InfluxDB on this PC")
-        stack = localstack.install(s.lan, database=s.database, days=s.days, undoable=True, made=made,
+        stack = localstack.install(s.lan, database=s.database, days=s.days if c.days is None else c.days, undoable=True, made=made,
                                    progress=lambda name, done, size: self.report("running", name, done, size))
         kept = Path(paths.influxdb_data_dir() / "secrets")
         login = {name: Login(name, (kept / name).read_text(encoding="utf-8").strip()) for name in (localstack.ADMIN, localstack.READER)}
@@ -869,7 +875,7 @@ class _Run:
         if write.user != LOCAL_WRITER or not write.password:
             write = Login(LOCAL_WRITER, random.token_urlsafe(24))
         self.settings = s = replace(s, influx_url=stack.influx_url, influx_major=1, database=stack.database, grafana_url=stack.grafana_url,
-                                    datasource_uid=stack.datasource_uid, lan=stack.lan)
+                                    datasource_uid=stack.datasource_uid, lan=stack.lan, days=stack.days)
         admin = self._influx(login[localstack.ADMIN])
         admin.create_user(write.user, write.password, s.database, "write", reset=True)
         self.secrets = Secrets(write, login[localstack.READER], Login(token=stack.grafana_token))
@@ -997,7 +1003,7 @@ class _Run:
     def _pc(self) -> str:
         """Under which name the data goes: docs/data-model.md, "Which PC is this"."""
         cpu, gpu = collector.hardware()
-        c, pc, was = self.choices, self.pc, self.before.data["files"] if self.before else {}
+        c, pc, was, wanted = self.choices, self.pc, self.before.data["files"] if self.before else {}, self.system_name
         if was.get(str(paths.settings_file())):
             name = pc.name if pc else self.system_name
         elif was.get(str(paths.telegraf_conf())) and not was.get(str(collector.registration_file())):
@@ -1007,9 +1013,11 @@ class _Run:
             if pc and (c.pc_name or c.continue_pc or name) != pc.name:
                 pc = None
         else:
-            # An ID without an install (an uninstall that kept the data, a setup that failed): the database knows its name.
+            # An ID without an install (an uninstall that kept the data, a setup that failed): the database knows its name. One that does
+            # not know this PC gets the name that it had, as the system's.
             name = pc.name if pc and not self.database.readable else ""
-        here = identity.Here(self.system_name, identity.new_id(), id=pc.id if pc else "", name=name, marks=tuple(self.marks), cpu=cpu, gpu=gpu)
+            wanted = pc.name if pc else self.system_name
+        here = identity.Here(wanted, identity.new_id(), id=pc.id if pc else "", name=name, marks=tuple(self.marks), cpu=cpu, gpu=gpu)
         got = identity.answer(here, self.database, pc_name=c.pc_name, continue_pc=c.continue_pc, pick=c.another_pc, ask=self.ask,
                               again=self._read_pcs, say=lambda text: self.report("running", text))
         if not got.checked:
@@ -1124,7 +1132,9 @@ class _Run:
 
     def _commit(self) -> str:
         """What cannot be taken back as if nothing had been, the shorter history last of all."""
-        s = self.settings
+        s, days = self.settings, self.choices.days if self.settings.mode == LOCAL else None
+        if days is not None:
+            self.settings = s = replace(s, days=days)
         with _undisturbed():
             store.save_settings(s)
             if self.pc:
@@ -1135,8 +1145,8 @@ class _Run:
                         self.before.save(unregister=[{"url": s.influx_url, "database": s.database, "host": self.pc.name, "row": row}])
                     self._influx(self.secrets.influx_write).write(s.database, self._registration(host=self.pc.name, time_ns=time.time_ns()))
                 store.write_file(collector.registration_file(), self._registration())       # from now on the collector repeats this
-            if s.mode == LOCAL and s.days is not None and not self.rescan:
-                self.old_days = localstack.keep_days(s.database, s.days)
+            if days is not None:
+                self.old_days = localstack.keep_days(s.database, days)
         return ""
 
     def _verify(self) -> str:
@@ -1328,6 +1338,20 @@ def _has_data() -> bool:
     return any(os.path.lexists(p) for p in (paths.influxdb_data_dir(), paths.grafana_data_dir()))
 
 
+def _mode(c: Choices, was: Settings | None) -> str:
+    """Where the servers are: what is chosen, else as it is, else as a prototype had them."""
+    return c.mode or (EXISTING if c.influx_url or c.grafana_url else was.mode if was else EXISTING if collector.prototype() else LOCAL)
+
+
+def deletes_older(c: Choices, was: Settings | None) -> str:
+    """What these choices delete of the history on this PC, in words: to be said before run(). '' when nothing is lost: nothing was recorded
+    here, or it is known that the database keeps no more days now. was: the settings of the install."""
+    known = was.days if was and was.mode == LOCAL and c.database in ("", was.database) else None
+    if not c.days or _mode(c, was) != LOCAL or known and known <= c.days or not os.path.lexists(paths.influxdb_data_dir()):
+        return ""
+    return f"What is older than {c.days} day{'' if c.days == 1 else 's'} is deleted from this PC for good, soon after setup."
+
+
 def _results() -> dict[Path, bool]:
     """The folders of benchmarks and exports, and whether one holds any."""
     return {folder: any(not p.name.startswith(".") for p in folder.iterdir())
@@ -1506,15 +1530,39 @@ def _locked() -> Iterator[None]:
     """One setup at a time. The system releases the lock of a killed run."""
     try:
         paths.data_dir().mkdir(parents=True, exist_ok=True)
-        with open(paths.data_dir() / ".setup.lock", "a", encoding="utf-8") as file:
-            if fcntl:
-                try:
-                    fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except OSError:
-                    raise SetupError("Another setup of LTFA is running. Wait until it is done.") from None
+        with open(_lock_file(), "a", encoding="utf-8") as file:
+            if fcntl and not _lock(file, fcntl.LOCK_EX):
+                raise SetupError("Another setup of LTFA is running. Wait until it is done.")
             yield
     except OSError as error:                        # before or between the steps, which tell their own
         raise SetupError(store.problem(error)) from error
+
+
+def busy() -> bool:
+    """Whether a setup, a rescan or an uninstall is at work, in any process. What it would cut off, such as a benchmark, makes itself known
+    first and asks this then: setup takes its lock first and looks for a benchmark then, so that one of the two sees the other."""
+    try:
+        with open(_lock_file(), "rb") as file:
+            return bool(fcntl) and not _lock(file, fcntl.LOCK_SH)
+    except FileNotFoundError:
+        return False
+
+
+def _lock_file() -> Path:
+    return paths.data_dir() / ".setup.lock"
+
+
+def _lock(file: IO, how: int) -> bool:
+    """Not at the first try, as somebody who only looks has it for a moment."""
+    end = time.monotonic() + 0.5
+    while True:
+        try:
+            fcntl.flock(file, how | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            if time.monotonic() > end:
+                return False
+        time.sleep(0.02)
 
 
 @contextlib.contextmanager

@@ -12,7 +12,8 @@ WHAT STATUS() MAY SAY. InfluxDB and Grafana can take 10 seconds each to answer, 
    found, or unknown ('checking...') when there is none that still counts.
 3. A look counts only while no action has ended since it began. So nothing from before an action is shown as the state after it.
 4. What this PC says by itself (paused, the collector's state) comes first. When it is another than in the last look, that one does not
-   count either: the command, or a person with systemctl, has done something. Only within FRESH seconds of a look can that go unnoticed.
+   count either: the command, or a person with systemctl, has done something. Only within FRESH seconds can that go unnoticed, also while
+   a look waits for servers: then it is read again, and a look that began with something else is given up.
 
 THE INTERFACE, io.github.berman510.Ltfa1. What is a structure is one text of JSON.
   Status() -> s             status() below
@@ -96,8 +97,9 @@ class Benchmarks(Protocol):
     def state(self) -> dict:
         """Quick, from files. running: None, or {id, name, started, interrupted, open_because}: seconds since 1970, later than now while it
         waits; interrupted when nothing records it any more, and then why it is still open: 'restart' (of the PC, or of the process that
-        ran it) or 'influxdb' (its result needs an answer from there). last: None, or {id, name, programs},
-        where programs are those that drew frames: [{name, frames, seconds, fps, used}], used for the one the result is about."""
+        ran it), 'influxdb' (its result needs an answer from there) or 'not begun' (cut short while it waited for its start: nothing was
+        recorded). last: None, or {id, name, programs}, where programs are those that drew frames: [{name, frames, seconds, fps, used}],
+        used for the one the result is about."""
 
     def run(self, request: dict, stop: Stop, report: Callable[[str], None]) -> str:
         """One whole benchmark: waits request['delay'] seconds, measures until request['seconds'] are over (0: until stop is set),
@@ -182,10 +184,12 @@ def _first(text: str) -> str:
     return sentence[:1].lower() + sentence[1:]
 
 
-def lines(got: dict, readings: int = 0, errors: int = 0, running_for: float | None = None, fails: bool = False) -> dict[str, dict[str, str]]:
+def lines(got: dict, readings: int = 0, errors: int = 0, running_for: float | None = None, fails: bool = False,
+          going: str = "") -> dict[str, dict[str, str]]:
     """
     The three lines of the menus, from setup.status(). readings and errors: of a look at the sensors now. running_for: seconds since
-    the collector's start, None when that is not known. fails: it ends right after each start. The words are those of the Windows tray.
+    the collector's start, None when that is not known. fails: it ends right after each start. going: 'pause' or 'resume' while that is
+    under way: each turns the service off or on first, and then stops or starts it. The words are those of the Windows tray.
     While got['influxdb'] is None, which is before it has answered, the lines that depend on it are left out.
     """
     paused, state, influx = got["state"] == "paused", got["collector"], got["influxdb"]
@@ -198,11 +202,13 @@ def lines(got: dict, readings: int = 0, errors: int = 0, running_for: float | No
     early = running and running_for is not None and running_for < STARTING
     old = running and not error and (age is None or age > setup.FRESH)
 
-    if paused:          # started by hand, or a pause that could not stop it
+    if paused and going == "pause":
+        collector_ = _line("unknown", "stopping")
+    elif paused:        # started by hand, or a pause that could not stop it
         collector_ = _line("degraded", f"{'running' if running else 'starting'} although paused: resume it, or run {paths.command_name()} pause")
     elif fails:
         collector_ = _line("unavailable", "service failed, and is started again and again (journalctl --user -u ltfa-telegraf)")
-    elif state == "activating":
+    elif state == "activating" or going == "resume" and state in ("inactive", "failed"):
         collector_ = _line("unknown", "service starting")
     elif not running:
         collector_ = _line("unavailable", f"service {state}") if state else _line("unknown", "the service manager does not answer")
@@ -288,11 +294,7 @@ def _cut_off() -> bool:
     """A setup that did not get to its end, and not one that runs now."""
     if not setup._note_file().exists():
         return False
-    try:
-        with setup._locked():
-            return setup._note_file().exists()
-    except (setup.SetupError, OSError):
-        return False
+    return not setup.busy() and setup._note_file().exists()
 
 
 # ---------------------------------------------------------------------- the state, the rules and the actions
@@ -303,8 +305,9 @@ class _Look:
     ended: int                          # how many actions had ended when it began. It counts only while there are no more
     seen: dict                          # what Status() says of it; 'checking' in it: what it has not found out yet
     facts: tuple[bool, str] | None      # _facts() that seen belongs to, None: seen is made up of nothing
-    at: float = 0.0                     # when it was done
+    at: float = field(default_factory=time.monotonic)       # when this PC's own state was read, which it is once more at its end
     done: threading.Event = field(default_factory=threading.Event)
+    over: bool = False                  # that state is another by now: the look counts no more
 
 
 class Control:
@@ -346,7 +349,7 @@ class Control:
             look = self._newest_look()
             look.done.wait(WAIT)
             with self._guard:                           # one moment for all of it: the look still counts, and these are the actions
-                if look.ended == self._ended:
+                if look.ended == self._ended and not look.over:
                     seen, actions, result = look.seen, dict(self._running), self._result
                     self._unsure = self._unsure or bool(seen["checking"])
                     break
@@ -356,13 +359,30 @@ class Control:
     def _newest_look(self) -> _Look:
         """The one that goes on, or that was done FRESH seconds ago or less. Else a new one, which begins with what the last one found."""
         with self._guard:
-            last = self._look if self._look and self._look.ended == self._ended else None
-            if last and not (last.done.is_set() and time.monotonic() - last.at > FRESH):
+            last = self._look if self._look and self._look.ended == self._ended and not self._look.over else None
+            old = last and time.monotonic() - last.at > FRESH
+            if last and not (old and last.done.is_set()):
+                if old:
+                    last.at = time.monotonic()
+                    threading.Thread(target=self._read_again, args=(last,), name="look", daemon=True).start()
                 return last
             look = _Look(self._ended, {**(last.seen if last else self._nothing_yet()), "checking": list(CHECKED)}, last and last.facts)
             threading.Thread(target=self._see, args=(look,), name="look", daemon=True).start()
             self._look = look
             return look
+
+    def _read_again(self, look: _Look) -> None:
+        """What this PC says, while a look waits for servers. A new look each time would never get the answer of a slow one."""
+        with contextlib.suppress(OSError, subprocess.SubprocessError, *setup.ERRORS):
+            facts = _facts()
+            with self._guard:
+                if look.facts in (None, facts) or look.done.is_set():
+                    return
+                look.over = True
+                look.done.set()                         # whoever waits for it takes the next one
+                tell, self._unsure = self._unsure, False
+            if tell:
+                self._changed()
 
     @staticmethod
     def _nothing_yet() -> dict:
@@ -376,6 +396,7 @@ class Control:
         try:
             for tries in (1, 2, 3):
                 facts, settings = _facts(), store.load_settings()
+                look.at = time.monotonic()
                 if settings:
                     sensors = self._read_sensors() if facts[1] == "active" else ([], 0)
                     self._found(look, self._put_together(_here(settings, *facts), settings, sensors, look if look.facts == facts else None), facts)
@@ -399,7 +420,7 @@ class Control:
     def _found(self, look: _Look, seen: dict, facts: tuple[bool, str] | None) -> None:
         with self._guard:
             look.seen, look.facts = seen, facts
-            tell = self._unsure and look is self._look and look.ended == self._ended
+            tell = self._unsure and look is self._look and look.ended == self._ended and not look.over
             if tell:
                 self._unsure = False
         if tell:
@@ -408,7 +429,9 @@ class Control:
     def _put_together(self, got: dict, settings: Settings, sensors: tuple[list[dict], int], last: _Look | None = None) -> dict:
         """What Status() says of got, which is setup.status(), or _here() while the servers have not answered: last is what was found before."""
         rows, errors = sensors
-        known = lines(got, len(rows), errors, _uptime(), got["collector"] == "activating" and _fails())
+        with self._guard:
+            going = next((action for action in ("pause", "resume") if action in self._running), "")
+        known = lines(got, len(rows), errors, _uptime(), got["collector"] == "activating" and _fails(), going)
         before = last.seen if last else self._nothing_yet()
         lines_ = {name: {**known[name], "detail": self._plain(known[name]["detail"])} if name in known else before["lines"][name] for name in LINES}
         problems = [f"The last setup was cut off. Run {paths.command_name()} setup to finish it."] if _cut_off() else []
@@ -567,9 +590,11 @@ class Control:
             raise Refused(f"A benchmark is there already ({running['name']}): stop or finish it first.")
         if collector.paused():
             raise Refused("Collection is paused: resume it first, or the benchmark would have no data.")
+        if "rescan" not in self._running and setup.busy():          # a rescan of this service's own is named below
+            raise Refused("Setup of LTFA is running. Wait until it is done.")
         stop = Stop()
         self._begin("benchmark", lambda: module.run(request, stop, lambda text: self._says("benchmark", "stopping" if stop.is_set() else text)),
-                    ("pause", "resume"), stop, "starting")
+                    ("pause", "resume", "rescan"), stop, "starting")
 
     def stop_benchmark(self, cancel: bool) -> None:
         """Stop the one that runs, here or in another process, or finish the one that was cut short. cancel: keep it, marked aborted."""

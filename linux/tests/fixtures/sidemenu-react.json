@@ -1,0 +1,14 @@
+{
+  "about": "React, which test_sidemenu.py needs for its stand-in of Steam's interface. Not in the repository and in no package. The hashes are those of the npm registry (dist.integrity). To get them: npm pack --pack-destination DIR react@19.3.1 react-dom@19.3.1 scheduler@0.28.0",
+  "files": {
+    "react-19.3.1.tgz": "sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw==",
+    "react-dom-19.3.1.tgz": "sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==",
+    "scheduler-0.28.0.tgz": "sha512-juorfCmIkIw8tT+p5BXSm6PJjQF/ycEYmKyzURCIt/RaZIhL+PulbQ9Yu2z1HdOJDdqDTlxA1+xKBmHXJsczAw=="
+  },
+  "modules": {
+    "react": ["react-19.3.1.tgz", "package/cjs/react.production.js"],
+    "scheduler": ["scheduler-0.28.0.tgz", "package/cjs/scheduler.production.js"],
+    "react-dom": ["react-dom-19.3.1.tgz", "package/cjs/react-dom.production.js"],
+    "react-dom/client": ["react-dom-19.3.1.tgz", "package/cjs/react-dom-client.production.js"]
+  }
+}

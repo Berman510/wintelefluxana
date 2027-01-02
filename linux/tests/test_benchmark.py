@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import socket
 import tempfile
 import threading
 import time
@@ -10,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from ltfa import benchmark, settings
+from ltfa import benchmark, settings, setup
 from ltfa import http as web
 from ltfa.benchmark import Error
 from tests import fake_system
@@ -292,6 +293,9 @@ class Recorder(unittest.TestCase):
         self.assertAlmostEqual(self.file.stat().st_mtime, T0.timestamp(), delta=5)
 
 
+REAL = benchmark._Database
+
+
 class Database:
     """Stands in for benchmark._Database, and answers with nothing unless told."""
     major = 1
@@ -329,7 +333,7 @@ class Runs(unittest.TestCase):
         self.paused, self.boot, self.offline = False, "boot-1", False
         settings.save_settings(settings.Settings(influx_url="http://127.0.0.1:1"))
         settings.save_pc(settings.Pc("id", "made-up"))
-        self.stop, self.writes, self.number = threading.Event(), True, 0
+        self.stop, self.writes, self.number, self.kept = threading.Event(), True, 0, 10 ** 6
         self.clock()
         writer = threading.Thread(target=self.write)
         self.ended = threading.Event()
@@ -355,6 +359,7 @@ class Runs(unittest.TestCase):
                         {"process": "Game.exe", "pid": 7, "ms": [(now - began) * 1000 / count] * count},
                         {"process": "Other.exe", "pid": 8, "ms": [(now - began) * 2000 / count] * (count // 2)}]}), encoding="utf-8")
                 path.with_suffix(".tmp").replace(path)
+                (self.reports / f"{self.number - self.kept}.json").unlink(missing_ok=True)
             began = now
 
     def run_for(self, seconds: float, **request) -> str:
@@ -403,6 +408,22 @@ class Runs(unittest.TestCase):
         patch = mock.patch("time.time", now)
         patch.start()
         self.addCleanup(patch.stop)
+
+    def test_a_look_at_the_reports_that_takes_long(self):
+        """The disk is busy while a game loads: nobody has set the clock."""
+        real, looks = benchmark._Recorder.collect, []
+
+        def collect(recorder) -> None:
+            real(recorder)
+            looks.append(1)
+            if len(looks) == 3:
+                time.sleep(2.2)
+        with mock.patch.object(benchmark._Recorder, "collect", collect):
+            benchmark.run({"name": "A run", "seconds": 6})
+        session = benchmark.find("latest")
+        self.assertNotIn("clockSetBy", session)
+        self.assertNotIn("clock", session["results"]["notes"])
+        self.frames_are_right(6)
 
     def test_a_length(self):
         began = time.monotonic()
@@ -561,6 +582,38 @@ class Runs(unittest.TestCase):
         self.assertEqual(session["end"], end)
         self.assertNotIn("openBecause", session)
 
+    def test_influxdb_that_does_not_answer_takes_no_frames(self):
+        """It takes connections and says nothing, so that each sign-in takes 15 seconds to fail. ltfa-frames keeps its last reports only."""
+        self.kept = 8                                            # 2.4 seconds of them
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+        settings.save_settings(settings.Settings(influx_url=f"http://127.0.0.1:{listener.getsockname()[1]}"))
+        began = time.monotonic()
+        with mock.patch("ltfa.benchmark._Database", REAL), self.assertRaisesRegex(Error, "stays open and its end is kept"):
+            # At its end InfluxDB refuses at once: this test is not about the wait for the result.
+            benchmark.run({"name": "A run", "seconds": 5}, None, lambda text: listener.close() if text.startswith("working") else None)
+        self.assertLess(time.monotonic() - began, 12)
+        self.assertIn("A run: completed.", benchmark.finish())
+        self.assertTrue(self.frames_are_right(5)["capture_complete"])
+        self.assertEqual(len(self.database.lines), 3)            # with the marker of the start, which could not be sent then
+
+    def test_the_start_is_marked_while_it_runs(self):
+        """InfluxDB answers late. What it has then is not sent a second time."""
+        answers = threading.Event()
+        self.addCleanup(answers.set)
+        with mock.patch("ltfa.benchmark._Database", lambda: answers.wait(20) and self.database):
+            thread = threading.Thread(target=benchmark.run, args=({"name": "A run"}, self.stop))
+            thread.start()
+            time.sleep(1)
+            self.assertEqual(self.database.lines, [])
+            answers.set()
+            time.sleep(1)
+            self.assertEqual([x.split(",")[0] for x in self.database.lines], ["wtf_benchmark"])
+            self.assertIn("Benchmark started: A run", self.database.lines[0])
+            self.stop.set()
+            thread.join()
+        self.assertEqual(len(self.database.lines), 3)
+
     def test_influxdb_refuses_the_result(self):
         self.database.refuses = True
         self.assertIn("not in InfluxDB yet: Cannot reach InfluxDB.", self.run_for(1))
@@ -612,8 +665,30 @@ class Runs(unittest.TestCase):
     def test_cut_short_while_it_waited(self):
         with mock.patch("ltfa.benchmark._stopped", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             benchmark.run({"name": "A run", "delay": 60})
+        running = benchmark.state()["running"]
+        self.assertEqual((running["interrupted"], running["open_because"]), (True, "not begun"))
         self.assertIn("before it began", benchmark.finish())
         self.assertEqual(benchmark.sessions(), [])
+
+    def test_not_while_setup_runs(self):
+        """At its end setup restarts the collector and the control service."""
+        def refused() -> None:
+            with self.assertRaisesRegex(Error, "^Setup of LTFA is running. Wait until it is done.$"):
+                benchmark.run({"name": "A run", "seconds": 5})
+            self.assertEqual([p.name for p in benchmark.folder().iterdir() if p.name != ".lock"], [])
+        with mock.patch("ltfa.setup.busy", lambda: True):
+            refused()
+        if benchmark.fcntl:
+            with setup._locked():
+                refused()
+        self.assertEqual(self.database.lines, [])
+
+    def test_setup_that_begins_at_the_same_moment(self):
+        """Each of the two makes itself known first and looks for the other then: one of them sees the other, whoever is first."""
+        seen = []
+        with mock.patch("ltfa.setup.busy", lambda: seen.append(benchmark.state()["running"]["name"]) or True), self.assertRaises(Error):
+            benchmark.run({"name": "A run", "delay": 1, "seconds": 5})
+        self.assertEqual(seen, ["A run"])
 
     def test_a_full_disk_ends_the_frames_and_says_so(self):
         real = open

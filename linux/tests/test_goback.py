@@ -871,6 +871,105 @@ class OwnAddresses(Back):
         self.assertEqual(localstack.served_at(f"http://localhost:{port}"), "")
 
 
+class RecordedValuesStay(Back):
+    """Nothing that was recorded on this PC is deleted, and its history is not shortened, unless this very setup was told to."""
+
+    def kept(self, days: str, database: str = "pcmetrics") -> None:
+        self.assertEqual((self.world.here.databases[database], self.world.here.shortened), (days, []))
+        now = store.load_settings()
+        if now and now.mode == LOCAL and now.database == database:
+            self.assertEqual(now.days, int(days.split("h")[0].rstrip("s")) // 24, "the settings say something else")
+        self.assertIn(("server", self.then), self.world.here.values[database])
+
+    def begin(self, **choices: object) -> None:
+        setup.run(Choices(mode=LOCAL, **choices))
+        self.then = time.time() - 400 * 86400
+        for values in self.world.here.values.values():
+            values.append(("server", self.then))
+        self.world.here.shortened.clear()
+
+    def test_installed_again_repaired_and_changed(self):
+        self.begin(days=0)
+        for choices in ({}, dict(lan=True), dict(mode=LOCAL, dashboards=("Full",)), dict(pc_name="other")):
+            setup.run(Choices(**choices))
+            self.kept("0s")
+        for choices in ({}, dict(mode=LOCAL, lan=False)):
+            setup.uninstall()
+            setup.run(Choices(**choices))
+            self.kept("0s")
+
+    def test_to_existing_servers_and_back(self):
+        self.begin(days=0)
+        setup.run(Choices(**self.elsewhere(days=5)))
+        self.kept("0s")
+        setup.run(Choices(mode=LOCAL))
+        self.kept("0s")
+        setup.uninstall()
+        setup.run(Choices(**self.elsewhere()))
+        setup.run(Choices(mode=LOCAL))
+        self.kept("0s")
+
+    def test_another_database_has_a_length_of_its_own(self):
+        self.begin(days=0)
+        setup.run(Choices(database="games", days=7))
+        self.kept("0s")
+        for database, days in (("pcmetrics", "0s"), ("games", "168h0m0s"), ("pcmetrics", "0s")):
+            setup.run(Choices(database=database))
+            self.assertEqual((self.world.here.databases[database], self.world.here.shortened), (days, []))
+        self.kept("0s")
+
+    def test_a_length_that_was_set_by_hand_stays(self):
+        self.begin()
+        self.world.here.databases["pcmetrics"] = "0s"
+        setup.run(Choices())
+        self.kept("0s")
+
+    def test_a_number_of_a_run_that_was_cut_off_or_failed_counts_no_more(self):
+        """What somebody does next says nothing about it: a repair, for instance."""
+        for step in list(setup.STEPS)[1:-1]:
+            for after in (Killed(), SetupError("made up")):
+                with self.subTest(step, after=type(after).__name__):
+                    self.as_new("")
+                    self.begin(days=0)
+                    self.fails(step, dict(days=1), after)
+                    self.kept("0s")
+                    setup.run(Choices())
+                    self.kept("0s")
+
+    def test_the_number_that_was_chosen_counts(self):
+        self.begin(days=0)
+        setup.run(Choices(days=7))
+        self.assertEqual((self.world.here.databases, self.world.here.shortened, store.load_settings().days), ({"pcmetrics": "168h0m0s"}, ["pcmetrics"], 7))
+        setup.uninstall()
+        setup.run(Choices(days=90))
+        self.assertEqual((self.world.here.databases, store.load_settings().days), ({"pcmetrics": "2160h0m0s"}, 90))
+
+    def test_when_fewer_days_delete_something(self):
+        """What a page, and the command, has to say before."""
+        was = setup.Settings(days=30)
+        self.assertEqual(setup.deletes_older(Choices(days=7), was), "")     # nothing was recorded here
+        paths.influxdb_data_dir().mkdir(parents=True)
+        for days, then, want in ((7, was, True), (30, was, False), (31, was, False), (0, was, False), (7, None, True), (0, None, False), (500, None, True),
+                                 (500, setup.Settings(days=0), True), (500, setup.Settings(), True), (7, setup.Settings(mode=EXISTING, days=5), True)):
+            self.assertEqual(bool(setup.deletes_older(Choices(mode=LOCAL, days=days), then)), want, (days, then))
+        self.assertTrue(setup.deletes_older(Choices(days=90, database="games"), was))       # whose length is not in the settings
+        self.assertEqual(setup.deletes_older(Choices(), None), "")
+
+
+class TheNameStays(Back):
+    def test_an_id_that_the_database_does_not_know_keeps_its_name(self):
+        """After an uninstall, with a new database: the name that was chosen is this PC's, and not the system's."""
+        setup.run(Choices(mode=LOCAL, pc_name="deck-oled"))
+        was = store.load_pc()
+        setup.uninstall()
+        self.assertEqual(setup.run(Choices(**self.elsewhere())).pc, "deck-oled")
+        self.assertEqual((store.load_pc().id, store.load_pc().name), (was.id, "deck-oled"))
+        setup.uninstall()
+        self.assertEqual(setup.run(Choices(mode=LOCAL)).pc, "deck-oled")
+        setup.uninstall()
+        self.assertEqual(setup.run(Choices(mode=LOCAL, pc_name=HOST)).pc, HOST)         # as it says: another name
+
+
 class TrayAndControl(Back):
     UNITS = (control.UNIT, tray.UNIT)
 

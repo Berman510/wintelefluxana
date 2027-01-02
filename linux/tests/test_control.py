@@ -236,6 +236,16 @@ class Lines(unittest.TestCase):
         for stopped in ("inactive", "failed", "deactivating"):
             self.assertEqual(control.lines(got("paused", collector=stopped))["collector"]["state"], "paused")
 
+    def test_what_is_on_its_way_is_no_problem(self):
+        """A pause turns the service off and then stops it, and resume turns it on and then starts it: between the two nobody has to do anything."""
+        for action, status, want in (("pause", got("paused"), "stopping"), ("pause", got("paused", collector="activating"), "stopping"),
+                                     ("resume", got("problem", collector="inactive"), "service starting"), ("resume", got("problem", collector="failed"), "service starting")):
+            self.assertEqual(control.lines(status, 120, 0, 3600, going=action)["collector"], {"state": "unknown", "detail": want})
+        for action in ("pause", "resume"):
+            self.assertEqual(control.lines(got(), 120, 0, 3600, going=action), control.lines(got(), 120, 0, 3600))
+            stopped = got("paused", collector="inactive")
+            self.assertEqual(control.lines(stopped, going=action), control.lines(stopped))
+
     def test_what_is_not_known_before_influxdb_has_answered(self):
         for status, known in ((got(), {"sensors"}), (got("paused", collector="inactive"), {"collector", "sensors", "influxdb"}),
                               (got(collector="failed"), {"collector", "sensors"}), (got(collector="activating"), {"collector", "sensors"}),
@@ -594,6 +604,81 @@ class Looks(Home):
         self.until(lambda: self.changes > changes)
         self.whole(overall="paused")
 
+    def test_what_changes_while_a_server_does_not_answer(self):
+        """The command pauses or resumes, or somebody stops the collector: what the look read when it began counts for FRESH seconds only."""
+        self.use(mock.patch.object(control, "FRESH", 0.4))
+        for status, want in ((got("paused", collector="inactive"), dict(overall="paused", paused=True)), (got(), dict(paused=False)),
+                             (got("problem", collector="inactive"), dict(overall="unavailable", paused=False))):
+            self.server.clear()
+            self.ask()
+            self.status = status
+            time.sleep(0.5)
+            changes = self.changes
+            self.until(lambda want=want: self.ask()["checking"] and self.states_are(**want))
+            for _ in range(3):
+                time.sleep(0.3)
+                self.ask(**want)
+            self.assertLessEqual(self.changes, changes + 3)
+        self.server.set()
+        self.whole(**want)
+
+    def states_are(self, **want):
+        s = self.control.status()
+        return all(s[name] == value for name, value in want.items())
+
+    def test_a_tray_that_has_its_answer_hears_of_such_a_change(self):
+        """It asked once, the facts took longer than WAIT to read, and it does not ask again by itself."""
+        self.use(mock.patch.object(control, "FRESH", 0.3))
+        self.server.clear()
+        self.ask(paused=False)
+        self.status = got("paused", collector="inactive")
+        time.sleep(0.4)
+        real = control._facts
+        with mock.patch.object(control, "_facts", lambda: time.sleep(0.6) or real()):
+            changes = self.changes
+            self.ask(paused=False)
+            self.until(lambda: self.changes > changes)
+        self.until(lambda: self.states_are(paused=True, overall="paused"))
+
+    def test_a_slow_server_still_gets_to_answer(self):
+        """What this PC says is read again and again meanwhile. Nothing is another, so the look that waits goes on."""
+        self.use(mock.patch.object(control, "FRESH", 0.1))
+        self.server.clear()
+        self.ask()
+        for _ in range(8):
+            time.sleep(0.15)
+            self.ask(overall="unknown")
+        self.assertEqual(self.looks, 1)
+        self.server.set()
+        self.until(lambda: self.states_are(overall="healthy"))
+
+    def test_a_pause_that_is_under_way_is_no_problem(self):
+        """The service is off already and ends: 'running although paused' would tell people to do what was just done."""
+        self.whole(overall="healthy")
+        self.server.clear()
+        self.gate.clear()
+        with mock.patch.object(control, "FRESH", 0):
+            self.control.pause()
+            self.status = got("paused")                     # the unit is off, and Telegraf still writes its last values
+            self.until(lambda: self.states_are(paused=True))
+            s = self.ask(actions={"pause": ""}, overall="unknown")
+            self.assertEqual(s["lines"]["collector"], {"state": "unknown", "detail": "stopping"})
+            self.server.set()
+            self.until(lambda: self.ask()["lines"]["influxdb"]["state"] == "healthy")
+            self.ask(overall="unknown")
+        self.server.clear()
+        self.gate.set()
+        self.until(lambda: self.ended)
+        self.ask_while_dead()
+        self.assertEqual(self.ended[0][:2], ("pause", True))
+
+    def test_a_pause_that_stopped_nothing_is_one(self):
+        self.use(mock.patch.object(setup, "pause", mock.Mock(side_effect=collector.CollectorError("It did not stop."))))
+        self.status = got("paused")
+        self.control.pause()
+        self.until(lambda: self.ended)
+        self.assertIn("running although paused", self.whole(overall="degraded")["lines"]["collector"]["detail"])
+
     def test_one_look_for_many_who_ask(self):
         self.server.clear()
         for _ in range(5):
@@ -814,6 +899,21 @@ class Modules(Home):
         self.control.stop_benchmark(False)
         self.until(lambda: len(self.ended) == 2)
         self.assertEqual(self.ended[1], ("benchmark", True, "interrupted: Before - 100 fps average"))
+
+    def test_no_benchmark_while_setup_runs(self):
+        with mock.patch.object(setup, "busy", lambda: True):
+            self.refused("Setup of LTFA is running. Wait until it is done.", self.control.start_benchmark, "Run", "", 0, 0, "")
+        self.gate.clear()
+        self.control.rescan()
+        self.refused("LTFA is still rescanning the hardware", self.control.start_benchmark, "Run", "", 0, 0, "")
+        self.assertIsNone(self.benchmarks.state()["running"])
+        self.gate.set()
+        self.until(lambda: self.ended)
+        self.start()
+        self.control.rescan()                           # a rescan restarts nothing
+        self.until(lambda: len(self.ended) == 2)
+        self.assertEqual(self.ended[1][:2], ("rescan", True))
+        self.control.stop_benchmark(False)
 
     def test_another_game(self):
         self.start(seconds=5)

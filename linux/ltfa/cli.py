@@ -56,7 +56,7 @@ def _parser() -> argparse.ArgumentParser:
     where.add_argument("--grafana-url", metavar="URL", help="a Grafana that is there; '' for none")
     where.add_argument("--database", default="", metavar="NAME", help="the database or bucket (pcmetrics)")
     where.add_argument("--org", default="", metavar="NAME", help="the organization, for InfluxDB 2.x")
-    where.add_argument("--days", type=int, metavar="N", help="days of history in a local or new database; 0 for all")
+    where.add_argument("--days", type=int, metavar="N", help="days of history in the database on this PC, where what is older is deleted, or in one made now; 0 for all")
     signs = s.add_argument_group("sign-ins for servers that are there", "With a user name and no file, the password is asked for.")
     for name, (_, about) in LOGINS.items():
         signs.add_argument(f"--{name}-user", default="", metavar="NAME", help=about)
@@ -265,6 +265,8 @@ def _choices(o: argparse.Namespace, asks: bool) -> setup.Choices:
 def _setup(o: argparse.Namespace) -> int:
     asks = not o.yes and sys.stdin.isatty()
     choices = _choices(o, asks)
+    if asks and (lost := setup.deletes_older(choices, store.load_settings())) and not _yes(f"{lost} Go on", False):
+        raise pcidentity.Cancelled("Nothing was changed.")
     _say(f"LTFA {program.version()} (beta)")
     code, ltfa = _result(setup.run(choices, _Progress(), ask=_which_pc if asks else None)), paths.command_name()
     _say(f"\nLater, in a terminal: {ltfa} status shows how it is doing, and {ltfa} --help what else there is.")

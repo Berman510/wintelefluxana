@@ -722,15 +722,17 @@ def state() -> dict:
     """
     Quick, from files. running: None, or {id, name, started, interrupted, open_because}: started in seconds since 1970, later than now
     while it waits; interrupted when nothing records it any more and finish() can close it, and then why it is still open: "restart" (of
-    the PC, or the program that recorded it ended) or "influxdb" (its result could not be worked out without it).
+    the PC, or the program that recorded it ended), "influxdb" (its result could not be worked out without it) or "not begun" (it was
+    cut short while it waited for its start: nothing was recorded, and finish() removes it).
     last: None, or {id, name, programs}: those that can be chosen, each {name, frames, seconds, fps, used}.
     """
     every = sessions()
     running = next((s for s in every if s["status"] == "running"), None)
     last = next((s for s in every if s["status"] != "running"), None)
     interrupted = bool(running) and not _is_recorded()
+    why = (running.get("openBecause") or ("restart" if _frames(running).exists() else "not begun")) if interrupted else ""
     return {"running": running and {"id": running["id"], "name": running["name"], "started": _parse(running["start"]).timestamp(),
-                                    "interrupted": interrupted, "open_because": running.get("openBecause", "restart") if interrupted else ""},
+                                    "interrupted": interrupted, "open_because": why},
             "last": last and {"id": last["id"], "name": last["name"], "programs": [
                 {"name": c["app"], "frames": c["frames"], "seconds": c["seconds"], "fps": c["fps"], "used": c["app"] == last["results"].get("app")}
                 for c in last.get("candidates", []) if _frames(last).exists()]}}
@@ -855,6 +857,10 @@ def run(request: dict, stop: threading.Event | None = None, report: Callable[[st
         except FileExistsError:
             raise Error("There is a benchmark with this name and time already.") from None
         _save(session)
+        # Only now: setup looks for a benchmark after it has taken its lock. So one of the two sees the other, whoever is first.
+        if setup.busy():
+            shutil.rmtree(place)
+            raise Error("Setup of LTFA is running. Wait until it is done.")
         _forget_frames(session)
         if delay:
             report(f"waiting {delay} seconds")
@@ -874,9 +880,7 @@ def run(request: dict, stop: threading.Event | None = None, report: Callable[[st
         _frames(session).touch(0o600)
         _save(session)
         report("measuring")
-        with contextlib.suppress(web.ClientError, store.SettingsError):
-            _Database().write([start_line(session)])
-            session["startSent"] = True
+        marked = _mark_start(start_line(session))
         recorder = _Recorder(_frames(session), start, begun)
         limit = seconds or math.inf
         while True:
@@ -885,13 +889,13 @@ def run(request: dict, stop: threading.Event | None = None, report: Callable[[st
                 recorder.collect()
             else:
                 recorder.touch()
-            _watch_clock(session, time.time() - start - passed)
+            _watch_clock(session, time.time() - start - (_uptime() - begun))         # read together: collect() can take long
             if passed >= limit or _stopped(stop, place):
                 break
             stop.wait(min(1, limit - passed))
         end = start + min(_uptime() - begun, limit)
-        session |= {"status": "running", "stopRequestedAt": _iso(_at(end)), "stopStatus": "aborted" if _cancelled(stop, place) else "completed",
-                    "captureStopped": recorder.problem}
+        session |= {"startSent": marked.is_set(), "stopRequestedAt": _iso(_at(end)), "captureStopped": recorder.problem,
+                    "stopStatus": "aborted" if _cancelled(stop, place) else "completed"}
         _save(session)
         report("working out the result")
         waits = time.monotonic() + LAST_REPORT
@@ -904,6 +908,19 @@ def run(request: dict, stop: threading.Event | None = None, report: Callable[[st
 def _uptime() -> float:
     """Seconds that go on while the PC sleeps, and when its clock is set."""
     return time.clock_gettime(time.CLOCK_BOOTTIME) if hasattr(time, "CLOCK_BOOTTIME") else time.monotonic()
+
+
+def _mark_start(line: str) -> threading.Event:
+    """Send the marker of the start beside the recording. InfluxDB can take a minute not to answer, and ltfa-frames keeps its reports for
+    half of one. The event is set when it has the marker. One that is sent again later is the same point."""
+    marked = threading.Event()
+
+    def send_() -> None:
+        with contextlib.suppress(web.ClientError, store.SettingsError, Error, OSError):
+            _Database().write([line])
+            marked.set()
+    threading.Thread(target=send_, name="start", daemon=True).start()
+    return marked
 
 
 def _watch_clock(session: dict, step: float) -> None:

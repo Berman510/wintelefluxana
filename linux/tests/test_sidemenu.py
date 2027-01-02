@@ -1,0 +1,1199 @@
+"""Tests of ltfa/sidemenu.py and sidemenu.js: what the panel says and does, the files, whose port it is, what comes back over it, and the
+entry in a stand-in for Steam's interface.
+
+The stand-in is a real Chromium with the real debugging protocol, whose program is called and placed as Steam's, and a page with the real React
+(fixtures/sidemenu-page.js) at the address Steam uses. The service runs beside it in a process of its own, which this file is too (--service),
+with the control service of test_control.py on a session bus of its own. That needs Linux, dbus-daemon, PyGObject and openssl, and:
+  LTFA_TEST_BROWSER  the program of a Chrome or Chromium; it is copied with its folder, runs without a screen and with a new profile
+  LTFA_TEST_REACT    a folder with the packages of fixtures/sidemenu-react.json
+"""
+import base64
+import hashlib
+import http.server
+import json
+import os
+import shutil
+import signal
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from ltfa import collector, control, paths, sidemenu
+from ltfa.sidemenu import Broken, Picks, WebSocket, panel
+from tests.test_control import HAS_BUS, WHY, Bus, GLib, Gio, got
+from tests.test_tray import STATES, benchmarks, state
+
+FIXTURES = Path(__file__).with_name("fixtures")
+BROWSER, REACT = os.environ.get("LTFA_TEST_BROWSER", ""), os.environ.get("LTFA_TEST_REACT", "")
+HAS_BROWSER = HAS_BUS and bool(BROWSER and REACT) and shutil.which("openssl") is not None
+WHY_BROWSER = f"{WHY}, openssl, and a browser and React in LTFA_TEST_BROWSER and LTFA_TEST_REACT"
+SECOND = float(os.environ.get("LTFA_TEST_SECOND", "1"))
+
+
+def free_port() -> int:
+    with socket.socket() as one:
+        one.bind(("127.0.0.1", 0))
+        return one.getsockname()[1]
+
+
+def until(what, seconds=15, says="it did not happen"):
+    end = time.monotonic() + seconds
+    while True:
+        found = what()
+        if found:
+            return found
+        if time.monotonic() > end:
+            raise AssertionError(says() if callable(says) else says)
+        time.sleep(0.02)
+
+
+# ---------------------------------------------------------------------- the stand-in for Steam
+
+def interface() -> bytes:
+    """The page: React as npm has it, and sidemenu-page.js."""
+    pins = json.loads((FIXTURES / "sidemenu-react.json").read_text(encoding="utf-8"))
+    for name, want in pins["files"].items():
+        found = base64.b64encode(hashlib.sha512((Path(REACT) / name).read_bytes()).digest()).decode()
+        if f"sha512-{found}" != want:
+            raise ValueError(f"{name} is not the pinned one")
+    text = 'const made = {}, parts = {}; function load(n) { if (!made[n]) { made[n] = { exports: {} }; parts[n](made[n], made[n].exports, load); } return made[n].exports; }\n'
+    for name, (package, path) in pins["modules"].items():
+        with tarfile.open(Path(REACT) / package) as tar:
+            text += f"parts[{json.dumps(name)}] = (module, exports, require) => {{\n{tar.extractfile(path).read().decode()}\n}};\n"
+    text += (FIXTURES / "sidemenu-page.js").read_text(encoding="utf-8")
+    return f"<!DOCTYPE html><meta charset=utf-8><title>SharedJSContext</title><div id=root></div><script>\n{text}\n</script>".encode()
+
+
+class FakeSteam:
+    """A browser that looks to the service like Steam's: its program, its switch, its port, its page."""
+
+    def __init__(self, home: Path, port: int, query: str = ""):
+        self.home, self.port, self.query, self.process = home, port, query, None
+        self.pages: list[Page] = []
+        self.place = home / ".local/share/Steam"
+        folder = self.place / "ubuntu12_64"
+        if not folder.exists():
+            shutil.copytree(Path(BROWSER).resolve().parent, folder, symlinks=True, ignore=shutil.ignore_patterns("default_apps", "WidevineCdm", "MEIPreload"))
+            (folder / Path(BROWSER).resolve().name).rename(folder / "steamwebhelper")
+            (home / ".steam").mkdir()
+            (home / ".steam/steam").symlink_to(self.place)
+        self.program = folder / "steamwebhelper"
+        page = interface()
+
+        class Answer(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                there = self.path.startswith("/routes/")
+                self.send_response(200 if there else 404)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(page) if there else 0))
+                self.end_headers()
+                if there:
+                    self.wfile.write(page)
+
+            def log_message(self, *_):
+                pass
+        key = home / "key.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=steamloopback.host", "-keyout", key, "-out", home / "cert.pem"],
+                       check=True, capture_output=True)
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(home / "cert.pem", key)
+        self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def start(self, query: str | None = None) -> "FakeSteam":
+        self.stop()                                             # one that a test which failed has left
+        self.query = self.query if query is None else query
+        env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")} | {"HOME": str(self.home)}
+        self.journal = open(self.home / "browser", "ab")
+        self.process = subprocess.Popen(
+            [self.program, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run", "--no-proxy-server", "--disable-popup-blocking",
+             "--disable-background-networking", "--disable-component-update", "--disable-sync", "--ignore-certificate-errors", "--window-size=420,760", f"--user-data-dir={self.home}/profile",
+             f"--remote-debugging-port={self.port}", f"--host-resolver-rules=MAP steamloopback.host:443 127.0.0.1:{self.server.server_port}",
+             f"https://steamloopback.host/routes/apprunning?{self.query}"], env=env, stdout=self.journal, stderr=self.journal, stdin=subprocess.DEVNULL, start_new_session=True)
+        until(lambda: self.find("SharedJSContext"), 30, "the browser did not start")
+        self.page = self.connect(self.find("SharedJSContext"))
+        until(lambda: self.page.ask("typeof standIn") == "object", 15, "the page did not start")
+        return self
+
+    def find(self, title: str) -> str:
+        try:
+            return next((p["id"] for p in sidemenu.pages(self.port) if p["title"] == title), "")
+        except Broken:
+            return ""
+
+    def stop(self) -> None:
+        if self.process:
+            os.killpg(self.process.pid, signal.SIGKILL)
+            self.process.wait(10)
+            self.journal.close()
+            while self.pages:
+                self.pages.pop().socket.close()
+            self.process = None
+
+    def close(self) -> None:
+        self.stop()
+        self.server.shutdown()
+        self.server.server_close()
+
+    def ask(self, script: str):
+        return self.page.ask(script)
+
+    def menu(self, number: int = 2) -> "Page":
+        """The window of the menu."""
+        return self.connect(until(lambda: self.find(f"QuickAccess_uid{number}"), 10, "no window of the menu"))
+
+    def connect(self, page: str) -> "Page":
+        self.pages.append(Page(self.port, page))
+        return self.pages[-1]
+
+
+class Page:
+    """The tests' own connection to a page."""
+
+    def __init__(self, port: int, page: str):
+        self.socket, self.number = WebSocket(port, page), 0
+
+    def call(self, method: str, **values):
+        self.number += 1
+        self.socket.send(json.dumps({"id": self.number, "method": method, "params": values}))
+        while True:
+            for text in self.socket.read():
+                message = json.loads(text)
+                if message.get("id") == self.number:
+                    if "error" in message:
+                        raise AssertionError(message["error"])
+                    return message["result"]
+
+    def ask(self, script: str):
+        result = self.call("Runtime.evaluate", expression=script, returnByValue=True, awaitPromise=True)
+        if "exceptionDetails" in result:
+            raise AssertionError(result["exceptionDetails"].get("exception", {}).get("description"))
+        return result["result"].get("value")
+
+    def picture(self, file: Path) -> None:
+        file.write_bytes(base64.b64decode(self.call("Page.captureScreenshot", format="png")["data"]))
+
+
+class Panel(unittest.TestCase):
+    """What is on the panel for each state of an install, and what its buttons do."""
+
+    def see(self, status, live=None, **more):
+        view, does = panel(status, live or {}, now=1272, **more)
+        json.dumps(view)
+        buttons = [b for b in view["buttons"] if "id" in b]
+        ids = [b["id"] for b in buttons]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(len(view["buttons"]), len({b["place"] for b in view["buttons"]}))
+        self.assertEqual({b["id"] for b in buttons if not b["off"]}, set(does))
+        for name in ids:
+            self.assertRegex(name, r"^[a-z0-9-]{1,30}$")
+            self.assertNotEqual(name, "back")
+        return view, does
+
+    def texts(self, status, **more):
+        return [f"[{b['text']}]" if b["off"] else b["text"] for b in self.see(status, **more)[0]["buttons"]]
+
+    def test_every_state_of_the_tray(self):
+        for name, s in STATES.items():
+            for section in ("", "benchmark", "programs", "export", "rescan"):
+                with self.subTest(f"{name}, {section}"):
+                    view, does = self.see(s["status"], error=s.get("error", ""), picks=Picks(section))
+                    self.assertNotIn("192.0.2.7", json.dumps(view))
+                    for do in does.values():
+                        self.assertNotIn("Links", do)
+
+    def test_everything_there_is(self):
+        self.assertEqual(self.texts(STATES["working, everything there is"]["status"]),
+                         ["Pause collection", "Start benchmark...", "Export diagnostics", "Rescan hardware...", "Update available: 2.3.0..."])
+        view, _ = self.see(STATES["working, everything there is"]["status"], {"game": "Game", "fps": 99.6, "fps_1_low": 61.2, "cpu_temperature": 60.1, "cpu_power": 45.0,
+                                                                            "gpu_temperature": 50, "gpu_hot_spot": 61, "gpu_power": 200, "gpu_usage": 98})
+        self.assertEqual((view["head"], view["values"][:2], len(view["values"])), ("Game", [["FPS", "100"], ["1% low", "61"]], 8))
+        self.assertIn({"text": "Not measured: CPU power - the system services are not installed", "dot": ""}, view["lines"])
+        self.assertIn("Desktop Mode", view["foot"])
+
+    def test_values_that_are_not_there(self):
+        self.assertEqual(self.see(state())[0]["values"], [])
+        self.assertEqual(self.see(state(), {"game": ""})[0]["head"], "No game is running")
+        self.assertEqual(self.see(state())[0]["head"], "")
+
+    def test_a_button_is_called_by_what_it_does(self):
+        """Steam's page shows an old list for a moment: a press then must not do the opposite of what stood there."""
+        self.assertEqual(self.see(state())[1]["pause"], ("call", "Pause", "", ()))
+        paused = self.see(STATES["paused"]["status"])
+        self.assertEqual(paused[1]["resume"], ("call", "Resume", "", ()))
+        self.assertNotIn("pause", paused[1])
+        self.assertEqual(self.see(STATES["benchmark runs"]["status"])[1]["stop"], ("call", "StopBenchmark", "(b)", (False,)))
+        self.assertEqual(self.see(STATES["benchmark runs"]["status"])[1]["cancel"], ("call", "StopBenchmark", "(b)", (True,)))
+        self.assertEqual(self.see(STATES["benchmark cut short by a restart"]["status"])[1]["finish"], ("call", "StopBenchmark", "(b)", (False,)))
+        self.assertEqual({b["place"] for name in ("benchmark runs", "working, everything there is", "paused") for b in self.see(STATES[name]["status"])[0]["buttons"]
+                          if "enchmark" in b["text"] and "Cancel" not in b["text"]}, {"benchmark"}, "and it keeps its place on the screen")
+
+    def test_what_a_benchmark_is_started_with(self):
+        status, picks, seen = state(benchmarks=benchmarks()), Picks("benchmark"), set()
+        self.assertEqual(self.see(status, picks=picks)[1]["start"], ("call", "StartBenchmark", "(ssuus)", ("Benchmark", "", 120, 10, "")))
+        for name in ("game", *["length"] * 6, *["delay"] * 4):
+            picks = self.see(status, picks=picks)[1][name][1]
+            seen.add(self.see(status, picks=picks)[1]["start"][3])
+        self.assertEqual(picks, Picks("benchmark", "Game"), "once around")
+        self.assertEqual({v[0:2] for v in seen}, {("Game", "Game")})
+        self.assertEqual(({v[2] for v in seen}, {v[3] for v in seen}), ({0, 60, 120, 180, 300, 600}, {0, 10, 30, 60}))
+        for name, game, seconds, delay, notes in seen:
+            control.benchmark_request(name, game, seconds, delay, notes)
+        gone = state(benchmarks=benchmarks() | {"games": []})
+        self.assertEqual(self.see(gone, picks=picks)[1]["start"][3][:2], ("Benchmark", ""), "the chosen game has ended")
+
+    def test_one_that_was_cut_short_before_its_start_can_only_be_removed(self):
+        runs = STATES["benchmark cut short by a restart"]["status"]["benchmarks"]["running"] | {"open_because": "not begun"}
+        view, does = self.see(state(benchmarks=benchmarks() | {"running": runs}))
+        self.assertNotIn("finish", does)
+        self.assertEqual(does["cancel"], ("call", "StopBenchmark", "(b)", (True,)))
+        self.assertIn("nothing was recorded", next(b["text"] for b in view["buttons"] if b.get("id") == "cancel"))
+
+    def test_the_game_of_the_last_one(self):
+        _, does = self.see(STATES["two programs drew in the last one"]["status"], picks=Picks("programs"))
+        self.assertNotIn("program-0", does, "that is the one it has")
+        self.assertEqual(does["program-1"], ("call", "ChooseGame", "(ss)", ("1", "Launcher")))
+
+    def test_the_last_result(self):
+        for good, text, shown in ((True, "Exported.", "Exported."), (False, "No.", "Nothing was exported: No."), (True, "", None)):
+            for at, there in ((1000, True), (600, False), (2000, False)):
+                notes = self.see(state(exports=True, result={"action": "export", "good": good, "text": text, "at": at}))[0]["notes"]
+                self.assertEqual(notes, [{"text": shown, "bad": not good}] if shown and there else [])
+        self.assertEqual(self.see(state(), said=(False, "Refused."))[0]["notes"], [{"text": "Refused.", "bad": True}])
+
+    def test_an_update_is_installed_in_desktop_mode(self):
+        answer = {"state": "available", "installed": "2.2.0", "latest": "2.3.0", "problem": "", "for_linux": True}
+        good, text = sidemenu._update_text(answer)
+        self.assertTrue(good)
+        self.assertIn("2.3.0", text)
+        self.assertIn("Desktop Mode", text)
+        self.assertEqual(sidemenu._update_text(answer | {"state": "failed", "problem": "Cannot reach GitHub."}), (False, "Could not check for updates. Cannot reach GitHub."))
+        self.assertTrue(sidemenu._update_text(answer | {"state": "current"})[0])
+
+
+class Files(unittest.TestCase):
+    """Turning it on and off, Steam's switch, and what others get to know."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name).resolve()
+        self.calls, self.fails = [], ""
+        for patch in (mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_DATA_HOME": "", "XDG_CONFIG_HOME": "", "XDG_STATE_HOME": "", "LTFA_TEST_ROOT": ""}),
+                      mock.patch.object(collector, "systemctl", self.systemctl), mock.patch.object(sidemenu, "DECKY_UNIT", self.home / "plugin_loader.service")):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.steam = self.home / ".steam/steam"
+        self.steam.mkdir(parents=True)
+        self.switch, self.said = self.steam / ".cef-enable-remote-debugging", []
+
+    def systemctl(self, *arguments, check=True):
+        self.calls.append(arguments[0])
+        if arguments[0] == self.fails and check:
+            raise collector.CollectorError("made up")
+        return ""
+
+    def off(self):
+        self.said.clear()
+        self.assertEqual(sidemenu.remove(self.said.append), [])
+
+    def left(self):
+        return sorted(p.relative_to(self.home).as_posix() for p in self.home.rglob("*") if p.is_file())
+
+    def test_on_and_off_leaves_nothing(self):
+        self.assertEqual(sidemenu.state()["state"], "off")
+        self.assertIn("Restart Steam once", sidemenu.install(True))
+        self.assertTrue(self.switch.exists())
+        self.assertEqual(self.calls, ["daemon-reload", "reset-failed", "enable", "restart"])
+        self.assertEqual(sidemenu.state(), {"state": "waiting", "text": "starting", "at": 0})
+        self.assertIn('ltfa/sidemenu.py"', sidemenu.files()[0].read_text())
+        self.off()
+        self.assertEqual((self.left(), self.said), ([], ["Steam's debugging port closes at Steam's next start."]))
+        self.assertFalse((self.home / ".local/state/ltfa").exists())
+
+    def test_it_is_off_until_it_is_turned_on(self):
+        self.assertEqual(sidemenu.install(), "")
+        self.assertEqual((self.left(), self.calls), ([], []))
+        self.off()
+
+    def test_a_newer_version_leaves_it_on(self):
+        sidemenu.install(True)
+        sidemenu.files()[0].write_text("old")
+        self.calls.clear()
+        self.assertEqual(sidemenu.install(), "")
+        self.assertEqual(sidemenu.files()[0].read_text(), sidemenu.unit())
+        self.assertEqual(self.calls, ["daemon-reload", "reset-failed", "try-restart"])
+        sidemenu.install(True)
+        self.off()
+        self.assertEqual(self.left(), [], "it still knows that the switch is ours")
+
+    def test_a_switch_that_was_there_stays(self):
+        self.switch.touch()
+        self.assertNotIn("Restart Steam once.", sidemenu.install(True))
+        self.off()
+        self.assertEqual(self.left(), [".steam/steam/.cef-enable-remote-debugging"])
+        self.assertIn("not made by LTFA", self.said[0])
+
+    def test_our_switch_stays_while_decky_is_there(self):
+        for place in ("plugin_loader.service", "homebrew/services/PluginLoader"):
+            sidemenu.install(True)
+            decky = self.home / place
+            decky.parent.mkdir(parents=True, exist_ok=True)
+            decky.touch()
+            self.assertIn("Decky Loader uses it", sidemenu.warning())
+            self.off()
+            self.assertTrue(self.switch.exists())
+            self.assertIn("Decky Loader uses it", self.said[0])
+            decky.unlink()
+            self.switch.unlink()
+            self.assertNotIn("Decky", sidemenu.warning())
+
+    def test_a_switch_that_somebody_made_anew_is_not_ours(self):
+        sidemenu.install(True)
+        os.utime(self.switch, (1, 1))               # Decky's installer touches it
+        self.off()
+        self.assertTrue(self.switch.exists())
+        self.switch.unlink()
+        sidemenu.install(True)
+        self.switch.unlink()                        # Decky's uninstaller deletes it
+        self.off()
+        self.assertEqual((self.left(), self.said), ([], []))
+
+    def test_what_fails_leaves_it_off(self):
+        for self.fails in ("daemon-reload", "enable", "restart"):
+            with self.assertRaises(collector.CollectorError):
+                sidemenu.install(True)
+            self.assertEqual(self.left(), [], self.fails)
+        self.steam.rmdir()
+        with self.assertRaises(sidemenu.SideMenuError) as raised:
+            sidemenu.install(True)
+        self.assertIn("Start Steam once", str(raised.exception))
+        self.assertEqual(self.left(), [])
+
+    def test_what_others_get_to_know(self):
+        sidemenu.install(True)
+        sidemenu._remember("ready", "in Steam's quick access menu")
+        first = sidemenu.state()
+        self.assertEqual((first["state"], first["text"]), ("ready", "in Steam's quick access menu"))
+        sidemenu._remember("unsupported", "not supported by this Steam version")
+        sidemenu._remember("waiting", "it is in Game Mode only")
+        self.assertEqual(sidemenu.state()["state"], "unsupported", "Desktop Mode is where the tray shows it")
+        sidemenu._remember("ready", "in Steam's quick access menu")
+        sidemenu._remember("waiting", "it is in Game Mode only")
+        self.assertEqual(sidemenu.state()["state"], "waiting")
+        for text in ("", "[]", "{", '{"state": "odd", "text": "x", "at": 1}', '{"state": "ready", "text": 1, "at": 1}'):
+            sidemenu._state_file().write_text(text)
+            self.assertEqual(sidemenu.state()["text"], "starting", text)
+        sidemenu.install(True)
+        self.off()
+        self.assertEqual((self.left(), sidemenu.state()["state"]), ([], "off"))
+
+    def test_the_warning_says_what_it_means(self):
+        for text in ("debugging port", "any program on this PC", "control Steam's interface", "act in Steam as you", "turn the side menu off and restart Steam"):
+            self.assertIn(text, sidemenu.warning())
+
+
+class Port:
+    """A server that answers as it is told: http, a function that gets the connection and the head of each request."""
+
+    def __init__(self, test, answer):
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.port, self.answer, self.open = self.server.getsockname()[1], answer, []
+        test.addCleanup(self.close)
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            try:
+                connection, _ = self.server.accept()
+            except OSError:
+                return
+            self.open.append(connection)
+            threading.Thread(target=self.one, args=(connection,), daemon=True).start()
+
+    def one(self, connection):
+        head = b""
+        try:
+            while b"\r\n\r\n" not in head:
+                if not (data := connection.recv(4096)):
+                    return
+                head += data
+            self.answer(connection, head.decode())
+        except OSError:
+            pass
+
+    def close(self):
+        self.server.close()
+        for one in self.open:
+            one.close()
+
+
+def listing(body: str, more: str = "") -> bytes:
+    return f"HTTP/1.1 200 OK\r\nContent-Length: {len(body.encode())}\r\n{more}\r\n{body}".encode()
+
+
+def welcome(head: str) -> bytes:
+    key = next(line.split(": ")[1] for line in head.split("\r\n") if line.lower().startswith("sec-websocket-key"))
+    accept = base64.b64encode(hashlib.sha1(f"{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11".encode()).digest()).decode()
+    return f"HTTP/1.1 101 WebSocket Protocol Handshake\r\nUpgrade: WebSocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n".encode()
+
+
+def frame(data, kind: int = 1, last: bool = True, size: int | None = None) -> bytes:
+    data = data.encode() if isinstance(data, str) else data
+    size = len(data) if size is None else size
+    length = bytes([size]) if size < 126 else b"\x7e" + struct.pack(">H", size) if size < 65536 else b"\x7f" + struct.pack(">Q", size)
+    return bytes([(0x80 if last else 0) | kind]) + length + data
+
+
+PAGE = {"id": "ABC-1", "type": "page", "title": "SharedJSContext", "url": "https://steamloopback.host/routes/x"}
+
+
+class Protocol(unittest.TestCase):
+    """HTTP and WebSocket against a server that is broken or means harm."""
+
+    def setUp(self):
+        patch = mock.patch.object(sidemenu, "PATIENCE", 1)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def socket(self, *parts, pause=0.0):
+        """A WebSocket whose server sends these after the welcome, and what it got is in self.heard."""
+        self.heard = bytearray()
+
+        def answer(connection, head):
+            connection.sendall(welcome(head) + (parts[0] if parts and not pause else b""))
+            for part in parts if pause else parts[1:]:
+                time.sleep(pause)
+                connection.sendall(part)
+            while data := connection.recv(4096):
+                self.heard += data
+        one = WebSocket(Port(self, answer).port, "ABC-1")
+        self.addCleanup(one.close)
+        return one
+
+    def read(self, one, count=1):
+        found = list(one._messages())
+        while len(found) < count:
+            found += one.read()
+        return found
+
+    def test_pages(self):
+        odd = [PAGE, 1, {"type": "page"}, PAGE | {"id": "../x"}, PAGE | {"id": "a b"}, PAGE | {"type": "iframe"}, PAGE | {"title": None}]
+        heads = []
+        port = Port(self, lambda c, head: (heads.append(head), c.sendall(listing(json.dumps(odd))))).port
+        self.assertEqual(sidemenu.pages(port), [{k: PAGE[k] for k in ("id", "title", "url")}])
+        self.assertTrue(heads[0].startswith(f"GET /json HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"))
+        self.assertNotIn("Origin", heads[0])
+        self.assertEqual(sidemenu.pages(Port(self, lambda c, head: c.sendall(listing('{"a": 1}'))).port), [])
+
+    def test_answers_that_are_none(self):
+        for name, data in {"nothing": b"", "no HTTP": b"SSH-2.0-x\r\n\r\n", "no length": b"HTTP/1.1 200 OK\r\n\r\n[]", "an error": b"HTTP/1.1 500 X\r\nContent-Length: 2\r\n\r\n[]",
+                           "elsewhere": b"HTTP/1.1 302 Found\r\nLocation: http://192.0.2.1/\r\nContent-Length: 0\r\n\r\n", "no JSON": listing("<html>"), "deep": listing("[" * 100000),
+                           "a length that lies": b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n[]", "much too long": b"HTTP/1.1 200 OK\r\nContent-Length: 999999999\r\n\r\n",
+                           "minus": b"HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\n", "an endless head": b"HTTP/1.1 200 OK\r\n" + b"X: y\r\n" * 9000}.items():
+            with self.subTest(name):
+                began = time.monotonic()
+                with self.assertRaises(Broken):
+                    sidemenu.pages(Port(self, lambda c, head, data=data: (c.sendall(data), c.shutdown(socket.SHUT_WR))).port)
+                self.assertLess(time.monotonic() - began, 3)
+
+    def test_one_that_is_slow_is_given_up(self):
+        def drip(connection, head):
+            for _ in range(100):
+                connection.sendall(b"H")
+                time.sleep(0.1)
+        began = time.monotonic()
+        for answer in (drip, lambda c, head: time.sleep(5)):
+            with self.assertRaises(Broken):
+                sidemenu.pages(Port(self, answer).port)
+        self.assertLess(time.monotonic() - began, 4, "the time is for all of it")
+        with self.assertRaises(Broken):
+            sidemenu.pages(free_port())
+
+    def test_a_welcome_that_is_none(self):
+        for change in (lambda w: w.replace(b"Accept: ", b"Accept: x"), lambda w: w.replace(b"101", b"200"), lambda w: w.replace(b"Upgrade: WebSocket", b"Upgrade: h2c"),
+                       lambda w: b"HTTP/1.1 403 Forbidden\r\n\r\n"):
+            with self.assertRaises(Broken):
+                WebSocket(Port(self, lambda c, head, change=change: c.sendall(change(welcome(head)))).port, "ABC-1")
+
+    def test_messages_of_every_size_and_in_pieces(self):
+        for size in (0, 1, 125, 126, 65535, 65536, 300000):
+            text = "\u00fc" * (size // 2) + "x" * (size % 2)
+            self.assertEqual(self.read(self.socket(frame(text))), [text])
+        whole = frame("one") + frame("tw", last=False) + frame("ping", 9) + frame("o", 0) + frame("three")
+        self.assertEqual(self.read(self.socket(whole), 3), ["one", "two", "three"])
+        drops = [whole[n:n + 1] for n in range(len(whole))]
+        self.assertEqual(self.read(self.socket(*drops, pause=0.002), 3), ["one", "two", "three"])
+        half = "\u00fc".encode()
+        self.assertEqual(self.read(self.socket(frame(half[:1], last=False) + frame(half[1:], 0))), ["\u00fc"], "a letter in two frames")
+
+    def test_what_we_send(self):
+        for size in (0, 5, 125, 126, 65535, 65536):
+            one, text = self.socket(frame("hi")), "y" * size
+            one.send(text)
+            want = 6 + size + (0 if size < 126 else 2 if size < 65536 else 8)
+            until(lambda: len(self.heard) >= want)
+            got_, begin = bytes(self.heard), want - size - 4
+            self.assertEqual((len(got_), got_[0], got_[1] & 0x80), (want, 0x81, 0x80))
+            mask = got_[begin:begin + 4]
+            self.assertEqual(bytes(b ^ mask[n % 4] for n, b in enumerate(got_[begin + 4:])).decode(), text)
+
+    def test_a_ping_is_answered(self):
+        self.read(self.socket(frame("are you there", 9) + frame("x")))
+        until(lambda: len(self.heard) >= 19)
+        self.assertEqual(self.heard[0], 0x8a)
+
+    def test_frames_that_are_not_allowed(self):
+        for name, data in {"masked": b"\x81\x81abcdx", "an extension": b"\xc1\x01x", "binary": frame("x", 2), "unknown": frame("x", 3), "a rest without a beginning": frame("x", 0),
+                           "two beginnings": frame("x", last=False) + frame("y"), "a long ping": frame("x" * 126, 9), "a ping in pieces": frame("x", 9, False), "no text": frame(b"\xff\xfe"),
+                           "much too long": frame("x", size=1 << 40), "longer than anything": frame("x", size=(1 << 64) - 1), "the end": frame(b"\x03\xe8", 8),
+                           "endless pieces": frame(b"x" * (1 << 20), last=False) + frame(b"x" * (1 << 20), 0, False) * 4}.items():
+            with self.subTest(name):
+                one = self.socket(data)
+                with self.assertRaises(Broken) as caught:
+                    for _ in range(200):
+                        self.read(one)
+                self.assertNotIn("no answer", str(caught.exception), "it is refused at once, and not waited for")
+                self.assertLess(len(one._data), 6 << 20)
+
+
+@unittest.skipUnless(os.name == "posix", "needs Linux")
+class Owner(unittest.TestCase):
+    """Whose port it is, with real processes."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name).resolve()
+        patch = mock.patch.dict(os.environ, {"HOME": str(self.home)})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.steam = self.home / ".local/share/Steam"
+        (self.steam / "ubuntu12_64").mkdir(parents=True)
+        (self.home / ".steam").mkdir()
+        (self.home / ".steam/steam").symlink_to(self.steam)
+
+    def listen(self, program: Path, address="127.0.0.1", accept=False) -> int:
+        program.parent.mkdir(parents=True, exist_ok=True)
+        if not program.exists():
+            shutil.copy(os.path.realpath(sys.executable), program)
+        text = f"import socket, time; s = socket.create_server(({address!r}, 0)); print(s.getsockname()[1], flush=True)\n"
+        text += "k = []\nwhile True: k.append(s.accept())" if accept else "time.sleep(60)"
+        process = subprocess.Popen([program, "-c", text], stdout=subprocess.PIPE, text=True, env={"PYTHONHOME": sys.base_prefix, "LD_LIBRARY_PATH": os.environ.get("LD_LIBRARY_PATH", "")})
+        self.addCleanup(lambda: (process.kill(), process.wait(10), process.stdout.close()))
+        return int(process.stdout.readline())
+
+    def test_steam(self):
+        port = self.listen(self.steam / "ubuntu12_64/steamwebhelper", accept=True)
+        who, process = sidemenu.owner(port)
+        self.assertEqual(who, "steam")
+        with socket.create_connection(("127.0.0.1", port)) as one:
+            until(lambda: sidemenu._speaks_to(one, process))
+            self.assertFalse(sidemenu._speaks_to(one, Path("/proc/self")))
+
+    def test_others(self):
+        self.assertEqual(sidemenu.owner(free_port()), ("nobody", None))
+        for program in (self.home / "elsewhere/steamwebhelper", self.steam / "ubuntu12_64/other", self.home / ".local/share/Steam-not/steamwebhelper"):
+            self.assertEqual(sidemenu.owner(self.listen(program)), ("other", None), program)
+        with socket.create_server(("127.0.0.1", 0)) as own:
+            port = own.getsockname()[1]
+            self.assertEqual(sidemenu.owner(port)[0], "other")
+            with mock.patch.object(os, "getuid", lambda: 4321):
+                self.assertEqual(sidemenu.owner(port)[0], "account")
+
+    def test_what_cannot_be_known_counts_as_no(self):
+        port = self.listen(self.steam / "ubuntu12_64/steamwebhelper")
+        with mock.patch.object(os, "scandir", side_effect=PermissionError):
+            self.assertEqual(sidemenu.owner(port), ("other", None))
+        real = os.readlink
+
+        def hidden(path, *more, **how):
+            if str(path).startswith("/proc/"):
+                raise PermissionError
+            return real(path, *more, **how)
+        with mock.patch.object(os, "readlink", hidden):
+            self.assertEqual(sidemenu.owner(port), ("other", None))
+
+
+@unittest.skipUnless(HAS_BUS, WHY)
+class Answers(unittest.TestCase):
+    """The connection to Steam's page when what comes from there is broken or means harm. Only the check of the port's owner is left out."""
+
+    def setUp(self):
+        self.told, self.heard, self.asked = [], [], []
+        for patch in (mock.patch.multiple(sidemenu, WAIT=0.2, CHECK=0.5, SOON=0.1, SETTLE=0.4, ANSWER=1, PATIENCE=1),
+                      mock.patch.object(sidemenu, "owner", lambda port: ("steam", Path("/proc/self"))), mock.patch.object(sidemenu, "_speaks_to", lambda *_: True),
+                      mock.patch.object(sys, "stderr", open(os.devnull, "w"))):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.addCleanup(sys.stderr.close)
+        self.answers = {"Runtime.evaluate": {"result": {"type": "object", "objectId": "1"}}, "Runtime.addBinding": {}, "Runtime.removeBinding": {},
+                        "look": {"state": "in", "game_mode": True}, "show": True, "remove": True}
+        self.extra = {}                         # what comes after the answer to a method
+
+    def answer(self, connection, head):
+        if head.startswith("GET /json"):
+            connection.sendall(listing(json.dumps([PAGE])))
+            return
+        connection.sendall(welcome(head))
+        data = b""
+        while True:
+            while len(data) < 2 or len(data) < self.size(data):
+                if not (got_ := connection.recv(65536)):
+                    return
+                data += got_
+            size, begin = self.size(data), self.begin(data)
+            mask, body, data = data[begin - 4:begin], data[begin:size], data[size:]
+            if (text := bytes(b ^ mask[n % 4] for n, b in enumerate(body)))[:1] != b"{":
+                continue
+            message = json.loads(text)
+            name = message["method"]
+            if name == "Runtime.callFunctionOn":
+                name = next(n for n in ("look", "show", "remove") if f"this.{n}(" in message["params"]["functionDeclaration"])
+                self.asked.append((name, message["params"]["arguments"]))
+                result = {"result": {"type": "object", "value": self.answers[name]}}
+            else:
+                self.asked.append((name, None))
+                result = self.answers[name]
+            if result is not None:
+                connection.sendall(result if isinstance(result, bytes) else frame(json.dumps({"id": message["id"], "result": result})))
+            for more in self.extra.pop(name, ()):
+                connection.sendall(more)
+
+    @staticmethod
+    def begin(data):
+        return 6 + {126: 2, 127: 8}.get(data[1] & 0x7f, 0)
+
+    def size(self, data):
+        short = data[1] & 0x7f
+        if len(data) < self.begin(data):
+            return 1 << 40
+        return self.begin(data) + (short if short < 126 else int.from_bytes(data[2:self.begin(data) - 4], "big"))
+
+    def steam(self):
+        one = sidemenu.Steam(GLib, lambda *what: self.heard.append(what), self.tell, Port(self, self.answer).port)
+        self.addCleanup(lambda: (setattr(one, "ending", True), one._lost("the test is over"), one.timer and GLib.source_remove(one.timer)))
+        one.start()
+        return one
+
+    def tell(self, *what):
+        if self.told[-1:] != [what]:            # each look says it again
+            self.told.append(what)
+
+    def turn(self, what, seconds=8):
+        end = time.monotonic() + seconds
+        while not what():
+            self.assertLess(time.monotonic(), end, f"{self.told} {self.heard} {self.asked}")
+            GLib.MainContext.default().iteration(False)
+            time.sleep(0.002)
+
+    def rest(self, seconds=0.3):
+        end = time.monotonic() + seconds
+        self.turn(lambda: time.monotonic() > end)
+
+    def says(self, *payloads):
+        return [frame(json.dumps({"method": "Runtime.bindingCalled", "params": {"name": "ltfaSidemenu", "payload": p if isinstance(p, str) else json.dumps(p)}})) for p in payloads]
+
+    def test_presses_are_checked(self):
+        deep = "[" * 200
+        self.extra["look"] = self.says({"do": "open"}, {"do": "press", "id": "pause"}, {"do": "press", "id": "Pause; rm"}, {"do": "press", "id": ["pause"]}, {"do": "press"},
+                                       {"do": "press", "id": "x" * 31}, {"do": "run", "id": "pause"}, "", "1", "null", "nonsense", deep, {"do": "press", "id": "pause", "more": "x" * 400},
+                                       {"do": {"a": 1}}, {"do": "close"}) + [
+            frame(json.dumps({"method": "Runtime.bindingCalled", "params": {"name": "other", "payload": '{"do": "open"}'}})), frame(json.dumps({"method": "Runtime.bindingCalled", "params": 1})),
+            frame(json.dumps({"method": "Runtime.bindingCalled", "params": {"name": "ltfaSidemenu", "payload": {"do": "open"}}})), frame(json.dumps({"id": 77, "result": {}})),
+            frame(json.dumps({"id": True})), frame(json.dumps({"id": [1]}))]
+        one = self.steam()
+        self.turn(lambda: self.told == [("ready", "in Steam's quick access menu")])
+        self.rest()
+        self.assertEqual(self.heard, [("open", ""), ("press", "pause"), ("close", "")])
+        self.assertTrue(one.connection)
+
+    def test_too_many_messages_end_the_connection(self):
+        self.extra["look"] = self.says(*[{"do": "press", "id": "pause"}] * 500)
+        one = self.steam()
+        self.turn(lambda: any(t[0] == "waiting" for t in self.told))
+        self.assertIsNone(one.connection)
+        self.assertLessEqual(self.heard.count(("press", "pause")), 60)
+
+    def test_what_cannot_be_used_ends_the_connection(self):
+        for bad in (frame("no JSON"), frame("[1]"), frame("[" * 100000), frame(b"\xff"), b"\xff\xff" + b"\xff" * 20, frame("", 8)):
+            self.told.clear()
+            self.answers["look"], self.extra["look"] = {"state": "in"}, [bad]
+            self.steam()
+            self.turn(lambda: [t[0] for t in self.told][:3] == ["ready", "waiting", "ready"])      # and it comes back
+
+    def test_without_an_answer_it_is_given_up(self):
+        for silent in ("Runtime.evaluate", "Runtime.addBinding"):
+            kept, self.answers[silent] = self.answers[silent], None
+            self.told.clear()
+            self.steam()
+            self.turn(lambda: ("waiting", "Steam is not running") in self.told)
+            self.answers[silent] = kept
+            self.turn(lambda: self.told[-1][0] == "ready")
+
+    def test_answers_of_another_shape(self):
+        for name, bad in (("Runtime.evaluate", {"result": 1}), ("Runtime.evaluate", {"result": {"objectId": 5}}), ("Runtime.evaluate", {"exceptionDetails": {}, "result": {"objectId": "1"}}),
+                          ("look", None), ("look", [1]), ("look", "in"), ("look", {"state": {"in": 1}, "game_mode": True})):
+            kept, self.answers[name] = self.answers[name], bad
+            self.told.clear()
+            one = self.steam()
+            self.turn(lambda: "look" in [n for n, _ in self.asked] or self.told)
+            self.rest(1)
+            self.assertNotIn("ready", [t[0] for t in self.told], bad)
+            self.assertTrue(one.connection, bad)
+            self.answers[name] = kept
+
+    def test_not_supported_only_after_a_while_in_game_mode(self):
+        self.answers["look"] = {"state": "none", "game_mode": False}
+        self.steam()
+        self.rest(1.5)
+        self.assertEqual({t[0] for t in self.told}, {"waiting"}, "Desktop Mode")
+        self.answers["look"] = {"state": "unfit", "why": "no bar of icons", "game_mode": True}
+        began = time.monotonic()
+        self.turn(lambda: self.told[-1] == ("unsupported", "not supported by this Steam version"))
+        self.assertGreater(time.monotonic() - began, 0.3)
+        self.answers["look"] = {"state": "in"}
+        self.turn(lambda: self.told[-1][0] == "ready")
+
+    def test_values_are_never_part_of_a_program(self):
+        one, seen = self.steam(), []
+        self.turn(lambda: self.told)
+        evil = {"head": "');alert(1);//\u2028`${1}", "__proto__": {"x": 1}}
+        one.show(evil, seen.append)
+        self.turn(lambda: seen)
+        self.assertEqual((seen, self.asked[-1]), ([True], ("show", [{"value": evil}])))
+
+    def test_the_end(self):
+        one, done = self.steam(), []
+        self.turn(lambda: self.told)
+        one.stop(lambda: done.append(1))
+        self.turn(lambda: done)
+        self.assertEqual([n for n, _ in self.asked][-2:], ["remove", "Runtime.removeBinding"])
+        self.answers["remove"] = None
+        silent = self.steam()
+        self.told.clear()
+        self.turn(lambda: self.told)
+        done.clear()
+        self.answers["Runtime.removeBinding"] = None
+        began = time.monotonic()
+        silent.stop(lambda: done.append(1))
+        self.turn(lambda: done)
+        self.assertLess(time.monotonic() - began, 4)
+
+    def test_why_it_waits(self):
+        for who, switch, runs, want in (("account", True, True, "blocked"), ("other", True, True, "blocked"), ("nobody", True, False, "waiting"), ("nobody", True, True, "restart"),
+                                        ("nobody", False, True, "restart")):
+            with mock.patch.object(sidemenu, "owner", lambda port, who=who: (who, None)), mock.patch.object(sidemenu, "_steam_runs", lambda runs=runs: runs), \
+                    mock.patch.object(sidemenu, "_switch", lambda switch=switch: Path("/proc/self" if switch else "/nowhere")):
+                self.told.clear()
+                one = self.steam()
+                self.turn(lambda: self.told and self.told[-1][0] == want)
+                if want == "restart":
+                    self.assertEqual(self.told[0], ("waiting", "Steam is starting"))
+                    self.assertIn("restart Steam once" if switch else "off and on again", self.told[-1][1])
+                one.ending = True
+                GLib.source_remove(one.timer)
+                one.timer = 0
+        self.assertEqual(self.asked, [], "nothing was sent to anybody")
+
+    def test_another_end_of_the_connection_gets_nothing(self):
+        with mock.patch.object(sidemenu, "_speaks_to", lambda *_: False):
+            self.steam()
+            self.turn(lambda: self.told)
+            self.rest()
+        self.assertEqual((self.told[0][0], self.asked), ("blocked", []))
+
+
+@unittest.skipUnless(HAS_BROWSER, WHY_BROWSER)
+class InSteam(unittest.TestCase):
+    """The service, the real script, the real protocol and the real React."""
+
+    def setUp(self):
+        self.bus = Bus(self, modules=True)
+        self.home = self.bus.folder
+        self.port = free_port()
+        self.steam = FakeSteam(self.home, self.port)
+        self.addCleanup(self.steam.close)
+        self.service = None
+
+    def serve(self):
+        self.journal = open(self.home / "sidemenu-journal", "ab")
+        self.service = subprocess.Popen([sys.executable, "-B", __file__, "--service", str(self.port)], env=self.bus.env | {"LTFA_TEST_SECOND": str(SECOND)},
+                                        stdout=self.journal, stderr=self.journal)
+        self.addCleanup(self.end)
+
+    def end(self, number=signal.SIGTERM):
+        if self.service:
+            self.service.send_signal(number)
+            self.assertIn(self.service.wait(10), (0, -number))
+            self.service = None
+            self.journal.close()
+
+    def said(self):
+        return (self.home / "sidemenu-journal").read_text()
+
+    def forget(self):
+        with mock.patch.dict(os.environ, self.bus.env):
+            sidemenu._state_file().unlink()
+
+    def state(self):
+        with mock.patch.dict(os.environ, self.bus.env):
+            return sidemenu._read(sidemenu._state_file()).get("state")
+
+    def ready(self, query="", decky=False):
+        """Game Mode with the entry in it, and our tab open."""
+        s = self.steam.start(query)
+        s.ask("standIn.gameMode()")
+        until(lambda: s.ask("standIn.bars"))
+        if decky:
+            s.ask("standIn.decky()")
+        self.serve()
+        until(lambda: self.state() == "ready", says=self.said)
+        return s
+
+    def opened(self, query="", decky=False):
+        s = self.ready(query, decky)
+        s.ask("standIn.open()")
+        s.ask("standIn.choose(998)")
+        self.shows("Collector: healthy - running")
+        return s
+
+    def shows(self, *texts, seconds=15):
+        def there():
+            shown = self.steam.ask("standIn.shown()")
+            return all(text in shown for text in texts)
+        until(there, seconds, lambda: f"{texts} not in {self.steam.ask('[standIn.shown(), standIn.entries(), standIn.errors]')}\n{self.said()}")
+
+    def press(self, *buttons):
+        """On the controller. Returns what has the focus then."""
+        for button in buttons:
+            at = self.steam.ask(f"standIn.controller.press({json.dumps(button)})")
+        return at
+
+    def go_to(self, text):
+        self.press("right")
+        for _ in range(20):
+            if text in self.steam.ask("standIn.controller.at?.textContent ?? ''"):
+                return
+            self.press("down")
+        raise AssertionError(f"{text}: a controller does not get there; {self.steam.ask('standIn.shown()')}")
+
+    def choose(self, text):
+        until(lambda: text in self.steam.ask("standIn.shown()"), says=lambda: f"no {text} in {self.steam.ask('standIn.shown()')}")
+        self.go_to(text)
+        self.press("A")
+
+    def reopened(self):
+        """Close the menu and open it again, as people do. Whether our entry is in it."""
+        self.steam.ask("standIn.close()")
+        time.sleep(0.3)
+        self.steam.ask("standIn.open()")
+        return self.count() == 1
+
+    def count(self):
+        """How many of the entries are ours."""
+        return sum(e.startswith("998") for e in self.steam.ask("standIn.entries()"))
+
+    def watch(self):
+        """Every call that the control service gets from now on."""
+        file = self.home / "monitor"
+        with open(file, "wb") as out:
+            watcher = subprocess.Popen(["dbus-monitor", "--address", self.bus.env["DBUS_SESSION_BUS_ADDRESS"],
+                                        f"type='method_call',interface='{sidemenu.CONTROL}'"], stdout=out, stderr=out)
+        self.addCleanup(lambda: (watcher.kill(), watcher.wait(10)))
+        until(lambda: file.stat().st_size)
+        return lambda: [line.rsplit("member=", 1)[1] for line in file.read_text().splitlines() if "member=" in line and sidemenu.CONTROL in line]
+
+
+class Menu(InSteam):
+    """What a person sees and does."""
+
+    def test_the_entry_beside_deckys_and_the_values(self):
+        s = self.ready(decky=True)
+        self.assertEqual(s.ask("standIn.entries()"), [], "the menu is closed")
+        s.ask("standIn.open()")
+        entries = s.ask("standIn.entries()")
+        self.assertEqual((entries[:7], sorted(entries[7:])), (["1", "0", "3", "4*", "5", "7", "6"], ["998", "999"]))
+        for key in ("999", "5", "998", "4", "998"):
+            s.ask(f"standIn.choose({key})")
+            self.assertIn(f"{key}*", s.ask("standIn.entries()"))
+        self.shows("Game", "100\nFPS", "55 °C\nGPU", "InfluxDB: healthy - writing", "Pause collection", "Start benchmark...", "Export diagnostics", "Check for updates")
+        self.assertEqual(s.ask("standIn.errors"), [])
+        menu = s.menu()
+        if pictures := os.environ.get("LTFA_TEST_PICTURES"):
+            menu.picture(Path(pictures) / "menu.png")
+        self.assertEqual(menu.ask("document.querySelectorAll('.ltfa').length"), 1)
+
+    def test_nothing_is_asked_while_it_is_closed_or_another_tab_is_open(self, query=""):
+        calls = self.watch()
+        s = self.ready(query)
+        s.ask("standIn.open()")
+        time.sleep(3 * SECOND)
+        self.assertEqual(calls(), [])
+        s.ask("standIn.choose(998)")
+        until(lambda: calls().count("Live") >= 2)
+        for leave, back in (("standIn.close()", "standIn.open()"), ("standIn.choose(5)", "standIn.choose(998)")):
+            s.ask(leave)
+            time.sleep(0.5)
+            before = calls()
+            time.sleep(3 * SECOND)
+            self.assertEqual(calls(), before)
+            self.assertIn("Live", before)
+            s.ask(back)
+            until(lambda: len(calls()) >= len(before) + 2)
+        self.assertEqual(set(calls()), {"Status", "Live"})
+
+    def test_that_also_without_steam_saying_whether_the_menu_is_open(self):
+        self.test_nothing_is_asked_while_it_is_closed_or_another_tab_is_open("noprop")
+
+    def test_a_controller(self):
+        s = self.ready()
+        s.ask("standIn.open()")
+        self.press("left", *["down"] * 7)
+        self.assertIn("998*", s.ask("standIn.entries()"), "Steam opens a tab when it gets the focus")
+        self.shows("Pause collection")
+        self.assertEqual(self.press("right"), "Pause collection")
+        if pictures := os.environ.get("LTFA_TEST_PICTURES"):
+            s.menu().picture(Path(pictures) / "controller.png")
+        self.assertEqual(s.menu().ask("getComputedStyle(document.querySelector('.ltfa-focus')).backgroundColor"), "rgb(255, 255, 255)")
+        self.press("A")
+        self.shows("Collector: paused", "Resume collection", "Start benchmark... (resume collection first)")
+        self.assertEqual(s.ask("standIn.controller.at.isConnected"), True, "the focus stays")
+        self.choose("Resume collection")
+        self.shows("Collector: healthy")
+        self.choose("Rescan hardware...")
+        self.shows("Rescan now", "Scans this PC's hardware again")
+        self.press("B")
+        until(lambda: "Rescan now" not in s.ask("standIn.shown()"))
+        s.ask("window.heard = 0; standIn.menu.document.addEventListener('vgp_oncancel', () => { window.heard += 1; })")
+        self.press("B")
+        self.assertEqual(s.ask("window.heard"), 1, "with nothing unfolded B is Steam's, which closes the menu")
+        self.choose("Rescan hardware...")
+        self.choose("Rescan now")
+        self.shows("The hardware was read again")
+
+    def test_a_benchmark_and_an_export(self):
+        calls = self.watch()
+        s = self.opened()
+        self.choose("Start benchmark...")
+        self.shows("Game: detect automatically", "Length: 2 minutes", "Begins: in 10 seconds")
+        self.choose("Game: detect")
+        self.shows("Game: Game")
+        self.choose("Begins: in 10 seconds")
+        for now in ("in 30 seconds", "in a minute"):
+            self.choose(f"Begins: {now}")
+        self.shows("Begins: at once")
+        if pictures := os.environ.get("LTFA_TEST_PICTURES"):
+            s.menu().picture(Path(pictures) / "benchmark.png")
+        self.choose("Start")                        # the first one with it in its text is the one that unfolds
+        until(lambda: "Begins" not in s.ask("standIn.shown()"))
+        self.choose("Start benchmark...")
+        self.go_to("Begins")
+        self.press("down", "A")
+        self.shows("Stop benchmark: Game", "Cancel benchmark")
+        self.choose("Stop benchmark")
+        self.shows("completed: Game - 100 fps average", "Change the game of the last benchmark...")
+        self.choose("Change the game")
+        self.choose("Launcher: 30 FPS")
+        self.shows("completed: 1 - 30 fps average (Launcher)")
+        self.choose("Export diagnostics")
+        self.shows("no names, serial numbers, messages or notes", "Last 24 hours")
+        if pictures := os.environ.get("LTFA_TEST_PICTURES"):
+            s.menu().picture(Path(pictures) / "export.png")
+        self.choose("Last hour")
+        self.shows("3600-shareable.zip")
+        self.choose("Check for updates")
+        self.shows("Cannot reach GitHub")
+        self.assertEqual(set(calls()) - {"Status", "Live"}, {"StartBenchmark", "StopBenchmark", "ChooseGame", "Export", "CheckForUpdates"})
+
+    def test_actions_are_limited_in_number_and_presses_are_not_taken_on_trust(self):
+        calls = self.watch()
+        s = self.opened()
+        for name in ("resume", "start", "export-1800", "nothing", "__init__"):       # nothing that is on the panel now
+            s.ask(f"ltfaSidemenu(JSON.stringify({{do: 'press', id: '{name}'}}))")
+        for _ in range(20):
+            s.ask("ltfaSidemenu(JSON.stringify({do: 'press', id: 'update'}))")
+            time.sleep(0.2)
+        self.shows("That was a lot at once")
+        self.assertEqual(set(calls()), {"Status", "Live", "CheckForUpdates"})
+        self.assertLessEqual(calls().count("CheckForUpdates"), 12)
+
+    def test_names_are_text(self):
+        evil = "<img src=x onerror=alert(1)>'\"`${1}\u2028</script>"
+        status = got()
+        status["missing"] = [{"what": evil, "why": "__proto__"}]
+        self.bus.set_status(status)
+        s = self.opened()
+        self.shows("<img src=x onerror=alert(1)>'\"`${1}", "__proto__")
+        self.assertEqual(s.menu().ask("document.querySelectorAll('.ltfa img, .ltfa script').length"), 0)
+
+
+class Changes(InSteam):
+    """Steam ends, starts, and builds its interface anew."""
+
+    def test_the_list_is_made_anew(self):
+        s = self.opened()
+        for _ in range(3):
+            s.ask("standIn.otherTabs()")
+            self.assertIn("998*", s.ask("standIn.entries()"), "it stays, and stays open")
+        self.shows("Collector: healthy")
+        self.assertEqual(self.count(), 1)
+
+    def test_the_menu_is_built_anew(self):
+        s = self.opened()
+        for number in (3, 4):
+            s.ask("standIn.gameMode()")
+            s.menu(number)
+            until(self.reopened, says=self.said)
+            self.shows("Collector: healthy")
+
+    def test_the_page_is_loaded_anew(self):
+        s = self.opened()
+        old = s.ask("window.old = 1; location.reload()")
+        until(lambda: s.ask("typeof standIn === 'object' && !window.old"))
+        self.assertIsNone(old)
+        s.ask("standIn.gameMode()")
+        until(self.reopened, says=lambda: f"{s.ask('[standIn.entries(), standIn.errors, standIn.untouched(), standIn.bars]')} {self.state()} {self.said()}")
+        s.ask("standIn.choose(998)")
+        self.shows("Collector: healthy")
+
+    def test_steam_ends_and_comes_back(self):
+        self.opened()
+        self.steam.stop()
+        until(lambda: self.state() == "waiting", says=self.said)
+        s = self.steam.start()
+        time.sleep(3 * SECOND)
+        self.assertEqual(self.state(), "waiting", "Steam is there, in Desktop Mode")
+        s.ask("standIn.gameMode()")
+        until(lambda: self.state() == "ready", says=self.said)
+        s.ask("standIn.choose(998)")
+        self.shows("Collector: healthy")
+        s.ask("standIn.desktopMode()")
+        until(lambda: self.state() == "waiting", says=self.said)
+
+    def test_the_service_ends_and_takes_its_entry_along(self):
+        s = self.opened()
+        s.ask("window.types = 1")
+        self.end()
+        self.assertEqual(self.count(), 0)
+        self.assertEqual(s.ask("standIn.shown()").split("\n")[0], "Quick Settings", "the menu goes on with Steam's own")
+        self.assertTrue(s.ask("standIn.untouched()"))
+        s.ask("standIn.otherTabs()")
+        s.ask("standIn.choose(5)")
+        self.assertEqual(self.count(), 0)
+        self.assertEqual(s.ask("standIn.errors"), [])
+        self.serve()
+        until(self.reopened, says=self.said)
+
+    def test_the_service_ends_while_the_menu_is_closed(self):
+        s = self.ready()
+        self.end()
+        s.ask("standIn.open()")
+        self.assertEqual(self.count(), 0)
+        self.assertTrue(s.ask("standIn.untouched()"))
+
+    def test_the_service_starts_again_while_another_tab_is_open(self):
+        s = self.ready()
+        s.ask("standIn.open()")
+        self.assertEqual(s.ask("standIn.entries()"), ["1", "0", "3", "4*", "5", "7", "6", "998"])
+        self.end()
+        self.assertEqual(self.count(), 0, "gone at once, although Steam has no reason to draw its menu")
+        self.forget()
+        self.serve()
+        until(lambda: self.state() == "ready", says=self.said)      # before the menu is drawn without our entry
+        until(self.reopened, says=self.said)
+
+    def test_the_service_is_killed(self):
+        s = self.opened()
+        self.end(signal.SIGKILL)
+        self.go_to("Pause collection")
+        self.press("A")
+        self.shows("LTFA's side menu service does not answer")
+        self.assertEqual(s.ask("standIn.errors"), [])
+        self.forget()
+        self.serve()
+        until(lambda: self.state() == "ready", says=self.said)
+        until(self.reopened, says=self.said)
+        s.ask("standIn.choose(998)")
+        self.shows("Collector: healthy")
+        self.assertEqual(self.count(), 1)
+        self.assertEqual(s.menu().ask("document.querySelectorAll('.ltfa').length"), 1)
+
+    def test_two_services(self):
+        self.ready()
+        second = subprocess.run([sys.executable, "-B", __file__, "--service", str(self.port)], env=self.bus.env, capture_output=True, text=True, timeout=20)
+        self.assertIn("runs already", second.stderr)
+
+
+class OtherSteams(InSteam):
+    """Steam changed. What does not fit is left alone, and its menu works in any case."""
+
+    def unsupported(self, query):
+        s = self.steam.start(query)
+        s.ask("standIn.gameMode()")
+        s.ask("standIn.open()")
+        self.serve()
+        self.reopened()                             # Steam draws it only when something in it changes
+        until(lambda: self.state() == "unsupported", says=lambda: f"{s.ask('[standIn.entries(), standIn.errors, standIn.untouched()]')} {self.state()} {self.said()}")
+        return s
+
+    def test_nothing_is_changed_when_it_does_not_fit(self):
+        for query in ("renamed", "other"):
+            with self.subTest(query):
+                s = self.unsupported(query)
+                self.assertTrue(s.ask("standIn.untouched()"))
+                self.assertEqual(s.ask("standIn.errors"), [])
+                self.steam.stop()
+                time.sleep(2 * SECOND)
+                self.assertEqual(self.state(), "unsupported", "the tray reads it in Desktop Mode")
+                self.end()
+                self.forget()
+
+    def test_a_menu_that_cannot_draw_our_tab(self):
+        s = self.unsupported("strict")
+        self.assertEqual(s.ask("standIn.errors"), [], "Steam's own error page never came")
+        for key in (4, 5):
+            s.ask(f"standIn.choose({key})")
+            self.assertEqual(s.ask("standIn.entries()"), [f"{k}{'*' if k == key else ''}" for k in (1, 0, 3, 4, 5, 7, 6)])
+        self.assertIn("Performance, first", s.ask("standIn.shown()"))
+
+    def test_without_what_is_only_nice_to_have(self):
+        for query in ("nostore", "frozen", "plain", "picky"):
+            with self.subTest(query):
+                s = self.opened(query)
+                self.assertEqual(s.ask("standIn.errors"), [])
+                self.assertEqual(s.menu().ask("document.querySelectorAll('button.ltfa-button').length > 0"), query in ("plain", "picky"))
+                s.menu().ask("[...document.querySelectorAll('.ltfa-button')].find((e) => e.textContent.startsWith('Rescan')).click()")
+                self.shows("Rescan now")
+                s.ask("standIn.otherTabs()")
+                s.ask("standIn.choose(5)")                          # without the store nobody knows which tab was open before
+                s.ask("standIn.choose(998)")
+                self.shows("Collector: healthy")
+                self.end()
+                self.steam.stop()
+                self.forget()
+
+
+def service(port: int) -> int:
+    """The process of InSteam."""
+    with mock.patch.multiple(sidemenu, WAIT=0.5 * SECOND, CHECK=2 * SECOND, SOON=0.3 * SECOND, SETTLE=2 * SECOND):
+        return sidemenu.Service(Gio, GLib, port).run()
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--service"]:
+        sys.exit(service(int(sys.argv[2])))
+    unittest.main()

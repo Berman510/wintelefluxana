@@ -37,6 +37,7 @@ ALLOWED = (
     r"linux/dependencies\.json",
     r"linux/ltfa/[a-z_]+\.py",
     r"linux/ltfa/dashboards\.ps1",
+    r"linux/ltfa/sidemenu\.js",
     # Root runs these: each one is named.
     r"linux/root/(install|update|ltfa-sensors\.sh|ltfa-frames\.py|hardware-marks\.py|ltfa-(sensors|frames)\.service)",
 )
@@ -50,7 +51,7 @@ NOT_LOADED = ("New-Dashboard.ps1",)             # Dashboards.psm1 names it for t
 CHECKED = r"linux/.+|src/scripts/canvas/.+"     # every tracked file here has to be in one of the lists
 LEFT_OUT = r"linux/\.gitattributes|linux/[A-Z-]+\.md|linux/tests/.+"
 REQUIRED = ("LICENSE", "dependencies.json", "root/install", "root/update", "src/VERSION",
-            *(f"ltfa/{name}.py" for name in ("__init__", "__main__", "cli", "setup", "control", "setup_window", "tray", "updates", "benchmark", "export")),
+            *(f"ltfa/{name}.py" for name in ("__init__", "__main__", "cli", "setup", "control", "setup_window", "tray", "updates", "benchmark", "export", "sidemenu")), "ltfa/sidemenu.js",
             *(f"src/scripts/{name}" for name in GENERATOR))
 LOADS = re.compile(r"""^[^#\n]*?(?:Import-Module|\.|&)\s+\(Join-Path\s+\$\w+\s+'([\w.-]+\.psm?1)'\)""", re.MULTILINE)
 

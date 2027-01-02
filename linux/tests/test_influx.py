@@ -287,6 +287,8 @@ class SigningInAndErrors(Case):
         self.assertFalse(Influx("https://influx.example:8086").unencrypted)
         for url in ("http://127.0.0.1:8086", "http://localhost:8086", "http://[::1]:8086"):
             self.assertFalse(Influx(url).unencrypted, url)
+        for wrong in ("http://[fe80::1:3000", "http://[", "nothing", ""):           # while somebody types one
+            self.assertFalse(web.unencrypted(wrong), wrong)
 
     def test_no_proxy_of_the_environment_gets_the_request(self):
         proxy = self.serve(lambda r: results())

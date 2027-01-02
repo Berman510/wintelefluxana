@@ -73,6 +73,8 @@ class Manager:
                         "-p", "Type=notify", "-p", "NotifyAccess=all",
                         *(f"--setenv={k}={v}" for k, v in self.env.items()), "-p", "UnsetEnvironment=DBUS_SESSION_BUS_ADDRESS",
                         *self.around, "/usr/lib/systemd/systemd", "--user"], env=self.outer, check=True)
+        # The manager also reads /etc/environment, which has the folders of the real user on GitHub's machines. Its services would meet that user's bus.
+        subprocess.run(["systemctl", "--user", "set-environment", *(f"{k}={v}" for k, v in self.env.items())], env=self.env, check=True)
 
     def stop(self) -> None:
         subprocess.run(["systemctl", "--user", "stop", UNIT], env=self.outer, capture_output=True)

@@ -99,6 +99,7 @@ sensors are published. It never restarts HWiNFO or re-enables shared memory.
 | | Supported | Notes |
 |---|---|---|
 | Windows | 10 and 11, x64 | Windows PowerShell 5.1 (PowerShell 7 works for the scripts; the installer is tested on 5.1). Windows counters are configured with English counter names: see limitations. |
+| Linux ([LTFA](linux.md), beta) | SteamOS with AMD graphics, x86-64 | A separate package; the rest of this table is about Windows. [What has been tested](linux.md#what-has-been-tested). |
 | Sensor source | HWiNFO64 (default) or LibreHardwareMonitor | One per PC ([compared](installation.md#the-collector)). LibreHardwareMonitor exposes fewer sensors; it is included, and PawnIO is an optional separate driver. |
 | HWiNFO64 | 7.x / 8.x with shared memory | Only for the HWiNFO source. Pro license for continuous collection. Separate, proprietary software ([licensing](../README.md#hwinfo-licensing)); the installer can install it through WinGet and set it up. Settings keys checked against HWiNFO 8.61. |
 | GPUs | NVIDIA (full, incl. nvidia-smi), AMD and Intel (readings of the sensor source only) | PCIe classification: NVIDIA, 1.x plugin only. |

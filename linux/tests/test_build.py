@@ -79,7 +79,7 @@ class Contents(Case):
         version = (REPO / "src/VERSION").read_text("utf-8").strip().encode() + b"\n"
         self.assertEqual((self.files["src/VERSION"], self.files["root/VERSION"]), (version, version))
         modules = {f"ltfa/{p.name}" for p in (REPO / "linux/ltfa").glob("*.py")}
-        self.assertEqual({n for n in self.files if n.startswith("ltfa/")}, modules | {"ltfa/dashboards.ps1"})
+        self.assertEqual({n for n in self.files if n.startswith("ltfa/")}, modules | {"ltfa/dashboards.ps1", "ltfa/sidemenu.js"})
 
     def test_what_roots_step_installs_is_there(self):
         named = set(re.findall(r'"\$from/([\w.-]+)"', self.files["root/install"].decode())) | {f"{s}.service" for s in rootpart.SERVICES}

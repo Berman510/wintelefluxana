@@ -182,12 +182,31 @@ class Names(unittest.TestCase):
                     self.assertIn(export.REMOVED, got)
                     self.assertIsNone(check.find(got))
                     self.assertFalse(export._patterns(name) & {""})
+        for name, texts in {
+                "joerg": ("JÖRG.exe", "Jörgs Spiel", "J\\u00f6rg", "JO\u0308RG", "j_rg", "Jorg"), "jorg": ("Joerg.exe", "j_rg"), "joergs-pc": (
+                    "Jörgs PC Tool.exe", "J%C3%B6rgs PC", "other[presentmon_j_rgs_pc_tool_exe]", "JorgsPC"),
+                "mueller": ("Müller Save.exe", "m_ller_save", "MÜLLERS", "Muller"), "k.weiss": ("K. Weiß.exe", "k_wei_tool", "kweiß"),
+                "haakon": ("Håkon.exe", "h_kon", "Hakon"), "soeren": ("Søren.exe", "Sören.exe", "s_ren"), "juergen": ("Jürgen Launcher.exe", "j_rgen_launcher"),
+                "djokovic": ("Đoković", "okovic_game"), "aegir": ("Ægir.exe",), "bjorn": ("bj_rn_exe",), "andre": ("andr_exe", "ANDRÉ"), "jose-perez": ("jos_p_rez",),
+                "oezil": ("zil_exe", "ÖZIL"), "j-rgs-pc": ("Jörgs PC.exe", "jörgspc"), "jrgs-pc": ("Jörgs PC.exe",),
+                # Writing without spaces between words: the name ends where nothing shows it.
+                "太郎": ("太郎のゲーム.exe", "新太郎"), "李明": ("李明的游戏.exe",), "王小明": ("王小明的存档.exe",), "민수": ("민수의 게임.exe",), "さくら": ("さくらのPC",)}.items():
+            check = checks(name)
+            for text in texts:
+                with self.subTest(name, text=text):
+                    self.assertIsNotNone(check.find(text))
+                    self.assertIsNone(check.find(check.clean(text)))
+        self.assertEqual(checks("joergs-pc").clean("Jörgs PC Tool.exe"), "<removed> Tool.exe")
         self.assertEqual(checks("living-room-pc", "room-pc").clean("My Living Room PC Tool.exe"), "My <removed> Tool.exe")
         self.assertEqual(checks("Jörg").clean("a Jo\u0308rg, J%C3%B6rg"), "a <removed>, <removed>")
 
     def test_what_is_another_word_stays(self):
         for name, texts in {"tim": ("time", "Optimum", "tim2"), "a": ("Half-Life", "cat"), "": ("x",), "-": ("a-b",), "ö": ("_", "Cor"), "7": ("7", "gpu[7]"), "127": ("127",),
-                            "1401": ("11401", "1.40.1", "x1401"), "ab-c": ("abcd", "xab c"), "anna": ("an na", "Hanan")}.items():
+                            "1401": ("11401", "1.40.1", "x1401"), "ab-c": ("abcd", "xab c"), "anna": ("an na", "Hanan", "Plan Ahead"),
+                            # What is only a guess counts on its own, and with most of the name there.
+                            "brauer": ("Library.exe",), "queen": ("frequency",), "claas": ("Class",), "samuel": ("Sam Launcher",), "manuel": ("Human Life",),
+                            "watts": ("watt", "GPU Power"), "daniel": ("d_l", "Dan"), "ross": ("Microsoft", "ro_x"), "mon": ("Pokémon",), "caroline": ("C.O.N",), "maxi": ("max_temp",),
+                            "김": ("김치",), "李": ("李小龙",)}.items():
             for text in texts:
                 with self.subTest(name, text=text):
                     self.assertEqual(checks(name).clean(text), text)
@@ -227,6 +246,62 @@ class Names(unittest.TestCase):
                     inside = check.clean(f"x{written}x.exe")
                     self.assertNotIn(written.lower(), inside.lower().replace(export.REMOVED, "\0"))
                     self.assertIsNone(check.find(inside))
+
+    def test_both_directions_of_every_way_to_write_a_letter(self):
+        """A letter that is not ASCII is also written without its accent, as two letters, or left out as in the ids of sensors. Names and texts
+        made up at random: whichever way each of the two is written, the name is found, also when neither shows the letter."""
+        two = {"ä": "ae", "ö": "oe", "ü": "ue", "ø": "oe", "å": "aa", "đ": "dj", "ß": "ss", "æ": "ae", "œ": "oe", "þ": "th"}
+        one = {"ä": "a", "ö": "o", "ü": "u", "ø": "o", "å": "a", "đ": "d", "ß": "ss", "æ": "ae", "œ": "oe", "þ": "th", "é": "e", "ç": "c", "ñ": "n", "ł": "l", "ı": "i",
+               "š": "s", "ó": "o"}
+        ways = {"itself": str, "dropped": lambda text: "".join(one.get(c, c) for c in text),
+                "two": lambda text: "".join(two.get(c) or one.get(c, c) for c in text), "left out": lambda text: re.sub(r"[^a-z]+", " ", text).strip()}
+        dice, met = random.Random(11), {}
+        for number in range(4000):
+            words = ["".join(dice.choice("abcdefghiklmnoprstuwz" if dice.random() < 0.8 else "".join(one)) for _ in range(dice.randint(3, 9)))
+                     for _ in range(dice.choice((1, 1, 2)))]
+            original = " ".join(words)
+            left = ways["left out"](original)
+            if original.isascii() or len(original) < 4:
+                continue
+            # In capitals these two no longer show what they are, or need a capital of their own.
+            capitals = (lambda text: text) if "ı" in original else lambda text: text.replace("ß", "ẞ").upper()
+            for named, name_of in ways.items():
+                name = name_of(original).replace(" ", "-")
+                check = None
+                for written, text_of in ways.items():
+                    shown = "itself" in (named, written)        # one of the two has the letter as it is
+                    if named == "left out" and (written != "itself" or len(left.replace(" ", "")) < 4 or not (original[0] + original[-1]).isascii()):
+                        continue                                # such a name does not say what it has lost, nor that it has lost its ends
+                    if written == "left out":
+                        if len(left.replace(" ", "")) < 3:
+                            continue
+                        # Where neither shows it: with at least half of the name, no more than two letters in one place, and at its end
+                        # only what is written with two letters or is an e. So 'max' is no 'maxi'. Nor where other letters look like two for one.
+                        at_the_edges = (original[0].isascii() or len(name_of(original[0])) == 2) and (
+                            original[-1].isascii() or len(name_of(original[-1])) == 2 or original[-1] == "é")
+                        doubts = any(len(re.findall("(?=a[ae]|oe|ue|dj|ss|th)|(?<=[aou]e)(?=e)|(?<=dj)(?=j)", way(original)))
+                                     != sum(len(way(c)) == 2 for c in original)
+                                     for way in (ways["dropped"], ways["two"]))
+                        if not shown and (not at_the_edges or doubts or re.search("[^a-z]{2}", original) or 2 * len(left.replace(" ", "")) < len(name_of(original))):
+                            continue
+                    check = check or checks(name)
+                    text = text_of(original)
+                    text = dice.choice((capitals, str))(text.replace(" ", dice.choice((" ", "_", ".", "-"))))
+                    with self.subTest(number=number, name=name, text=text):
+                        self.assertEqual(check.clean(f"my_({text})_tool.exe"), "my_(<removed>)_tool.exe")
+                        # Inside of a longer word it has to be seen, or to be long.
+                        if shown and "left out" not in (named, written) and len(text) > 3:
+                            self.assertIsNotNone(check.find(f"x{text}x"))
+                    met[named, written] = met.get((named, written), 0) + 1
+        self.assertEqual(len(met), 13)
+        self.assertGreater(min(met.values()), 300, met)
+
+    def test_a_long_text(self):
+        """A cell can have megabytes. Twice as much takes about twice as long: with four times as long this would take minutes."""
+        check, begun = checks("joergs-pc", "mueller", "anna-maria"), time.process_time()
+        for text in ("a_b c mue_lle ", "a ", "plain words here ", "é ae "):
+            self.assertIsNone(check.find(text * (400_000 // len(text))))
+        self.assertLess(time.process_time() - begun, 30)
 
     def test_what_is_joined_by_taking_something_out(self):
         for name, text in (("anna smith", "anna bob@example.org smith"), ("tim", "timbob@example.org tim"), ("bob", "bob192.0.2.45"), ("remo", "x@example.org"),
@@ -382,6 +457,37 @@ class Shareable(Install):
                 if name == "mark":                       # as LTFA's own word it stays, in what was recorded it does not
                     rows = list(csv.DictReader(io.StringIO(files["metrics/wtf_benchmark.csv"], newline="")))
                     self.assertEqual((rows[0]["session"], rows[0]["status"]), ("20261208-200000", "status wtf_bench<removed>"))
+
+    def test_the_sensor_of_a_game_with_the_name_in_it(self):
+        """The collector makes its id from the name of the program, and what it leaves out can be any letter: the program beside it says what was there."""
+        programs = {"Jörgs Desk-Top": "j_rgs_desk_top", "Jos\u00e9.exe": "jos_exe", "太郎のゲーム.exe": "exe", "Game.exe": "game_exe"}
+        for name in ("joergs-desktop", "jose", "太郎"):
+            settings.save_pc(settings.Pc("0f0f0f0f-1111-4222-8333-444444444444", name))
+            for major, columns in ((1, "name,tags,time,value"), (3, "time,value,sensor,process")):
+                with self.subTest(name, major=major):
+                    rows = [f'wtf_sensor,"process={p},sensor=other[presentmon_{s}]",{n},1.5' if major == 1 else f"{n},1.5,other[presentmon_{s}],{p}"
+                            for n, (p, s) in enumerate(programs.items())]
+                    self.source.answers = {"wtf_sensor": "\n".join([columns, *rows]) + "\n"}
+                    got = list(csv.DictReader(io.StringIO(self.make()["metrics/wtf_sensor.csv"], newline="")))
+                    for row, sensor in zip(got, programs.values(), strict=True):
+                        self.assertEqual(row["sensor"], f"other[presentmon_{'<removed>' if '<removed>' in row['process'] else sensor}]")
+                    self.assertEqual(sum("<removed>" in row["process"] for row in got), 1)
+
+    def test_a_short_password_of_digits(self):
+        """It is a part of many numbers, and of the limits and times that LTFA writes itself. So it counts where it stands on its own."""
+        for password in ("0000", "1000", "100000", "1000000", f"{datetime.now():%Y}", f"{datetime.now():%Y%m%d}", "2026", "10", "1", "1e5a", "dead"):
+            settings.save_secrets(settings.Secrets(influx_write=settings.Login("writer7", password)))
+            for full in (False, True):
+                with self.subTest(password, full=full):
+                    self.everything()
+                    files = self.make(full)
+                    self.assertEqual(len([f for f in files if f.startswith("metrics/")]), len(export.SCHEMA) - 2)
+        settings.save_secrets(settings.Secrets(influx_write=settings.Login("writer7", "0000")))
+        self.source.fields = {"wtf_sensor": {"value": "float"}}
+        self.give("the password is 0000", "x0000", "10000")
+        self.assertEqual(self.processes(self.make()), ["the password is <removed>", "x<removed>", "10000"])
+        with self.assertRaisesRegex(Error, "found InfluxDB's password in metrics/wtf_sensor.csv, line 2"):
+            self.make(True)
 
     def test_a_number_that_was_a_text_once(self):
         """InfluxDB can have both in one field, and names only one of them as its type."""

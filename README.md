@@ -14,6 +14,10 @@ Compare drivers, BIOS settings, undervolts, cooling changes and hardware upgrade
 benchmarks and historical data. Run the entire stack on your PC, or send metrics to your own
 InfluxDB and Grafana server.
 
+**On Linux:** [LTFA](docs/linux.md) (beta) is the Linux edition, made for SteamOS with AMD graphics. It records sensors and game
+frame rates into the same kind of database and dashboards. It records less than the Windows edition: no system events, crash reports
+or change tracking.
+
 [Download latest release](https://github.com/Berman510/wintelefluxana/releases/latest) ·
 [Installation guide](docs/installation.md) · [Full feature list](docs/features.md)
 
@@ -26,6 +30,7 @@ More screenshots in the [dashboard guide](docs/dashboard.md).
 - [Features](#features)
 - [Download and install](#download-and-install)
   - [Quick start](#quick-start)
+  - [Linux (LTFA, beta)](#linux-ltfa-beta)
 - [Architecture](#architecture)
 - [Documentation](#documentation)
 - [License and credits](#license-and-credits)
@@ -60,6 +65,19 @@ More screenshots in the [dashboard guide](docs/dashboard.md).
 installation options, security, customization and compatibility details.
 
 ## Download and install
+
+| | Windows | Linux (LTFA, beta) |
+|---|---|---|
+| Runs on | Windows 10/11 x64 | SteamOS with AMD graphics; [what has been tested](docs/linux.md#what-has-been-tested) |
+| Download | [`wintelefluxana.zip`](https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip) or the MSI | [`wintelefluxana-linux-x64.tar.gz`](https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana-linux-x64.tar.gz) |
+| Install | the [one-line command](#quick-start) or the MSI, then the setup window | extract it, then double-click **LTFA Setup** |
+| Needs | administrator rights for setup | your account's password, for frame rates and some sensors |
+| Guide | [Installation](docs/installation.md) | [LTFA on Linux](docs/linux.md) |
+
+<!-- check-before-publishing: the Linux download link works only once a release carries the Linux package. The release workflow
+does not add it yet. -->
+
+Linux is described [below](#linux-ltfa-beta); what follows first is Windows.
 
 **Requirements:** Windows 10/11 x64 and administrator rights for setup. The sensor readings come from one of two sources:
 
@@ -167,6 +185,19 @@ Developers can `git clone` the repository instead (scripts in `src\`).
 
 </details>
 
+### Linux (LTFA, beta)
+
+LTFA is made for SteamOS on a PC with AMD graphics. CachyOS and Bazzite are planned and not tested yet. A Steam Deck has not been
+tried yet.
+
+1. In Desktop Mode, download `wintelefluxana-linux-x64.tar.gz` from the [latest release](https://github.com/Berman510/wintelefluxana/releases/latest).
+2. Right-click the file and choose **Extract**, then **Extract here**.
+3. Open the new folder and double-click **LTFA Setup**.
+
+Set a password first (`passwd` in Konsole): without one, game frame rates, processor power, motherboard sensors and drive health are
+missing. [The LTFA guide](docs/linux.md) covers checking the download, installing by command, the tray icon, benchmarks, updates,
+uninstalling and what runs as root.
+
 ## Architecture
 
 ```mermaid
@@ -200,6 +231,7 @@ The tray never queries InfluxDB or Grafana itself; the scripts need database cre
 |---|---|
 | [Full feature list](docs/features.md) | Detailed capabilities and supported telemetry |
 | [Installation](docs/installation.md) | Prerequisites, remote vs local, InfluxDB versions, install modes and exit codes, upgrade/repair/rollback, migration, credential rotation, backup, uninstall |
+| [LTFA on Linux](docs/linux.md) | The Linux edition (beta): what it measures, install, tray, benchmarks, updates, uninstall, privacy |
 | [Dashboard guide](docs/dashboard.md) | Every row, collector health, investigating a crash, PCIe recoveries, multiple PCs and GPUs, data reference |
 | [Tray icon](docs/tray.md) | Notification-area app (on by default): health, pause/resume, benchmarks, starting with Windows, its limits |
 | [Incident reports](docs/incidents.md) | One report for a time window: evidence, inference, redaction |

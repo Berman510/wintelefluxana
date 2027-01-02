@@ -29,7 +29,7 @@ import tempfile
 import time
 import urllib.parse
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import downloads, paths
@@ -88,6 +88,7 @@ class Stack:
     grafana_token: str = field(repr=False)      # of the service account "wintelefluxana", an Admin
     datasource_uid: str
     lan: bool
+    days: int | None = None                     # of history that the database keeps now, 0: all; None: not known
 
 
 # ---------------------------------------------------------------------- public
@@ -126,6 +127,7 @@ def install(lan: bool, *, database: str = "pcmetrics", days: int | None = None,
                 stack = _build(programs, pins, lan, database, days, unfinished, made)
                 if days is not None and not undoable:
                     _keep_days(database, days)         # the last thing that can fail
+                    stack = replace(stack, days=days)
                 if undoable:
                     _write(_flag("done"), "")
         except BaseException as error:                 # Ctrl+C as well
@@ -329,7 +331,9 @@ def _build(programs: dict[str, Path], pins: dict[str, downloads.Pin], lan: bool,
         except StackError:
             raise StackError(f"Another program took port {port} just now. Run this again to use the next free one.") from None
     influx_url = f"http://127.0.0.1:{port}"
-    _database(Influx(influx_url, ADMIN, login[ADMIN]), database, days, login, made)
+    admin = Influx(influx_url, ADMIN, login[ADMIN])
+    _database(admin, database, days, login, made)
+    kept = _days(_policy(admin, database))
     Influx(influx_url, WRITER, login[WRITER]).query(database, "SHOW MEASUREMENTS LIMIT 1")
 
     grafana = _data("grafana")
@@ -358,7 +362,7 @@ def _build(programs: dict[str, Path], pins: dict[str, downloads.Pin], lan: bool,
     token = _grafana_token(grafana_url, grafana, password)
     _check_datasource(grafana_url, token)
     _systemctl("enable", *ENABLED)
-    return Stack(influx_url, WRITER, login[WRITER], database, grafana_url, "admin", password, token, DATASOURCE_UID, lan)
+    return Stack(influx_url, WRITER, login[WRITER], database, grafana_url, "admin", password, token, DATASOURCE_UID, lan, kept)
 
 
 def _prepare(name: str, version: str) -> None:
@@ -424,13 +428,23 @@ def _set_history(admin: Influx, database: str, duration: str, group: str) -> Non
     admin.query("", f'ALTER RETENTION POLICY "autogen" ON {quote_ident(database)} DURATION {duration} SHARD DURATION {group} DEFAULT')
 
 
+def _policy(admin: Influx, database: str) -> dict | None:
+    return next((row for row in admin.query("", f"SHOW RETENTION POLICIES ON {quote_ident(database)}") if row.get("name") == "autogen"), None)
+
+
+def _days(policy: dict | None) -> int | None:
+    """The days that it keeps, 0: all. None when somebody set something else than whole days."""
+    hours = re.fullmatch(r"(?:(\d+)h0m)?0s", str(policy["duration"])) if policy else None
+    return None if not hours or int(hours[1] or 0) % 24 else int(hours[1] or 0) // 24
+
+
 def _keep_days(database: str, days: int) -> Callable[[], None]:
     url = f"http://127.0.0.1:{_read_state('influxdb').get('port')}"
     admin = Influx(url, ADMIN, _read_secret(_data("influxdb") / "secrets" / ADMIN))
-    was = next((row for row in admin.query("", f"SHOW RETENTION POLICIES ON {quote_ident(database)}") if row.get("name") == "autogen"), None)
+    was = _policy(admin, database)
     if not was:
         raise StackError(f"The database {database} has no retention policy 'autogen', so its days of history cannot be changed.")
-    if was["duration"] == f"{days * 24}h0m0s" or (not days and was["duration"] == "0s"):
+    if _days(was) == days:
         return lambda: None
 
     def back() -> None:

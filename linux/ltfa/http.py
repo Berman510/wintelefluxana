@@ -74,8 +74,11 @@ def address(url: str) -> str:
 
 
 def unencrypted(url: str) -> bool:
-    """Whether what is sent there crosses a network unencrypted: http to another than this PC."""
-    parts = urlsplit(url)
+    """Whether what is sent there crosses a network unencrypted: http to another than this PC. False for what is no address."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
     host = parts.hostname or ""
     if parts.scheme != "http" or host == "localhost":
         return False

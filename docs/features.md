@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md) · [Download the latest release](https://github.com/Berman510/wintelefluxana/releases/latest) · [Installation guide](installation.md)
 
-wintelefluxana is self-hosted observability for Windows gaming PCs. It records hardware telemetry, game performance, Windows events and configuration changes so you can investigate problems after they happen, compare hardware or software changes, and monitor your PC in everyday use.
+wintelefluxana is self-hosted observability for Windows gaming PCs. It records hardware telemetry, game performance, Windows events and configuration changes so you can investigate problems after they happen, compare hardware or software changes, and monitor your PC in everyday use. There is also a Linux edition, [LTFA](linux.md) (beta), which records less; this page lists the Windows edition.
 
 This is the full list of what 2.0 and later can do. To get started, use the [installation guide](installation.md).
 
@@ -291,7 +291,7 @@ Writing annotations (your own notes) is not a tray feature in this release: use 
 
 ## Multi-PC and multi-GPU monitoring
 
-- Centralized collection from multiple Windows PCs into one InfluxDB instance, with a host tag identifying each PC.
+- Centralized collection from multiple PCs (Windows, and Linux with [LTFA](linux.md)) into one InfluxDB instance, with a host tag identifying each PC.
 - One reusable dashboard with host, GPU and datasource selectors.
 - Merge hardware profiles from multiple PCs or discover profiles from InfluxDB (`Get-ProfileFromInflux.ps1 -AllHosts`).
 - Preserve panels needed by other PCs with extra profiles, or use `-NoPrune` when generating a dashboard without a complete inventory.

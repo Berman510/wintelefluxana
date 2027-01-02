@@ -359,6 +359,16 @@ def local(work: Path, programs: Path) -> None:
     check("the benchmark ends when it is told to", code == 0 and runs.wait(60) is not None, text)
     print(runs.stdout.read())
     check("it is in the list", "a run" in pc.command("benchmark", "list")[1])
+    at_work, before = pc.begin("setup", "--yes", LTFA_HANG="scan"), pc.command("benchmark", "list")[1]
+    for line in at_work.stdout:
+        if "hanging in" in line:
+            break
+    code, text = pc.command("benchmark", "start", "too late", "--seconds", "5")
+    check("none begins while setup is at work", code == 1 and "Setup of LTFA is running" in text and pc.command("benchmark", "list")[1] == before, text)
+    at_work.send_signal(signal.SIGINT)
+    at_work.communicate(timeout=120)
+    code, text = pc.command("benchmark", "start", "in time", "--seconds", "5")
+    check("and one does after it", code == 0, text)
 
     part("Its own servers, given as existing ones")
     before, ports = pc.files(), {k: s[k].rpartition(":")[2] for k in ("influx_url", "grafana_url")}
@@ -706,6 +716,23 @@ def back(work: Path, programs: Path) -> None:
     time.sleep(25)
     pc.ltfa("status", want=0)
     pc.ltfa("setup", "--yes", want=0)
+
+    part("How long the history is, when nobody says anything about it")
+    def history() -> list[str]:
+        return [r["duration"] for r in root.query("", 'SHOW RETENTION POLICIES ON "pcmetrics"')]
+    p = pc.begin("setup", "--yes", "--days", "1", LTFA_HANG="publish")
+    for line in p.stdout:
+        if "hanging in" in line:
+            break
+    p.kill()
+    p.wait()
+    pc.ltfa("setup", "--yes", want=0)
+    check("a repair does not finish the shorter one of a run that was cut off", history() == ["0s"] and pc.json("settings")["days"] == 0, history())
+    pc.ltfa("uninstall", want=0)
+    pc.ltfa("setup", "--local", "--yes", want=0)
+    check("an install over what was kept leaves it as it is, and says so", history() == ["0s"] and pc.json("settings")["days"] == 0, history())
+    check("and everything that was recorded is there", old_values() == recorded, old_values())
+    board = Grafana(s["grafana_url"], pc.json("secrets")["grafana"]["token"])
 
     part("An uninstall that cannot stop the collector")
     was = picture(pc, root, board)

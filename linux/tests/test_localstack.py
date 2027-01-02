@@ -715,6 +715,20 @@ class Install(Home):
         localstack.install(False, days=0)
         self.assertEqual(self.world.databases["pcmetrics"], 0)
 
+    def test_it_says_how_long_the_history_is(self):
+        """As it is in the database, whatever was asked for."""
+        for asked, want in ((None, 30), (7, 30), (None, 30)):
+            self.assertEqual(localstack.install(False, days=asked, undoable=True).days, want)
+        for there, want in ((0, 0), (365, 365)):
+            self.world.databases["pcmetrics"] = there
+            self.assertEqual(localstack.install(False, undoable=True).days, want)
+        self.assertEqual(localstack.install(False, days=7).days, 7)
+        for odd in ("36h0m0s", "10m0s"):                    # set by hand
+            with mock.patch.object(localstack, "_policy", lambda *_: {"duration": odd}):
+                self.assertIsNone(localstack.install(False, undoable=True).days)
+        with mock.patch.object(localstack, "_policy", lambda *_: None):
+            self.assertIsNone(localstack.install(False, undoable=True).days)
+
     def test_a_shorter_history_is_the_last_thing_that_happens(self):
         """InfluxDB deletes what is older within the hour: a run that fails must not have asked for it."""
         localstack.install(False, days=365)
