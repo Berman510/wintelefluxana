@@ -2,6 +2,9 @@
 
 [Back to the README](../README.md)
 
+What happens when InfluxDB is unreachable, how to tell that collection works, which setups are supported and what has
+been tested.
+
 - [Durability and buffering](#durability-and-buffering)
 - [Collector health](#collector-health)
 - [Supported setups](#supported-setups)
@@ -14,22 +17,10 @@ retention and uninstalling are in [installation](installation.md).
 
 ## Durability and buffering
 
-Telegraf collects into an in-memory **output buffer** and writes to InfluxDB in batches. While
-InfluxDB or the network is unreachable, the buffer fills; when it is full, the **oldest** metrics
-are dropped.
-
-The 2.0 collector sends every reading once per collection interval (`-Interval`, default `10s`). The 1.x HWiNFO plugin sends them **every
-second** (`-HwinfoInterval`, default `1s`), whatever `-Interval` is. A typical gaming PC with HWiNFO reports 300-500 readings:
-30-50 metrics per second in 2.0, 300-500 with the 1.x plugin. The installer sizes the buffer from the
-hardware profile:
-
-```
-rate   = readings / sensor interval + (120 + 2 x CPU threads) / Telegraf interval   [metrics/s]
-buffer = rate x 60 x OutageMinutes, rounded up to 10 000 (minimum 20 000, maximum 1 000 000)
-```
-
-with `OutageMinutes` = 5; the sensor interval is `-Interval`, or `-HwinfoInterval` with the 1.x plugin. On the author's PC the 1.x plugin gives ~437 metrics/s and 140 000 metrics (~5.3 minutes); 2.0 gives a fraction of that, and the minimum of 20 000 covers longer. The generated
-`telegraf.conf` states the number and the outage it covers in a comment.
+Telegraf (the service that collects and sends the data) keeps readings in an in-memory **output buffer** and writes
+them to InfluxDB in batches. While InfluxDB or the network is unreachable, the buffer fills. When it is full, the
+**oldest** readings are dropped. By default the installer sizes the buffer for an outage of about 5 minutes, so there is
+nothing to set.
 
 | Situation | Without `-DiskBuffer` | With `-DiskBuffer` |
 |---|---|---|
@@ -38,11 +29,30 @@ with `OutageMinutes` = 5; the sensor interval is `-Interval`, or `-HwinfoInterva
 | Telegraf restarted / PC rebooted during an outage | buffered data lost | kept, sent after the restart |
 | PC off / asleep | nothing is collected (shown as a coverage gap) | same |
 
-Options:
+Installer options to change this:
 
-- `-BufferLimit <n>`: set the buffer size directly. Memory use grows with it (budget roughly 1 KB per buffered metric when full; [measure it](performance.md) on your PC before raising it a lot).
 - `-DiskBuffer`: Telegraf's disk-backed buffer in `C:\ProgramData\wintelefluxana\telegraf\buffer`. Survives restarts; costs some disk writes.
+- `-OutageMinutes <n>`: size the buffer for a longer or shorter outage (1 to 1440; default 5).
+- `-BufferLimit <n>`: set the buffer size directly. Memory use grows with it (budget roughly 1 KB per buffered metric when full; [measure it](performance.md) on your PC before raising it a lot).
 - `-Interval 5s`: twice the resolution for twice the data. With the 1.x plugin, `-HwinfoInterval 2s` halves its data volume.
+
+### How the buffer is sized
+
+The 2.0 collector sends every reading once per collection interval (`-Interval`, default `10s`). The 1.x HWiNFO plugin
+sends them **every second** (`-HwinfoInterval`, default `1s`), whatever `-Interval` is. A typical gaming PC with HWiNFO
+reports 300-500 readings: 30-50 metrics per second in 2.0, 300-500 with the 1.x plugin. The installer sizes the buffer
+from the hardware profile:
+
+```
+rate   = readings / sensor interval + (120 + 2 x CPU threads) / Telegraf interval   [metrics/s]
+buffer = rate x 60 x OutageMinutes, rounded up to 10 000 (minimum 20 000, maximum 1 000 000)
+```
+
+- `OutageMinutes` is 5 unless `-OutageMinutes` says otherwise.
+- The sensor interval is `-Interval`, or `-HwinfoInterval` with the 1.x plugin.
+- On the author's PC the 1.x plugin gives ~437 metrics/s and 140 000 metrics (~5.3 minutes). 2.0 gives a fraction of
+  that, and the minimum of 20 000 covers longer.
+- The generated `telegraf.conf` states the number and the outage it covers in a comment.
 
 ### Windows events while Telegraf is not running
 
@@ -62,6 +72,7 @@ service was stopped. `Sync-EventLog.ps1`, run by the service every 2 minutes, se
 
 Events that rotated out of the Windows log before Telegraf ran again (a very small or very busy
 log, or a PC off for a long time) cannot be recovered.
+
 ## Collector health
 
 Telegraf reports on itself (`inputs.internal`): metrics gathered, written and dropped, write errors,
@@ -92,7 +103,7 @@ sensors are published. It never restarts HWiNFO or re-enables shared memory.
 | HWiNFO64 | 7.x / 8.x with shared memory | Only for the HWiNFO source. Pro license for continuous collection. Separate, proprietary software ([licensing](../README.md#hwinfo-licensing)); the installer can install it through WinGet and set it up. Settings keys checked against HWiNFO 8.61. |
 | GPUs | NVIDIA (full, incl. nvidia-smi), AMD and Intel (readings of the sensor source only) | PCIe classification: NVIDIA, 1.x plugin only. |
 | InfluxDB | 1.x, 2.x, 3.x Core/Enterprise | Tested: 1.13.2, 2.10.3, 3.12.4 Core. |
-| Grafana | 10+ | Tested: 13.4.1. Classic JSON dashboard model. |
+| Grafana | 10+ | Tested: 13.4.1. Classic JSON dashboard model. The [Canvas overview](canvas-dashboard.md) needs 11.6+. |
 | Telegraf | 1.40.4 (pinned) | Other versions with `-TelegrafVersion -AllowUnpinnedTelegraf`. |
 | Deployment | local stack (recommended for a first install), a server you already run, Docker Compose server ([`deploy/`](../deploy/)) | |
 
@@ -100,7 +111,7 @@ sensors are published. It never restarts HWiNFO or re-enables shared memory.
 
 Each claim in the README's feature list (detailed in [features](features.md)), and what backs it. "Real PC" means a gaming PC with an
 AMD Ryzen CPU and an NVIDIA RTX 5090 (and, for discovery, a second PC with an RTX 3080); "CI"
-means the GitHub Actions jobs that every change must pass. Checked 2026-12-08 (R2-12.4).
+means the GitHub Actions jobs that every change must pass. First checked 2026-12-08; rows checked later give their date.
 
 | README claim | Real hardware | Tests (CI) |
 |---|---|---|
@@ -153,8 +164,13 @@ means the GitHub Actions jobs that every change must pass. Checked 2026-12-08 (R
 A merge to `master` that bumps the version and passes the tests produces a GitHub Release automatically:
 
 - Version: [semver](https://semver.org) `MAJOR.MINOR.PATCH` from the `src/VERSION` file (tag `vMAJOR.MINOR.PATCH`): MAJOR for changes that need action from you (parameters, data or dashboard changes that break existing setups), MINOR for new features, PATCH for fixes. Shown by the installer and in generated files.
-- Assets: `wintelefluxana-<version>.zip` (only the files needed to run it) and the same file as `wintelefluxana.zip` (for the permanent "latest" download link), each with a `.sha256`; `get.ps1` (the one-line installer); and `wintelefluxana-<version>.sbom.cdx.json`, a CycloneDX SBOM of every third-party component (version, URL, hash, license, and whether every install needs it).
-- Provenance: GitHub build attestations for the ZIPs, `get.ps1` and the SBOM; check them with `gh attestation verify` ([security](security.md#checking-where-a-release-came-from)).
+- Assets of each release:
+  - `wintelefluxana-<version>.zip` (only the files needed to run it), and the same file as `wintelefluxana.zip` for the permanent "latest" download link, each with a `.sha256`;
+  - `wintelefluxana-<version>.msi` (the [Windows Installer package](installation.md#with-the-windows-installer-package), from 1.14.0) with its `.sha256`;
+  - `get.ps1` (the one-line installer);
+  - `wintelefluxana-<version>.sbom.cdx.json`, a CycloneDX SBOM (list) of every third-party component: version, URL, hash, license, and whether every install needs it;
+  - `website-content-<version>.zip`, its `.sha256` and manifest: the text and pictures the project website shows.
+- Provenance: GitHub build attestations for the ZIPs, the package, `get.ps1`, the SBOM and the website content; check them with `gh attestation verify` ([security](security.md#checking-where-a-release-came-from)).
 - Release notes: the commits since the previous release; for a version that changes how something behaves also written notes ([2.1.2](release-notes-2.1.2.md), [2.1.1](release-notes-2.1.1.md), [2.1.0](release-notes-2.1.0.md), [2.0.1](release-notes-2.0.1.md), [2.0.0](release-notes-2.0.0.md)).
 
 The workflow is described in [development](development.md#releases).

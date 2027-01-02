@@ -11,6 +11,7 @@ and how it must be shown.
 - [Who owns what](#who-owns-what)
 - [What a release publishes](#what-a-release-publishes)
 - [website/content.json](#websitecontentjson)
+- [The Documentation section](#the-documentation-section)
 - [How the content is checked](#how-the-content-is-checked)
 - [Finding and verifying the content of a release](#finding-and-verifying-the-content-of-a-release)
 - [Rendering requirements](#rendering-requirements)
@@ -152,7 +153,7 @@ schema 1). Sections:
 | `roadmap` | the website's roadmap lists: `recent`, `next` (priority order), `later`; one-line items `{text, source}` | quotes of roadmap.md; text rules below |
 | `compatibility` | the website's compatibility tables `pc`, `software`, `stack`: rows `{item, level, label, notes, source}`, `level` `ok` (tested), `partial` (automated tests, recorded or synthetic data) or `none` (untested or expected) | quotes of operations.md; text rules below |
 | `screenshots` | file, SHA-256, alt text, provenance, agent and owner review | the file's bytes hash to the recorded value |
-| `docs` | the docs the website may link to or render | tracked, allowed paths |
+| `docs` | the docs the website may link to or render; those with `site` are the pages of its [Documentation section](#the-documentation-section) | tracked, allowed paths, each listed once; every guide is on the website or known not to be |
 
 Text in `roadmap` and `compatibility` is one line (no line breaks, control or direction characters),
 with inline `**bold**`, `` `code` `` and Markdown links only, whose target is
@@ -164,6 +165,24 @@ Every claim carries `source: { file, quote }`. The quote must appear in that fil
 line wrapping aside), and the file must be a shipped doc or the code that implements it. A quote is
 the evidence, not the website text: the website shows `text`, `summary` or `meaning`, written for
 beginners, and the quote proves the fact behind it is still what the product does.
+
+## The Documentation section
+
+The website shows the guides of this folder as pages of its own, made from the Markdown files. Which ones, in which order and
+under which heading is decided in one place: the `docs` list of `content.json`.
+
+```json
+{ "path": "docs/alerting.md", "title": "Alerting",
+  "site": { "group": "Analyze", "description": "Get a message when a part runs hot or readings stop." } }
+```
+
+- `group` is `Set up`, `Use`, `Analyze`, `Reference` or `Releases`. Within a group the order is that of the list.
+- `description` is one line for the overview page, up to 160 characters.
+- **A new guide** needs an entry with `site`. Without one the check fails and names the file, so a guide cannot be forgotten.
+  A page for people who work on this project is added to `NotOnSiteRx` in `tools/WebsiteContent.psm1` instead.
+- **A changed guide** needs nothing more. The website describes released versions, so it shows the change with the next release:
+  it takes that release's content, makes the pages again, and proposes them in a pull request of its own.
+- A link from one guide to another stays on the website. A link to a page that is not there goes to GitHub, at the release's tag.
 
 ## How the content is checked
 
@@ -179,7 +198,7 @@ Run it locally:
 
 ```powershell
 Import-Module .\tools\WebsiteContent.psm1
-Test-WebsiteContent -Repo . -Schema      # -Schema needs PowerShell 7
+Test-WebsiteContent -Repo $PWD -Schema      # -Schema needs PowerShell 7
 ```
 
 What it cannot check: whether a summary is a fair paraphrase of its quote. That is review, as for
