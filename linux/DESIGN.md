@@ -1,6 +1,6 @@
 # LTFA: the Linux edition - design
 
-Status: draft, waiting for approval. Nothing below is built unless "Proven" says so.
+Status: approved on 2027-01-01, with local InfluxDB and Grafana as an option of setup. The build is planned in [PLAN.md](PLAN.md).
 
 ## Intent
 
@@ -13,8 +13,7 @@ and Desktop Mode, after every restart.
 **Goals for the next release** (with PRs 129, 128 and 130): a Linux package with installer and uninstaller, a tray icon for Desktop Mode,
 an entry of our own in Steam's quick access menu ("..."), docs, README and website.
 
-**Not in this release:** NVIDIA and Intel graphics, distributions other than SteamOS, arm64, Flathub, journal events and crash panels,
-a local InfluxDB and Grafana on the Linux PC (setup needs the addresses of existing ones). Sleep/wake and a SteamOS update are in the backlog and are named as untested.
+**Not in this release:** NVIDIA and Intel graphics, distributions other than SteamOS, arm64, Flathub, journal events and crash panels. Sleep/wake and a SteamOS update are in the backlog and are named as untested.
 
 **Would make it a failure:** anything loaded into games; recording that stops because the tray or the side menu broke; Linux files in the
 Windows package or the reverse; weaker security than the prototype's.
@@ -48,6 +47,11 @@ Side menu: a Decky plugin was ruled out, because Decky's store does not take mos
    from that copy, so nothing can be exchanged after the check. They are passed as a fixed command, not as a file the user's programs can
    change. A first install trusts the user's account at that moment, as any `sudo` install does. SteamOS has no password by default: setup says how to set one, or goes
    on without the root services and lists what is then missing (frame rates, CPU power, motherboard sensors, drive health).
+   Setup offers two ways, as on Windows:
+   - **On this PC** (preselected for a first install): InfluxDB 1.13 and Grafana 13, pinned, downloaded by setup (about 550 MB) and not part
+     of the package. They run as services of the user, answer on this PC only, and can share Grafana with the home network when asked. The
+     ports are 8086 and 3000, or the next free ones. A pause stops them too. Their data stays at uninstall unless asked otherwise.
+   - **Existing servers:** only Telegraf runs here.
    InfluxDB 1.x, 2.x and 3.x, as on Windows. By default a Linux PC uses the same database, Grafana folder and "All PCs" overview as the
    Windows PCs. Setup looks for the PC's name among the recorded ones and asks for another name when a different PC already has it.
 3. **Dashboards.** The existing generator, started from PR 130's branch: full dashboard, Canvas, phone overview and case display. What
@@ -79,7 +83,7 @@ Side menu: a Decky plugin was ruled out, because Decky's store does not take mos
    - It connects to Steam's debugging port on this PC only, after checking that Steam owns it, and opens no port of its own. Values go in
      and button presses come back over that connection. **Any program on this PC that can reach
      that port can control Steam's interface and could fake a button press.** So this channel gets only actions that reveal and destroy
-     nothing: no full export, no server address or password shown or changed, and a full benchmark or pause is always visible in the tray.
+     nothing: no full export, no server address or password shown or changed, and a running benchmark or a pause is always visible in the tray.
    - Turning it on creates Steam's debugging switch file when it is missing, and says the above plainly first. Turning it off
      removes that file only if we made it and Decky is not installed; otherwise it stays and setup says so.
    - If Steam changes and the menu cannot be extended, it changes nothing, and the tray says "not supported by this Steam version".

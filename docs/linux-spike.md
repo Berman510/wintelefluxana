@@ -45,7 +45,7 @@ and Steam's own windows out. Checked with a native game in Game Mode: 1750 wake-
 A native game started outside Steam is not counted, and one that runs in an interpreter would get the interpreter's name.
 
 **Not checked:** large stutters, OpenGL games, Windows games that use Vulkan, Direct3D 11 and native games in the desktop session,
-NVIDIA. `linux/test_ltfa_frames.py` tests the counting.
+NVIDIA. `linux/tests/test_ltfa_frames.py` tests the counting.
 
 ## What needs root
 

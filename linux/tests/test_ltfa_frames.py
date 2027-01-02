@@ -1,8 +1,8 @@
-"""Tests of ltfa-frames.py's frame counting. Run: python linux/test_ltfa_frames.py"""
+"""Tests of ltfa-frames.py's frame counting. Run: python linux/tests/test_ltfa_frames.py"""
 import importlib.util, json, os, tempfile, unittest
 from unittest import mock
 
-spec = importlib.util.spec_from_file_location("ltfa_frames", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ltfa-frames.py"))
+spec = importlib.util.spec_from_file_location("ltfa_frames", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ltfa-frames.py"))
 lf = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lf)
 GAME, PRESENTER, MESA, VKD3D = 100, 101, 102, 103
