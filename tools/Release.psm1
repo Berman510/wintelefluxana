@@ -41,7 +41,10 @@ function Get-ReleaseRequiredJob {
         'Install lifecycle (install, rollback, upgrade, uninstall)', 'MSI lifecycle (install, upgrade, take-over, uninstall)',
         'Local stack (real InfluxDB + Grafana start, rollback)',
         'Release package (build + smoke test)', 'Secret scan (Gitleaks)', 'Docker Compose examples', 'Traffic statistics tools',
-        'Pinned components inventory', 'Website content', 'App build and tests (.NET)', 'Program packages (.NET)')
+        'Pinned components inventory', 'Website content', 'App build and tests (.NET)', 'Program packages (.NET)',
+        'Linux edition', 'Linux edition package (built twice)', 'Linux edition part (Python 3.11)', 'Linux edition part (newest Python)', 'Linux edition part (dashboard generator)', 'Linux edition part (canvas generator)',
+        'Linux edition install (servers on the PC)', 'Linux edition install (existing servers)', 'Linux edition install (InfluxDB 2 and 3)', 'Linux edition install (failing steps)', 'Linux edition install (interrupted)',
+        'Linux edition install (another drive)', 'Linux edition install (going back)', 'Linux edition install (moving to other servers)', 'Linux edition install (InfluxDB and Grafana)')
 }
 
 function Test-WorkflowPath([string]$Path, [string]$Expected) { $Path -eq $Expected -or $Path -like "$Expected@*" }

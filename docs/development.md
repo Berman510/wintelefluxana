@@ -32,6 +32,7 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | `src/VERSION` | The version; bumping it in a PR releases it on merge |
 | `src/get.ps1` | The one-line installer (`irm` piped to `iex`). Published as a release asset with that release's version and ZIP hash written in; not in the ZIP |
 | `src/app/` | The 2.0 compiled app: a .NET 10 solution (`Wtf.Core`, `Wtf.Collector`, and `Wtf.App` with `Wtf.Tray` and `Wtf.Wizard`), built with `dotnet build src\app\Wtf.slnx` ([how the parts fit](app-design.md), [the setup wizard](#the-setup-wizard-20)). The source never ships; the [compiled packages](#the-20-packages) do |
+| `linux/` | The Linux edition: its program (`linux/ltfa`), the part that runs as root (`linux/root`), its pinned downloads and its tests. [Its package](#the-linux-package) also takes the dashboard generator from `src/scripts`. Nothing in it goes into the Windows package |
 | `msi/` | [The Windows Installer package](#the-windows-installer-package): its WiX source, project (pinned WiX, lock file) and own scripts (`msi/scripts`). Not in the ZIP |
 | `docs/` | Documentation (also in the release ZIP); `docs/images/` screenshots |
 | `tests/` | Pester tests, fixtures, integration and lifecycle runners, `PSScriptAnalyzerSettings.psd1` |
@@ -63,6 +64,9 @@ the list of `Invoke-Setup.ps1`.
 | `.\tests\Invoke-Integration.ps1` | Temporary InfluxDB 1.x/2.x/3.x and Grafana: every dashboard query and alert rule, the scripts that read InfluxDB, alert evaluation | Internet for the pinned downloads, or `$env:WTF_DOWNLOAD_CACHE` |
 | `.\tests\Invoke-Lifecycle.ps1` | Real install, rollback, upgrade and uninstall of the service | An elevated, throw-away machine; runs in CI |
 | `.\tests\Invoke-MsiLifecycle.ps1` | Two test versions of the Windows Installer package really installed, upgraded, repaired, failed and uninstalled with a collector, and the take-over of a published release | An elevated, throw-away machine with the .NET SDK; runs in CI |
+| `python -m unittest discover -s linux/tests -t linux` | Unit tests of the Linux edition and its package | Python 3.11+ and git. On Windows, the tests that need Linux are skipped with the reason. For all of them: Linux with user namespaces, and ShellCheck |
+| `python3 linux/tests/live_setup.py <part>`, `live_localstack.py` | The Linux edition really installed, upgraded, broken and removed, with the real servers, for made-up users in `/tmp` | Linux with a user service manager; downloads 630 MB (`--programs` keeps them) |
+| `pwsh -File tests/Invoke-LinuxTests.ps1` | The tests of the dashboard generator under PowerShell on Linux, without the three that assume Windows (the script says why) | Linux, PowerShell 7, Pester 5.5+ |
 | `.\tests\Invoke-LocalStackTest.ps1` | Real download, start and rollback of the `-Local` InfluxDB and Grafana (own folders, ports 18086/13000, own task names) | An elevated machine; runs in CI. Here: `-AllowOnThisMachine` |
 
 Install the test tools once:
@@ -104,9 +108,9 @@ PowerShell: PowerShell 7 lays out the whole file differently.
 
 `.github/workflows/ci.yml` runs on every pull request and after every merge.
 
-**What a pull request skips.** Six groups of tests run again only when a file they depend on has changed since they last
+**What a pull request skips.** Seven groups of tests run again only when a file they depend on has changed since they last
 passed, in the same pull request or on the branch it goes to: the dashboard tests, the .NET tests, the integration servers, the
-lifecycle, the MSI lifecycle and the local stack. `tools/CiGroups.psm1` says which files each depends on; the **What runs** step of
+lifecycle, the MSI lifecycle, the local stack and the Linux edition. `tools/CiGroups.psm1` says which files each depends on; the **What runs** step of
 **Detect changes** shows the result. If a test starts to read another part of the repository, add it there. After a merge, for a manual
 run and for a pull request that changes `src/VERSION` or comes from a fork, everything runs, without cached modules or NuGet packages. So neither a file
 missing from that list nor something a pull request left in the cache can reach a release.
@@ -130,6 +134,11 @@ test that cannot run elevated, an input Telegraf itself drops), and the run's su
 - **msi-lifecycle**: `tests/Invoke-MsiLifecycle.ps1` on the runner. Its packages are unsigned, are
   not uploaded and are published nowhere. The second one has the app and the collector, pinned in that package only,
   so they install without an `-AllowUntrusted` switch.
+- **linux-parts**, **linux-package**, **linux-installs**: the Linux edition, all on `ubuntu-latest`. Its unit tests and ShellCheck on
+  Python 3.11 and the newest Python, where a skipped test fails the job; the dashboard generator's tests with the PowerShell that setup
+  installs; [its package](#the-linux-package) built twice, once from a checkout with Windows line endings, and compared; and that package
+  installed, run again, upgraded, broken and removed by the live tests. Three at a time, so the Windows jobs need not wait for a machine.
+  **linux** (**Linux edition**) passes only when all of them do.
 - **package**: `tools/Build-Release.ps1 -SmokeTest -TestBuild`, which builds the
   same version and files the release will have, except for [the signed programs](#the-signed-package). It checks the allowlist, runs the package from a
   clean extraction and generates offline, then runs the README quick start verbatim
@@ -216,6 +225,25 @@ scripts and programs there before `Build-Msi.ps1`. `-TestBuild` is explained [be
 A new WiX version: change it in the `Sdk` attribute and both `PackageReference`s of
 `msi/wintelefluxana.wixproj`, then write the lock file again with
 `dotnet restore msi\wintelefluxana.wixproj --force-evaluate -p:RestoreLockedMode=false`.
+
+## The Linux package
+
+```sh
+python3 tools/build_linux.py --out output/linux
+```
+
+It needs Python 3.11 and git, and works on Windows too. It writes `wintelefluxana-linux-x64.tar.gz`, its `.sha256` and its SBOM.
+
+- **What goes in** is listed at the top of the script. A tracked file in `linux/` that no list names stops the build: add it to `ALLOWED` or
+  `LEFT_OUT`. So does a script of the generator that loads another one that is not in `GENERATOR`; add a new one to the group `linux` of
+  `tools/CiGroups.psm1` too, which a test compares.
+- **Written by the script:** `ltfa-setup`, `LTFA Setup.desktop`, `README.txt`, `THIRD-PARTY-NOTICES.md` and `root/VERSION`.
+- **The same bytes every time** for the same files, on every system, with every Python version and whatever line endings the checkout has.
+  That is why the archive is written byte by byte and not compressed (about 1 MB). Only the SBOM names the commit.
+- **No folder around the files:** the step that runs as root unpacks `root` from the top of the archive. Ark makes a folder when it
+  extracts; `tar` does not.
+
+Releases do not have this package yet.
 
 ## Releases
 

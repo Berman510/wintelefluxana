@@ -9,9 +9,14 @@ $script:Groups = [ordered]@{
     dashboards  = @{ Uses = $TestKit + '^src/(?!app/)' + '^tests/(SensorDashboard|SensorDashboardChoices|InstallChoices|CanvasDashboard|PhoneDashboard|DashboardChoice)\.Tests\.ps1$' + '^tests/Invoke-Tests\.ps1$' }
     dotnet      = @{ Uses = $TestKit + '^src/' + '^docs/' + '^tests/SensorProfile\.Tests\.ps1$' }
     integration = @{ Uses = $TestKit + '^src/(?!app/|(install|uninstall|get)\.ps1$)' + '^tests/Invoke-Integration\.ps1$' + '^tests/grafana-data/' }
-    lifecycle   = @{ Uses = $TestKit + '^src/' + '^tools/' + '^LICENSE$' + '^tests/Invoke-(Lifecycle|FrameCaptureAcceptance)\.ps1$' }
-    msi         = @{ Uses = $TestKit + '^src/' + '^tools/' + '^msi/' + '^LICENSE$' + '^README\.md$' + '^tests/Invoke-MsiLifecycle\.ps1$' }
+    lifecycle   = @{ Uses = $TestKit + '^src/' + '^tools/(?!build_linux\.py$)' + '^LICENSE$' + '^tests/Invoke-(Lifecycle|FrameCaptureAcceptance)\.ps1$' }
+    msi         = @{ Uses = $TestKit + '^src/' + '^tools/(?!build_linux\.py$)' + '^msi/' + '^LICENSE$' + '^README\.md$' + '^tests/Invoke-MsiLifecycle\.ps1$' }
     localstack  = @{ Uses = $TestKit + '^src/(?!app/)' + '^tests/Invoke-LocalStackTest\.ps1$' }
+    # Of src/ what is in the Linux package (tools/build_linux.py), the generator for 1.x profiles, and the scripts the tests load.
+    linux       = @{ Uses = $TestKit + '^linux/(?!.*\.md$)' + '^tools/build_linux\.py$' + '^LICENSE$' + '^src/VERSION$' + '^src/scripts/canvas/' +
+        '^src/scripts/(Dashboards|DashboardKit|SharedPanels|HardwareProfile|Sensor(Profile|Choices|Query)|Canvas(Kit|Model|Phone|Preview)|Wtf\.(Common|Tui)|Influx|Grafana|CollectorInstall|EventLog|HWiNFO)\.psm1$' +
+        '^src/scripts/(ReadingSchema|Get-(HardwareProfile|ProfileFromInflux)|New-((Sensor|Canvas|CaseDisplay|Overview)?Dashboard|GrafanaAlerts|TelegrafConfig))\.ps1$' + '^tests/Invoke-LinuxTests\.ps1$' +
+        '^tests/(KernelSource|SensorProfile|SensorChoices|SharedPanels|Overview|DashboardChoice|SensorDashboard|SensorDashboardChoices|CanvasDashboard|PhoneDashboard)\.Tests\.ps1$' }
 }
 
 function Get-CiGroup { <# The names of the groups. #> @($script:Groups.Keys) }
