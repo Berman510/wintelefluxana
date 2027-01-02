@@ -351,7 +351,7 @@ Describe 'install.ps1 and the name of the PC (-WhatIf, -GenerateOnly)' {
         $Runs.before.Text | Should -Match 'Which PC this is.*HWiNFO64\.exe'' does not exist'
         $src = [IO.File]::ReadAllText((Join-Path $Repo 'src\install.ps1'))
         $at = { param([string]$Text) $i = $src.IndexOf($Text); $i | Should -BeGreaterThan 0 -Because $Text; $src.IndexOf($Text, $i + 1) | Should -Be -1 -Because "$Text once"; $i }
-        $order = @('if (-not $Local) { . $useDatabase }', 'Invoke-PawnIOOffer -CanPrompt', 'Invoke-HwinfoPrerequisite -Path', 'New-CollectorProfile -Directory', "'Install-LocalStack.ps1') @stackArgs", 'if ($Local) { . $useDatabase }') | ForEach-Object { & $at $_ }
+        $order = @('if (-not $Local) { . $useDatabase }', 'Invoke-PawnIOOffer -CanPrompt', 'Invoke-HwinfoPrerequisite -Path', 'Get-HwinfoAutostart -InstalledPaths', 'New-CollectorProfile -Directory', "'Install-LocalStack.ps1') @stackArgs", 'if ($Local) { . $useDatabase }') | ForEach-Object { & $at $_ }
         ($order | Sort-Object) -join ',' | Should -Be ($order -join ',')
     }
     It 'a look-up that fails stops a new install that nobody watches, and says why; a name that is given goes on' {
@@ -380,6 +380,12 @@ Describe 'install.ps1 and the name of the PC (-WhatIf, -GenerateOnly)' {
         $Runs.list.Text | Should -Match 'An install would ask\. Without a console: .*-ContinuePc'; $Runs.list.Text | Should -Not -Match 'Hardware profile|HWiNFO|Test write'
         $Runs.listEmpty.Text | Should -Match 'knows no PC yet'; $Runs.listEmpty.Text | Should -Match "data is stored as $([regex]::Escape($Me))"
         Join-Path $Work 'out-list\telegraf.conf' | Should -Not -Exist
+    }
+    It '-ListPcs says nothing about this PC''s sensors or driver, with a local InfluxDB either, which is looked at after them' {
+        $src = [IO.File]::ReadAllText((Join-Path $Repo 'src\install.ps1'))
+        foreach ($step in 'Get-HwinfoAutostart -InstalledPaths', 'Invoke-PawnIOOffer -CanPrompt') {
+            @($src.Substring(0, $src.IndexOf($step)) -split '\r?\n' | Where-Object { $_ -match '^    if \(' })[-1] | Should -Match '-not \$ListPcs' -Because $step
+        }
     }
     It 'the setup windows get the question from the real installer' {
         $data = Join-Path $Work 'data-window'; [void][IO.Directory]::CreateDirectory($data)

@@ -947,7 +947,7 @@ try {
     if (-not $Local) { . $useDatabase }
 
     # LibreHardwareMonitor's driver, before the scan so that it finds the driver's sensors. Optional: the install goes on without it.
-    if ($SensorSource -eq 'lhm' -and ($installing -or $Plan)) {
+    if ($SensorSource -eq 'lhm' -and ($installing -or $Plan) -and -not $ListPcs) {
         $saidNo = [bool]($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['pawnIODeclined'] -and $manifest.settings.pawnIODeclined) -or ($PSBoundParameters.ContainsKey('InstallPawnIO') -and -not $InstallPawnIO)      # -InstallPawnIO:$false is a no, too
         $pawnOffer = Invoke-PawnIOOffer -CanPrompt:(-not $NonInteractive -and (Test-TuiAvailable)) -AllowInstall:$InstallPawnIO -Declined:$saidNo -Plan:$Plan
         if ($pawnOffer.Planned) { Planned $pawnOffer.Planned }
@@ -968,7 +968,7 @@ try {
         if ($hwinfoSetup.Status.Ini -and "$($hwinfoSetup.Status.Ini['MinimalizeSensorsClose'])" -ne '1') { Info "Tip: in HWiNFO's settings, turn on 'Minimize Sensors instead of closing'. Otherwise clicking the sensors window's X quits HWiNFO and collection stops until it is started again." }
         if ($hwinfoSetup.Status.PresentMon -eq 'unavailable') { Info "No PresentMon sensors in HWiNFO: game FPS and frame times are not collected. To get them, turn on PresentMon support in HWiNFO's settings (recent HWiNFO versions); wintelefluxana does not change that setting." }
     }
-    if (($installing -or $Plan) -and $SensorSource -ne 'lhm') {
+    if (($installing -or $Plan) -and -not $ListPcs -and $SensorSource -ne 'lhm') {
         # Checked now, not from the status above: HWiNFO registers its logon task when it starts.
         $hwPaths = @(if ($hwinfoSetup -and $hwinfoSetup.Status) { $hwinfoSetup.Status.Installations | ForEach-Object Path })
         $hwAuto = Get-HwinfoAutostart -InstalledPaths $hwPaths -ConsoleUser "$((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName)"
