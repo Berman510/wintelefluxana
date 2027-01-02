@@ -263,5 +263,17 @@ Describe 'install.ps1 and the name of the PC (-WhatIf, -GenerateOnly)' {
         $Runs.listEmpty.Text | Should -Match 'knows no PC yet'; $Runs.listEmpty.Text | Should -Match "data is stored as $([regex]::Escape($Me))"
         Join-Path $Work 'out-list\telegraf.conf' | Should -Not -Exist
     }
+    It 'the setup windows get the question from the real installer' {
+        $data = Join-Path $Work 'data-window'; [void][IO.Directory]::CreateDirectory($data)
+        $psi = New-Object Diagnostics.ProcessStartInfo $Shell, "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Repo\src\scripts\Invoke-Setup.ps1`""
+        $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.EnvironmentVariables['ProgramData'] = $data
+        $p = [Diagnostics.Process]::Start($psi); $out = $p.StandardOutput.ReadToEndAsync()
+        $b = [Text.Encoding]::UTF8.GetBytes("{""schema"":1,""operation"":""pcs"",""parameters"":{""InfluxUrl"":""http://localhost:$Port/known"",""InfluxVersion"":""1"",""Username"":""telegraf""},""secrets"":{""Password"":""S3ntinel-pw""}}")
+        $p.StandardInput.BaseStream.Write($b, 0, $b.Length); $p.StandardInput.BaseStream.Dispose(); $p.WaitForExit()
+        $last = $out.Result.TrimEnd() -split '\r?\n' | Select-Object -Last 1 | ConvertFrom-Json
+        $last.exitCode | Should -Be 0 -Because $out.Result; $last.data.checked | Should -BeTrue; $last.data.present | Should -BeExactly $Me; $last.data.action | Should -Be 'ask'
+        $last.data.question.title | Should -Not -BeNullOrEmpty; @($last.data.question.options | ForEach-Object name) | Should -Contain $Me; @($last.data.choose.options | ForEach-Object name) | Should -Contain 'GAMING-PC'
+        $out.Result | Should -Not -Match "S3ntinel|$Id"
+    }
     It 'writes nothing to the database in a plan' { @($Writes).Count | Should -Be 0 }
 }
