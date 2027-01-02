@@ -2,3 +2,15 @@
 # Every exception must name the exact file and say why the match is not a secret.
 [extend]
 useDefault = true
+
+# Test cases for the PC identity contract: two made-up keys for the hardware mark (counting patterns, used nowhere else).
+# Only these two values in this one file are allowed.
+[[allowlists]]
+description = "Made-up hardware mark keys in the PC identity test cases"
+condition = "AND"
+regexTarget = "secret"
+paths = ['^(?:linux/)?tests/fixtures/pc-identity\.json$']
+regexes = [
+  '^(?:00112233445566778899aabbccddeeff){2}$',
+  '(?i)^(?:f0e1d2c3b4a5968778695a4b3c2d1e0f){2}$',
+]
