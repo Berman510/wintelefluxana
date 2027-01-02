@@ -487,6 +487,8 @@ Then it installs:
 - Switch an existing install: `.\install.ps1 -Upgrade -GrafanaAnonymous` (the admin password you chose stays as it is). `-Upgrade` keeps the choice from then on; `-Upgrade -GrafanaAnonymous:$false` requires signing in again.
 - An upgrade keeps a program that is already the pinned version if none of its files was changed. It keeps replaced program folders until the new versions answer; if they don't, the old ones are put back.
 - The first upgrade from 2.0.0 or earlier downloads both once more ([why](security.md#the-local-influxdb-and-grafana)).
+- InfluxDB's second port (8088, for backup and restore) is closed on this PC, because WTFA does not need it ([how](security.md#the-port-filter)).
+  If setup says that it stays open, everything else still works ([what to do](troubleshooting.md#the-port-of-influxdb-that-setup-closes)).
 - `.\scripts\Install-LocalStack.ps1 -ConfigOnly` downloads and writes config files without starting or registering anything.
 
 ## InfluxDB versions
@@ -647,12 +649,12 @@ In this order:
    another Telegraf on the same PC cannot satisfy the check. This needs read access: the write user on 1.x usually has
    none, so pass `-ReadUsername`/`-ReadToken`, or the installer falls back to checking `telegraf.log`.
 9. **Record.** Writes `C:\ProgramData\wintelefluxana\install-manifest.json`: every path, service, task and firewall rule
-   it created, the versions and settings (never credentials). The uninstaller works from this file.
+   it created, the port of the local InfluxDB it closed, the versions and settings (never credentials). The uninstaller works from this file.
 
 **If a step fails after the backup,** the previous files, service settings and state are put back (and an old
 `telegraf` service it stopped). With `-Local`, the local InfluxDB and Grafana are part of the same rollback: replaced
 program folders and configs are put back and the old versions restarted, and tasks, folders and the firewall rule this
-run created are removed. Existing data is never deleted.
+run created are removed. The port of InfluxDB that was closed before is closed again. Existing data is never deleted.
 
 ## Modes, parameters and exit codes
 
@@ -1081,7 +1083,7 @@ Use an account that may write to the database ([accounts](#accounts-wintelefluxa
 The installed password is for the InfluxDB on this PC and is not sent to the server, so give the
 server's own. Telegraf then sends to that server, and the InfluxDB and Grafana on this PC are no longer used:
 
-- **Removed by default** once the new install works: their scheduled tasks, firewall rule and
+- **Removed by default** once the new install works: their scheduled tasks, firewall rule, [port filter](security.md#the-port-filter) and
   program folders. The setup wizard asks first (default yes).
 - **Their data is kept** in `C:\ProgramData\wintelefluxana` (InfluxDB history, Grafana settings).
   The history is not copied to the server; delete the folder when you no longer need it.
@@ -1112,7 +1114,7 @@ the backups next to it, which have the same permissions.
 ## Backup, restore and retention
 
 - **Remote InfluxDB:** back it up the way that server recommends (`influxd backup`, the Home Assistant backup, volume snapshots). Nothing on the PC needs backing up except, optionally, `output\hardware-profile.json` if you edited it.
-- **Local stack:** stop both scheduled tasks, copy `C:\ProgramData\wintelefluxana` (InfluxDB data and Grafana settings), start them again. Restore = the same in reverse, in an elevated window. If the next upgrade refuses the restored files because they belong to your account, [hand them to Administrators](troubleshooting.md#the-data-of-the-local-influxdb-and-grafana-is-refused).
+- **Local stack:** `influxd backup` does not work on this PC, as [its port is closed](security.md#the-port-filter). Stop both scheduled tasks, copy `C:\ProgramData\wintelefluxana` (InfluxDB data and Grafana settings), start them again. Restore = the same in reverse, in an elevated window. If the next upgrade refuses the restored files because they belong to your account, [hand them to Administrators](troubleshooting.md#the-data-of-the-local-influxdb-and-grafana-is-refused).
 - **Retention:** `-RetentionDays` on `setup-influxdb.ps1` (remote) or `install.ps1 -Local`. Roughly 0.5-4 GB per month per PC, with the 1.x plugin, which sends every HWiNFO reading every second. The 2.0 collector sends them every 10 seconds by default, so much less.
 
 ## Uninstall
@@ -1155,6 +1157,8 @@ optional part this install added is listed, checked to be removed or not, with a
 .\uninstall.ps1 -WhatIf                       # show what would be removed
 ```
 
+The [filter that closes a port](security.md#the-port-filter) of the local InfluxDB goes and stays with it.
+
 The local InfluxDB and Grafana cannot be kept without their data: `-KeepLocalStack -RemoveData`
 is refused before anything is changed. Benchmark results stay in the sessions when the raw
 captures go.
@@ -1189,6 +1193,7 @@ wintelefluxana's. A name, or a path that merely contains the right folder, is no
 - the startup item and the Start menu entry of 2.0 only if they start this install's own program;
 - a scheduled task only if every action runs a program (or a PowerShell script) inside that
   part's own folders; a firewall rule only if it allows the local Grafana program and nothing else;
+  the port filter by its GUIDs, which only WTFA uses, also when it is not recorded;
 - every folder is checked before it is deleted (no junctions or links, nothing outside the install
   and data folders). A folder that also holds files wintelefluxana did not create keeps them;
 - `-RemoveData` removes only what an install creates in `C:\ProgramData\wintelefluxana`; any

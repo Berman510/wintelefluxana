@@ -9,6 +9,7 @@
 Set-StrictMode -Version 2
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Uninstall.psm1')
+Import-Module (Join-Path $PSScriptRoot 'PortFilter.psm1')
 
 # The list of a program's files, written into its folder when it is installed.
 $script:RecordName = 'wintelefluxana-files.txt'
@@ -120,7 +121,8 @@ function Undo-LocalStack {
     Puts the local stack back as it was: replaced program folders and configs are restored, what this
     run created (program and data folders, tasks, the firewall rule) is removed, and tasks that existed
     before get their previous definition and state back (enabled/disabled, running or not). An existing
-    firewall rule is never changed by an install, so it needs no restore. In data folders that were there, collected
+    firewall rule is never changed by an install, so it needs no restore. The port that was closed is closed again, and
+    one this run closed is open again. In data folders that were there, collected
     data stays, and what this run added goes, except the accounts and tokens of a database that stays. Permissions
     that were tightened stay so. Returns what could not be undone (nothing = clean).
     #>
@@ -154,6 +156,10 @@ function Undo-LocalStack {
                 }
             }
         } catch { $errs.Add("$k data/config: $_") }
+        if ($k -eq 'Influx' -and $t.Contains('PortBefore')) {       # before the task starts it again
+            try { if ($t.PortBefore -gt 0) { $null = Set-PortFilter -Port $t.PortBefore } else { $null = Remove-PortFilter } }
+            catch { $errs.Add("the port filter of InfluxDB: $($_.Exception.GetBaseException().Message)") }
+        }
         try {
             $foreign = Get-StackTaskProblem -Name $task -Roots @($homeDir)
             if ($foreign) { $errs.Add("$k task: left as it is, $foreign") }
@@ -512,15 +518,52 @@ function Get-FirstStartProblem {
     if ($Database.Count) { return "the database $($Database[0])" }
 }
 
+function Close-InfluxPort {
+    <#
+    Closes the port InfluxDB uses for backup and restore (PortFilter.psm1), which WTFA does not need, and returns it. When it
+    cannot be closed, or another program uses it too, setup goes on: a warning, and 0 is returned. -Transaction gets
+    the port that was closed before, for Undo-LocalStack.
+    #>
+    param([Parameter(Mandatory)][int]$Port, [Parameter(Mandatory)][string]$InfluxHome, $Transaction)
+    try {
+        $before = Get-PortFilter
+        if ($Transaction) { $Transaction.PortBefore = $before }
+        # A program that takes connections to 127.0.0.1 on this port would be closed off as well.
+        $other = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Where-Object { $_.LocalAddress -in '127.0.0.1', '0.0.0.0', '::' } |
+            ForEach-Object { $path = (Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).Path; if ($path) { $path } else { "process $($_.OwningProcess)" } } | Where-Object { $_ -ine (Join-Path $InfluxHome 'influxd.exe') } | Select-Object -First 1
+        if (-not $other) { $null = Set-PortFilter -Port $Port; return $Port }
+        if ($before) { $null = Remove-PortFilter }
+        $why = "$other also uses it"
+    } catch { $why = $_.Exception.GetBaseException().Message }
+    Write-Warning "Port $Port, which InfluxDB uses for backup and restore, stays open to the programs on this PC: $why. Everything else works. What to do: docs/troubleshooting.md, 'The port of InfluxDB that setup closes'."
+    0
+}
+
+function Confirm-InfluxPortClosed {
+    <# A warning when a port that Close-InfluxPort closed answers while InfluxDB runs. #>
+    param([Parameter(Mandatory)][int]$Port)
+    if (Test-LocalPort -Port $Port) { Write-Warning "Port $Port, which setup closed, still answers. Another program that filters connections may permit it. What to do: docs/troubleshooting.md, 'The port of InfluxDB that setup closes'." }
+}
+
+function Set-KeptInfluxPort {
+    <# Closes the port of a local InfluxDB that stays while this install does not change it; its configuration says which. Returns the port that is closed, or 0. #>
+    param([Parameter(Mandatory)]$Stack)
+    $conf = if ($Stack['DataRoot'] -and $Stack['InfluxHome']) { Join-Path $Stack['DataRoot'] 'influxdb\influxdb.conf' }
+    if (-not $conf -or -not (Test-Path -LiteralPath $conf) -or [IO.File]::ReadAllText($conf) -notmatch '(?m)^bind-address = "127\.0\.0\.1:(\d{1,5})"') { return 0 }
+    $port = Close-InfluxPort -Port $Matches[1] -InfluxHome $Stack['InfluxHome']
+    if ($port) { Confirm-InfluxPortClosed -Port $port }
+    $port
+}
+
 function Remove-LocalStack {
     <#
     Removes a local InfluxDB and Grafana that are no longer used (an install moved to a remote
     InfluxDB): their scheduled tasks (stopped, with every process running from their folders), their
-    firewall rules and their program folders, if those are safe, project-owned folders under
+    firewall rules, the filter that closes a port of InfluxDB and their program folders, if those are safe, project-owned folders under
     InstallRoot. Their data folder is not touched. Throws if anything is left, and before anything is removed when a
     task or a firewall rule with one of the names is not ours.
     #>
-    param([string[]]$Tasks = @(), [string[]]$FirewallRules = @(), [string[]]$ProgramFolders = @(), [Parameter(Mandatory)][string]$InstallRoot)
+    param([string[]]$Tasks = @(), [string[]]$FirewallRules = @(), [string[]]$ProgramFolders = @(), [int]$PortFilter, [Parameter(Mandatory)][string]$InstallRoot)
     $roots = @($ProgramFolders | Where-Object { $_ })
     $ours = @($roots) + @((Join-Path $InstallRoot 'influxdb'), (Join-Path $InstallRoot 'grafana'))
     $foreign = @(@($Tasks | Where-Object { $_ } | ForEach-Object { Get-StackTaskProblem -Name $_ -Roots $ours }) +
@@ -534,15 +577,18 @@ function Remove-LocalStack {
     foreach ($rule in @($FirewallRules | Where-Object { $_ })) {
         Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue | ForEach-Object { Remove-NetFirewallRule -Name $_.Name }
     }
+    # Also one that is not recorded: it is ours by its GUID.
+    $closed = try { $null = Remove-PortFilter } catch { if ($PortFilter) { "the filter that closes port $PortFilter ($($_.Exception.GetBaseException().Message))" } }
     foreach ($f in $roots) {
         if (-not (Test-Path -LiteralPath $f)) { continue }
         if (-not (Test-SafeRemovalPath -Path $f -Under @($InstallRoot))) { throw "Not deleting '$f': it is not a safe, project-owned folder under $InstallRoot." }
         Remove-SafePath -Path $f -Under @($InstallRoot)
     }
-    $left = @($Tasks | Where-Object { $_ -and (Get-StackTask $_) }) + @($roots | Where-Object { Test-Path -LiteralPath $_ })
+    $left = @($Tasks | Where-Object { $_ -and (Get-StackTask $_) }) + @($roots | Where-Object { Test-Path -LiteralPath $_ }) + @($closed | Where-Object { $_ })
     if ($left.Count) { throw "Still there: $($left -join ', ')." }
 }
 
 Export-ModuleMember -Function Stop-StackTask, Get-StackTask, Get-StackTaskProblem, New-LocalStackTransaction, Save-StackConfigBackup, Undo-LocalStack, Complete-LocalStack, Remove-LocalStack,
+    Close-InfluxPort, Confirm-InfluxPortClosed, Set-KeptInfluxPort,
     Find-StackAclProblem, Get-StackTrustProblem, Get-StackFolderProblem, Get-StackProgramProblem, Write-StackProgramRecord, New-StackStagingDirectory, Set-NewFileOwner, Install-StackProgram,
     Restore-InterruptedStackProgram, Get-StackDataProblem, Get-StackStartProblem, Read-StackCredential, Get-FirstStartProblem

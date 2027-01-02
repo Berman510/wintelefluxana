@@ -268,6 +268,7 @@ Describe 'The data folder before an install uses it' -Skip:(-not (@([Security.Pr
 Describe 'Local stack transaction (install.ps1 -Local rolls InfluxDB/Grafana back with the rest)' {
     BeforeAll {
         Import-Module (Join-Path $script:Repo 'src\scripts\LocalStack.psm1') -Force
+        Mock -ModuleName PortFilter Initialize-PortFilter { throw 'not in this test' }      # nothing here may reach the filters of this PC
         # An upgrade of an existing InfluxDB plus a first install of Grafana, done the way Install-LocalStack.ps1 does it.
         function New-Upgrade {
             $r = New-TestDirectory; $inst = Join-Path $r 'Program Files\wtf'; $data = Join-Path $r 'ProgramData\wtf'

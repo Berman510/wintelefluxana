@@ -6,6 +6,7 @@ BeforeDiscovery {
                 @{ Fail = 'influx-grant'; Error = 'injected*' }, @{ Fail = 'grafana-register'; Error = 'injected*' }, @{ Fail = 'grafana-silent'; Error = 'Grafana did not start*' }) {
                 if ($f.Fail -ne 'grafana-in-use' -or $start -eq 'an install') { @{ Name = "rollback: $($f.Fail) over $start"; Expected = $f.Error } }
             } }
+        foreach ($f in @{ Fail = 'influx-silent'; Error = 'InfluxDB did not start*' }, @{ Fail = 'grafana-silent'; Error = 'Grafana did not start*' }) { @{ Name = "rollback: $($f.Fail) over an install without a closed port"; Expected = $f.Error } }
         # The new InfluxDB was not only setup's before it had its accounts.
         foreach ($f in @{ Fail = 'influx-second-admin'; Found = 'administrator someone' }, @{ Fail = 'influx-own-name'; Found = 'administrator telegraf' }, @{ Fail = 'influx-second-account'; Found = 'account someone' }, @{ Fail = 'influx-database'; Found = 'database pcmetrics' }) {
             @{ Name = "rollback: $($f.Fail) over nothing"; Expected = "*not used*$($f.Found)*" }
@@ -17,6 +18,8 @@ BeforeAll {
     Import-Module (Join-Path $script:Repo 'src\scripts\Wtf.Common.psm1') -Force
     Import-Module (Join-Path $script:Repo 'src\scripts\LocalStack.psm1') -Force
     Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
+    # Nothing in this file may reach the filters of the PC it runs on.
+    Mock -ModuleName PortFilter Initialize-PortFilter { throw 'not in this test' }
     $script:users = New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-545'
     function Open-ToUsers([string]$Path) {
         $acl = Get-Acl -LiteralPath $Path
@@ -50,6 +53,34 @@ Describe 'Installing the local InfluxDB and Grafana (the real script against dou
         $x.Leftovers | Should -BeNullOrEmpty
         $x.PasswordLeft | Should -BeFalse; $x.Marker | Should -BeFalse
         $x.Accounts | Should -Be @('wtf_admin True', 'telegraf False', 'grafana False'); $x.Databases | Should -Be 'pcmetrics'
+    }
+    It 'closes InfluxDB''s second port before InfluxDB starts, and changes nothing on the next run' {
+        $x = Get-Result 'fresh'
+        $x.Closed | Should -Be 58088; $x.Recorded | Should -Be 58088; $x.PortWarnings | Should -BeNullOrEmpty
+        $calls = @($x.Calls); $calls | Should -Contain 'close 58088'
+        [Array]::IndexOf($calls, 'close 58088') | Should -BeLessThan ([Array]::IndexOf($calls, 'register wtf-double InfluxDB'))
+        $x.Again.Closed | Should -Be 58088; $x.Again.Recorded | Should -Be 58088
+        @($x.Again.Calls | Where-Object { $_ -match '^(close|open)' }) | Should -BeNullOrEmpty
+    }
+    It 'closes it too when an earlier version left it open, and the new one when the port changes' {
+        (Get-Result 'port of an earlier version').Closed | Should -Be 58088
+        $x = Get-Result 'another port'
+        $x.Closed | Should -Be 58098; $x.Recorded | Should -Be 58098
+        $x.Back.Error | Should -BeLike 'Grafana did not start*'; $x.Back.Closed | Should -Be 58098 -Because 'the rollback puts back what was there'
+    }
+    It 'goes on with a warning when <Name>' -ForEach @(
+        @{ Name = 'Windows refuses the filter'; In = 'filter-refused'; Says = 'Port 58088*stays open*Access is denied*docs/troubleshooting.md*'; Closed = 0 }
+        @{ Name = 'another program uses the port'; In = 'port-taken'; Says = 'Port 58088*stays open*also uses it*docs/troubleshooting.md*'; Closed = 0 }
+        @{ Name = 'a program uses the port that Windows gives no path for'; In = 'port-taken-by-system'; Says = 'Port 58088*stays open*process 4 also uses it*'; Closed = 0 }
+        @{ Name = 'another program uses a port that was closed'; In = 'port taken later'; Says = 'Port 58088*stays open*also uses it*'; Closed = 0 }
+        @{ Name = 'the port still answers'; In = 'still-answers'; Says = 'Port 58088*still answers*docs/troubleshooting.md*'; Closed = 58088 }
+    ) {
+        $x = Get-Result $In
+        $x.Error | Should -BeNullOrEmpty; $x.PortWarnings | Should -HaveCount 1; $x.PortWarnings[0] | Should -BeLike $Says
+        $x.Closed | Should -Be $Closed; $x.Recorded | Should -Be $Closed
+    }
+    It 'closes the port when the other program uses it on another address, which the filter does not touch' {
+        $x = Get-Result 'port-taken-elsewhere'; $x.PortWarnings | Should -BeNullOrEmpty; $x.Closed | Should -Be 58088
     }
     It 'refuses a second administrator again on the next run, when a rollback leaves the accounts' {
         $x = Get-Result 'second administrator over old data'
@@ -273,6 +304,50 @@ Describe 'Get-FirstStartProblem: the accounts of an InfluxDB that had none' {
         @{ Why = 'a new one with a database'; User = 'wtf_admin', 'telegraf', 'grafana'; Admin = $true, $false, $false; Database = @('pcmetrics'); New = $true; Found = 'the database pcmetrics' }
     ) {
         Get-FirstStartProblem -User $User -Admin $Admin -Database @($Database | Where-Object { $_ }) -NewServer:$New | Should -Be $Found
+    }
+}
+
+Describe 'The closed port when the local InfluxDB goes, or stays without setup changing it' {
+    BeforeEach {
+        $script:port = 8088; $script:fails = $false
+        foreach ($c in 'Get-ScheduledTask', 'Get-CimInstance', 'Get-NetFirewallRule', 'Get-NetTCPConnection') { Mock -ModuleName LocalStack $c { } }
+        Mock -ModuleName LocalStack Get-PortFilter { if ($script:fails) { throw 'Access is denied' }; $script:port }
+        Mock -ModuleName LocalStack Remove-PortFilter { if ($script:fails) { throw 'Access is denied' }; $script:port = 0; $true }
+        Mock -ModuleName LocalStack Set-PortFilter { $script:port = $Port; $true }
+        Mock -ModuleName LocalStack Test-LocalPort { $false }
+    }
+    It 'is opened again when they are removed' { Remove-LocalStack -Tasks 't' -InstallRoot 'C:\p'; $script:port | Should -Be 0 }
+    It 'counts as left when it was recorded and cannot be opened, and only then' {
+        $script:fails = $true
+        { Remove-LocalStack -Tasks 't' -InstallRoot 'C:\p' -PortFilter 8088 } | Should -Throw 'Still there: *port 8088*Access is denied*'
+        { Remove-LocalStack -Tasks 't' -InstallRoot 'C:\p' 3>$null } | Should -Not -Throw
+    }
+    It 'is closed for an InfluxDB that is kept, on the port in its configuration' {
+        $r = New-TestDirectory 'kept'; [void][IO.Directory]::CreateDirectory("$r\influxdb")
+        try {
+            [IO.File]::WriteAllText("$r\influxdb\influxdb.conf", "# x`r`nbind-address = `"127.0.0.1:9088`"`r`n[http]`r`n  bind-address = `"127.0.0.1:9086`"`r`n")
+            Set-KeptInfluxPort -Stack @{ DataRoot = $r; InfluxHome = 'C:\p\influxdb' } | Should -Be 9088; $script:port | Should -Be 9088
+            [IO.File]::Delete("$r\influxdb\influxdb.conf")
+            Set-KeptInfluxPort -Stack @{ DataRoot = $r; InfluxHome = 'C:\p\influxdb' } | Should -Be 0
+            Set-KeptInfluxPort -Stack @{ DataRoot = $null; InfluxHome = $null } | Should -Be 0
+        } finally { Remove-Item -LiteralPath $r -Recurse -Force }
+    }
+}
+
+Describe 'A local InfluxDB that an install keeps without changing it (install.ps1)' {
+    BeforeAll {
+        $code = [regex]::Match([IO.File]::ReadAllText((Join-Path $script:Repo 'src\install.ps1')), '(?s)\} elseif \(\$oldStack\) \{(\s+# They stay.*?)\n        \}\r?\n        Remove-Item -LiteralPath \$journalPath').Groups[1].Value
+        $code | Should -Match 'Set-KeptInfluxPort'
+        $script:Keeps = [scriptblock]::Create("param(`$m, [int]`$Closes) `$oldStack = @{}; `$ManifestPath = 'x'
+            function Set-KeptInfluxPort(`$Stack) { if (`$Closes -lt 0) { throw 'refused' }; `$Closes }
+            function Write-WtfManifest(`$Manifest, `$Path) { `"written `$(`$Manifest.portFilter)`" }
+            $code")
+    }
+    It 'has its port closed and recorded, once; a failure is only a warning' {
+        & $script:Keeps @{ portFilter = 0 } 8088 | Should -Be 'written 8088'
+        & $script:Keeps @{ portFilter = 8088 } 8088 | Should -BeNullOrEmpty
+        & $script:Keeps @{ portFilter = 0 } 0 | Should -BeNullOrEmpty
+        "$(& $script:Keeps @{ portFilter = 0 } -1 3>&1)" | Should -BeLike '*could not be closed or recorded*refused*'
     }
 }
 

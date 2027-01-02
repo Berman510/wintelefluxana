@@ -26,7 +26,7 @@ of who may do what.
 | hwinfo-telegraf-plugin (1.x only) | child of Telegraf (LocalSystem) | Reads HWiNFO shared memory; no network access of its own. |
 | PresentMon (`-FrameCapture`, optional) | Administrator, only during a benchmark (started by `Start-Benchmark.ps1`, elevated from the tray through UAC) | Records frame events (ETW), which needs administrator rights ([details](#presentmon-during-a-benchmark)). |
 | PresentMon for game readings (2.0 with LibreHardwareMonitor; `-PresentMon:$false` turns it off) | child of the collector (LocalSystem), with every privilege removed except `SeDebugPrivilege` and `SeChangeNotifyPrivilege` | Gets game FPS and frame times ([details](#presentmon-for-game-readings)). |
-| Local InfluxDB / Grafana (`-Local`) | SYSTEM scheduled tasks, below-normal priority | Start at boot without a logged-on user. InfluxDB listens on 127.0.0.1 only, with authentication on (since 1.1.0; `-Upgrade` turns it on for older installs): Grafana's datasource uses a READ-only account, so a Grafana user or anonymous viewer cannot create, drop or delete anything; Grafana on 127.0.0.1 unless `-GrafanaLan` (then Private networks only). `-GrafanaAnonymous` lets whoever can reach Grafana view dashboards read-only (Viewer role) without signing in; the generated admin password is in an admin-only file. |
+| Local InfluxDB / Grafana (`-Local`) | SYSTEM scheduled tasks, below-normal priority | Start at boot without a logged-on user. InfluxDB listens on 127.0.0.1 only, its port for backup and restore is closed ([the port filter](#the-port-filter)), with authentication on (since 1.1.0; `-Upgrade` turns it on for older installs): Grafana's datasource uses a READ-only account, so a Grafana user or anonymous viewer cannot create, drop or delete anything; Grafana on 127.0.0.1 unless `-GrafanaLan` (then Private networks only). `-GrafanaAnonymous` lets whoever can reach Grafana view dashboards read-only (Viewer role) without signing in; the generated admin password is in an admin-only file. |
 
 LocalSystem was kept rather than a virtual service account because the HWiNFO shared memory and
 some performance counters are not reliably readable from a restricted account; this is a candidate
@@ -104,6 +104,7 @@ start no other program. What it writes is read as untrusted text with fixed limi
 
 - Plain `http://` to a non-local InfluxDB works but prints a warning: credentials and metrics cross the network unencrypted. Prefer `https://`.
 - Private certificate authorities: `-CaCertificate ca.pem` (copied next to the config, used as `tls_ca`). Certificate validation is **never** disabled by these scripts.
+- With `-Local`, InfluxDB's port for backup and restore is closed on the PC itself ([the port filter](#the-port-filter)).
 - The tray also asks GitHub whether there is a newer release ([updates](tray.md#updates)).
 
 ## Downloads and supply chain
@@ -415,6 +416,44 @@ run or read:
   ([how to go on](troubleshooting.md#setup-does-not-use-influxdb-because-of-an-account-in-it)).
 - **Tasks:** a scheduled task with one of our names is stopped, replaced or removed only if it runs
   our program as SYSTEM. Otherwise the installer stops before it changes anything.
+
+### The port filter
+
+InfluxDB 1.x has a second port for backup and restore (8088). WTFA does not use it. With `-Local`,
+setup closes it, so that only the ports WTFA needs answer. Windows Firewall does not filter
+connections from the PC to itself, so setup adds its own filter to the Windows Filtering Platform (WFP), on which the
+firewall is built too (`src/scripts/PortFilter.psm1`).
+
+**What it blocks:** TCP to 127.0.0.1 on that port, for every program on the PC, elevated or not. Nothing else: no other
+address, port or protocol. There is no filter for IPv6, because this InfluxDB listens on 127.0.0.1 only.
+
+**What is added:** a provider, a sublayer and two filters with fixed GUIDs and names that start with `wintelefluxana`. All
+four are added or removed in one [transaction](https://learn.microsoft.com/windows/win32/fwp/object-management), so there
+is never only a part of them. Objects of other programs are never changed.
+
+**Why it holds against Windows' own permission for these connections:**
+
+- One filter is where a program [connects, the other where InfluxDB accepts](https://learn.microsoft.com/windows/win32/fwp/ale-layers)
+  (`FWPM_LAYER_ALE_AUTH_CONNECT_V4` and `FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4`).
+- Every sublayer is asked, and [a block in one overrides a permit in another](https://learn.microsoft.com/windows/win32/fwp/filter-arbitration).
+  With a sublayer of its own, no filter of somebody else is chosen in place of this one.
+- A permit can be made final (`FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT`), and a later block then does not count. So WTFA's sublayer has the
+  highest weight and is asked first, and its block has the same flag.
+
+**When:** an install, an upgrade and a repair add it before InfluxDB starts, for the port in use, and check afterwards that the
+port no longer answers. It stays over restarts of Windows. A rollback puts back what was there before. The uninstaller
+removes it together with the local InfluxDB, and leaves it with one that is kept.
+
+**Limits:**
+
+- If another program uses the port, or Windows refuses the filter, the port stays open and setup says so.
+- It takes effect when Windows' Base Filtering Engine starts, early in the start of Windows, not before.
+- A VPN, firewall or antivirus program can have filters of its own. Theirs and this one add up. Only a driver of such a
+  program can let a connection through that this filter blocks.
+- An administrator can remove it. In safe mode InfluxDB does not run, so there is nothing to close.
+- An upgrade of Windows may drop it. The next upgrade or repair of WTFA adds it again.
+
+[What to do when the port stays open, or to remove the filter by hand](troubleshooting.md#the-port-of-influxdb-that-setup-closes).
 
 ### An installer that Windows Installer owns
 

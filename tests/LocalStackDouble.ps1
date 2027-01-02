@@ -6,6 +6,7 @@ transaction, folders and permissions, with small ZIPs as the pinned downloads.
 .DESCRIPTION
 Runs in a process of its own. Scheduled tasks, web requests, waiting and the firewall are functions defined here, which
 come before the cmdlets of the same names in every module: no task is registered and nothing is started or contacted.
+scripts\PortFilter.psm1, which closes a port on this PC, is replaced by a stand-in in the copy of the installer.
 The real commands for tasks and the firewall are functions too, and loading their module would replace the doubles. So
 no module loads by itself here, and Confirm-Double checks where each one comes from before every run: without that,
 this would register SYSTEM tasks on the PC it runs on. A command the installer starts to use needs a double as well.
@@ -28,7 +29,7 @@ if (Get-Module ScheduledTasks, NetSecurity, NetTCPIP, CimCmdlets) { throw 'The c
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 
 # ------------------------------------------------------------------ the doubles
-$global:D = @{ Tasks = @{}; Accounts = [ordered]@{}; Databases = New-Object Collections.Generic.List[string]; Fail = ''; Skew = 0; Downloads = New-Object Collections.Generic.List[string]; StagingProblems = New-Object Collections.Generic.List[string]; Root = $Root; Calls = New-Object Collections.Generic.List[string] }
+$global:D = @{ Tasks = @{}; Filter = 0; PortAsked = 0; Accounts = [ordered]@{}; Databases = New-Object Collections.Generic.List[string]; Fail = ''; Skew = 0; Downloads = New-Object Collections.Generic.List[string]; StagingProblems = New-Object Collections.Generic.List[string]; Root = $Root; Calls = New-Object Collections.Generic.List[string] }
 function global:Get-ScheduledTask { [CmdletBinding()] param([string]$TaskName, [string]$TaskPath) if ($global:D.Tasks.ContainsKey($TaskName)) { $global:D.Tasks[$TaskName] } }
 function global:New-DoubleTask([string]$Name, [string]$Exe, [string]$User, [string]$State, [string]$Xml) {
     $global:D.Tasks[$Name] = [pscustomobject]@{ TaskName = $Name; TaskPath = '\'; State = $State; Principal = [pscustomobject]@{ UserId = $User }; Actions = @([pscustomobject]@{ Execute = $Exe; Arguments = '' }); Xml = $Xml }
@@ -72,7 +73,11 @@ function global:Remove-NetFirewallRule { throw 'not in this test' }
 function global:Get-NetFirewallApplicationFilter { throw 'not in this test' }
 function global:Stop-Process { throw 'not in this test' }
 function global:Get-NetFirewallRule { [CmdletBinding()] param([string]$DisplayName) }
-function global:Get-NetTCPConnection { [CmdletBinding()] param([string]$State, [int]$LocalPort) }
+function global:Get-NetTCPConnection {
+    # Another program takes InfluxDB's second port after setup has looked at the ports for the first time: it is this process.
+    [CmdletBinding()] param([string]$State, [int]$LocalPort)
+    if ($global:D.Fail -like 'port-taken*' -and $LocalPort -eq 58088 -and $global:D.PortAsked++) { [pscustomobject]@{ LocalAddress = $(if ($global:D.Fail -eq 'port-taken-elsewhere') { '::1' } else { '0.0.0.0' }); LocalPort = $LocalPort; OwningProcess = $(if ($global:D.Fail -eq 'port-taken-by-system') { 4 } else { $PID }) } }
+}
 function global:Get-CimInstance { [CmdletBinding()] param([string]$ClassName, [string]$Filter) }       # no processes to stop
 function global:Start-Sleep { param([int]$Seconds, [int]$Milliseconds) }
 function global:Get-Date { $global:D.Skew += 15; [DateTime]::Now.AddSeconds($global:D.Skew) }
@@ -123,6 +128,7 @@ function Confirm-Double {
         $c = Get-Command $n -ErrorAction SilentlyContinue
         if (-not $c -or $c.CommandType -ne 'Function' -or $c.ScriptBlock.File -ne $PSCommandPath) { throw "$n is not the double: stopped before anything real is touched." }
     }
+    if ([IO.File]::ReadAllText("$src\scripts\PortFilter.psm1") -cne $standIn -or @(Get-Module PortFilter -All | Where-Object { $_.Path -ne "$src\scripts\PortFilter.psm1" }).Count) { throw 'PortFilter.psm1 is not the stand-in: stopped before anything real is touched.' }
     $used
 }
 
@@ -134,6 +140,13 @@ $src = Join-Path $Root 'pkg\src'
 Copy-Item (Join-Path $Repo 'src\scripts\*.ps*1') "$src\scripts"
 Copy-Item (Join-Path $Repo 'src\VERSION') $src
 Add-Content "$src\scripts\Grafana.psm1" "`r`nfunction Invoke-GrafanaHttp { @{ Status = 503; Body = '' } }"      # it does not use Invoke-WebRequest
+$standIn = @'
+function Get-PortFilter { if ($global:D.Fail -eq 'filter-refused') { throw 'injected: Access is denied' }; $global:D.Filter }
+function Set-PortFilter { param([int]$Port) if ($global:D.Filter -eq $Port) { return $false }; $global:D.Calls.Add("close $Port"); $global:D.Filter = $Port; $true }
+function Remove-PortFilter { $was = $global:D.Filter; if ($was) { $global:D.Calls.Add('open again'); $global:D.Filter = 0 }; [bool]$was }
+function Test-LocalPort { param([int]$Port) $global:D.Fail -eq 'still-answers' -or $global:D.Filter -ne $Port }
+'@
+[IO.File]::WriteAllText("$src\scripts\PortFilter.psm1", $standIn)
 $sha = @{}
 foreach ($v in '1.0', '2.0') {
     foreach ($z in @{ Name = "influxdb-$v.zip"; Files = "influxdb-$v/influxd.exe", "influxdb-$v/influx.exe" }, @{ Name = "grafana-$v.zip"; Files = "grafana-$v/bin/grafana.exe", "grafana-$v/public/app.js", "grafana-$v/data/plugins-bundled/influxdb/plugin.json" }) {
@@ -170,20 +183,21 @@ function Get-Snapshot {
         }
     }
     foreach ($t in $global:D.Tasks.Values) { $o.Add("task $($t.TaskName) $($t.State) $($t.Xml)") }
+    $o.Add("closed port $($global:D.Filter)")
     [string[]]@($o | Sort-Object)
 }
 function Reset-Install {
     foreach ($r in $prog, $data) { if (Test-Path -LiteralPath $r) { Remove-SafePath -Path $r -Under @($Root) } }
-    $global:D.Tasks = @{}; $global:D.Fail = ''; $global:D.Accounts.Clear(); $global:D.Databases.Clear()
+    $global:D.Tasks = @{}; $global:D.Filter = 0; $global:D.Fail = ''; $global:D.Accounts.Clear(); $global:D.Databases.Clear()
 }
-function Invoke-Install([string]$Fail = '', [switch]$Force) {
+function Invoke-Install([string]$Fail = '', [switch]$Force, [int]$InfluxPort = 58086) {
     $null = Confirm-Double
-    $global:D.Fail = $Fail; $global:D.Downloads.Clear(); $global:D.StagingProblems.Clear(); $global:D.Calls.Clear()
-    $err = $null
-    try { $null = & "$src\scripts\Install-LocalStack.ps1" -InstallRoot $prog -DataRoot $data -TaskPrefix 'wtf-double' -InfluxPort 58086 -GrafanaPort 58300 -GrafanaAdminPassword $password -Force:$Force 6>$null }
+    $global:D.Fail = $Fail; $global:D.PortAsked = 0; $global:D.Downloads.Clear(); $global:D.StagingProblems.Clear(); $global:D.Calls.Clear()
+    $err = $null; $done = $null; $said = New-Object Collections.Generic.List[string]; $global:WarningPreference = 'Continue'
+    try { & "$src\scripts\Install-LocalStack.ps1" -InstallRoot $prog -DataRoot $data -TaskPrefix 'wtf-double' -InfluxPort $InfluxPort -GrafanaPort 58300 -GrafanaAdminPassword $password -Force:$Force 6>$null 3>&1 | ForEach-Object { if ($_ -is [Management.Automation.WarningRecord]) { $said.Add("$_") } else { $done = $_ } } }
     catch { $err = "$($_.Exception.Message)" }
-    $global:D.Fail = ''
-    [ordered]@{ Error = $err; Downloads = [string[]]$global:D.Downloads.ToArray(); Unsafe = [string[]]$global:D.StagingProblems.ToArray(); Calls = [string[]]$global:D.Calls.ToArray()
+    $global:D.Fail = ''; $global:WarningPreference = 'SilentlyContinue'
+    [ordered]@{ Error = $err; PortWarnings = [string[]]@($said | Where-Object { $_ -like 'Port *' }); Closed = $global:D.Filter; Recorded = $(if ($done) { $done.PortFilter }); Downloads = [string[]]$global:D.Downloads.ToArray(); Unsafe = [string[]]$global:D.StagingProblems.ToArray(); Calls = [string[]]$global:D.Calls.ToArray()
         Leftovers = [string[]]@(Get-ChildItem -LiteralPath $prog, $data -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^stack-|\.previous$' } | ForEach-Object FullName) }
 }
 function global:Open-ToUsers([string]$Path) {
@@ -264,6 +278,11 @@ Add-Scenario 'accounts file restored' {
     Write-RestrictedFile -Path $f -Content $was; $r.Again = Invoke-Install; $r
 }
 Add-Scenario 'no answer to the first account' { New-DataWithoutAccount; $r = Invoke-Install -Fail 'influx-no-answer'; $r.Again = Invoke-Install; $r }
+# ------------------------------------------------------------------ the port InfluxDB uses for backup and restore
+Add-Scenario 'port of an earlier version' { $null = Invoke-Install; $global:D.Filter = 0; Set-Pinned '2.0'; Invoke-Install }
+Add-Scenario 'another port' { $null = Invoke-Install; $r = Invoke-Install -InfluxPort 58096; $r.Back = Invoke-Install -Fail 'grafana-silent'; $r }
+foreach ($f in 'filter-refused', 'still-answers', 'port-taken', 'port-taken-elsewhere', 'port-taken-by-system') { Add-Scenario $f { Invoke-Install -Fail $f } }
+Add-Scenario 'port taken later' { $null = Invoke-Install; Invoke-Install -Fail 'port-taken' }
 # ------------------------------------------------------------------ what is refused, with everything left as it was
 function Invoke-Refused([scriptblock]$Change) {
     & $Change; $before = Get-Snapshot
@@ -302,14 +321,16 @@ Add-Scenario 'foreign program folder' { Invoke-Refused { New-RestrictedDirectory
 Add-Scenario 'task of another account' { Invoke-Refused { $null = Invoke-Install; New-DoubleTask 'wtf-double InfluxDB' "$prog\influxdb\influxd.exe" 'S-1-5-21-1-2-3-1001' 'Running' 'xml|theirs' } }
 Add-Scenario 'task of another program' { Invoke-Refused { New-DoubleTask 'wtf-double Grafana' 'C:\Tools\grafana.exe' 'SYSTEM' 'Running' 'xml|theirs' } }
 # ------------------------------------------------------------------ rollback: a failure at each step, on a new PC, over an install, and over data an uninstall kept
-foreach ($start in 'nothing', 'an install', 'kept data') {
+foreach ($start in 'nothing', 'an install', 'an install without a closed port', 'kept data') {
     foreach ($fail in 'grafana-download', 'grafana-in-use', 'influx-silent', 'influx-grant', 'influx-not-first', 'influx-second-admin', 'influx-own-name', 'influx-second-account', 'influx-database', 'grafana-register', 'grafana-silent') {
         if ($fail -eq 'grafana-in-use' -and $start -ne 'an install') { continue }
+        if ($start -like '*without*' -and $fail -notin 'influx-silent', 'grafana-silent') { continue }
         if ($fail -in 'influx-not-first', 'influx-second-admin', 'influx-own-name', 'influx-second-account', 'influx-database' -and $start -ne 'nothing') { continue }
         Add-Scenario "rollback: $fail over $start" {
             if ($start -ne 'nothing') { $null = Invoke-Install }
+            if ($start -like '*without*') { $global:D.Filter = 0 }
             if ($start -eq 'an install') { $global:D.Tasks['wtf-double Grafana'].State = 'Disabled' }
-            if ($start -eq 'kept data') { Remove-SafePath -Path $prog -Under @($Root); $global:D.Tasks = @{}; foreach ($d in 'data', 'logs') { Remove-SafePath -Path "$data\grafana\$d" -Under @($Root) } }
+            if ($start -eq 'kept data') { Remove-SafePath -Path $prog -Under @($Root); $global:D.Tasks = @{}; $global:D.Filter = 0; foreach ($d in 'data', 'logs') { Remove-SafePath -Path "$data\grafana\$d" -Under @($Root) } }
             Set-Pinned '2.0' -WrongGrafana:($fail -eq 'grafana-download')
             $before = Get-Snapshot
             $open = if ($fail -eq 'grafana-in-use') { [IO.File]::Open("$prog\grafana\public\app.js", 'Open', 'Read', 'Read') }

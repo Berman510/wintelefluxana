@@ -772,7 +772,7 @@ try {
     if ($hasStack -and -not $Local -and -not $GenerateOnly -and -not $Validate) {
         $oldStack = [ordered]@{
             Tasks = @(@($manifest.scheduledTasks) | Where-Object { $_ -and $_ -ne $TrayTask })
-            Rules = @(@($manifest.firewallRules) | Where-Object { $_ })
+            Rules = @(@($manifest.firewallRules) | Where-Object { $_ }); PortFilter = [int]$(if ($manifest.PSObject.Properties['portFilter']) { $manifest.portFilter })
             InfluxHome = $(if ($mp.PSObject.Properties['localInfluxDb']) { $mp.localInfluxDb }); GrafanaHome = $(if ($mp.PSObject.Properties['localGrafana']) { $mp.localGrafana })
             DataRoot = $(if ($mp.PSObject.Properties['localData']) { $mp.localData })
             Remove = $true
@@ -1501,7 +1501,7 @@ try {
             $tasks = @($tasks) + $oldStack.Tasks; $rules = @($rules) + $oldStack.Rules
             $paths.localInfluxDb = $oldStack.InfluxHome; $paths.localGrafana = $oldStack.GrafanaHome; $paths.localData = $oldStack.DataRoot
         }
-        $m = New-WtfManifest -Mode $(if ($Local) { 'local' } else { 'remote' }) -Paths $paths -Services $svcList -ScheduledTasks $tasks -FirewallRules $rules `
+        $m = New-WtfManifest -Mode $(if ($Local) { 'local' } else { 'remote' }) -Paths $paths -Services $svcList -ScheduledTasks $tasks -FirewallRules $rules -PortFilter $(if ($stack) { $stack.PortFilter } elseif ($oldStack) { $oldStack.PortFilter }) `
             -Dependencies $deps -ManagedFiles @((Join-Path $InstallDir 'telegraf.exe'), $(if ($SensorSource) { $collectorDir } else { (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe') }), $installedConf, (Join-Path $DataDir 'hardware-profile.json') + @(if ($kept1x) { $kept1x }) + @(if ($paths.appDir) { $paths.appDir })) `
             -DashboardUid $DashboardUid -Settings $settings -Previous $manifest -InstalledFromPackage $package.IsPackage
         $transaction.ManifestWritten = $true      # set first: a half-finished write must be undone too
@@ -1522,15 +1522,22 @@ try {
             # manifest, so .\uninstall.ps1 (or this upgrade again) can finish the job.
             Step 'Removing the local InfluxDB and Grafana'
             try {
-                Remove-LocalStack -Tasks $oldStack.Tasks -FirewallRules $oldStack.Rules -ProgramFolders @($oldStack.InfluxHome, $oldStack.GrafanaHome) -InstallRoot $InstallRoot
+                Remove-LocalStack -Tasks $oldStack.Tasks -FirewallRules $oldStack.Rules -PortFilter $oldStack.PortFilter -ProgramFolders @($oldStack.InfluxHome, $oldStack.GrafanaHome) -InstallRoot $InstallRoot
                 $m.scheduledTasks = @(@($m.scheduledTasks) | Where-Object { $_ -notin $oldStack.Tasks })
                 $m.firewallRules = @(@($m.firewallRules) | Where-Object { $_ -notin $oldStack.Rules })
+                $m.portFilter = 0
                 foreach ($k in 'localInfluxDb', 'localGrafana', 'localData') { $m.paths.Remove($k) }
                 $m.settings.keepLocalStack = $false
                 Write-WtfManifest -Manifest $m -Path $ManifestPath
                 Ok 'Removed the local InfluxDB and Grafana'
                 if ($oldStack.DataRoot -and (Test-Path -LiteralPath $oldStack.DataRoot)) { Info "Their data is still in $($oldStack.DataRoot): delete it when you no longer need the history collected on this PC." }
             } catch { Write-Warning "The new install works, but the local InfluxDB and Grafana could not be removed completely: $_ They are still recorded: run .\uninstall.ps1 later, or this upgrade again." }
+        } elseif ($oldStack) {
+            # They stay, perhaps from a version that did not close this port yet.
+            try {
+                $closed = Set-KeptInfluxPort -Stack $oldStack
+                if ($closed -and $closed -ne $m.portFilter) { $m.portFilter = $closed; Write-WtfManifest -Manifest $m -Path $ManifestPath }
+            } catch { Write-Warning "The port the local InfluxDB uses for backup and restore could not be closed or recorded: $_" }
         }
         Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
     } catch {
