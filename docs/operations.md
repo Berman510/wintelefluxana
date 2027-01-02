@@ -156,6 +156,7 @@ means the GitHub Actions jobs that every change must pass. First checked 2026-12
 - **PCIe classification** is not in the 2.0 collector yet. With the 1.x plugin it is a heuristic based on HWiNFO counters sampled once per second: it flags leads, not faults.
 - **Sensor renames** in HWiNFO can hide sensors from the dashboard ([details](customization.md#find-sensor-and-reading-names)).
 - **InfluxDB 3 Core** tokens are always admin tokens.
+- **Two PCs with one name** are noticed only by an install with an account that can read the database ([PC names](installation.md#pc-names-reinstalls-and-a-new-pc)).
 - **1.x and 2.0 readings** are on separate dashboards; only the All PCs overview, the alert rules, incident reports and exports read both.
 - **Local stack** stops collecting when the PC is off, and its history is lost with the PC unless backed up.
 

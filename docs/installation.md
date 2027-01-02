@@ -24,6 +24,7 @@ suggested answers put everything on this PC. The rest of this page is for other 
 - [Choosing sensors and panels](#choosing-sensors-and-panels)
 - [The app](#the-app)
 - [Upgrade, repair and rollback](#upgrade-repair-and-rollback)
+- [PC names, reinstalls and a new PC](#pc-names-reinstalls-and-a-new-pc)
 - [Moving an older install (legacy `telegraf` service)](#moving-an-older-install-legacy-telegraf-service)
 - [Credential rotation](#credential-rotation)
 - [Backup, restore and retention](#backup-restore-and-retention)
@@ -267,6 +268,7 @@ The same questions in the console (arrow keys, Enter to accept the suggested val
 | **Change the settings**: the steps below except where the data goes, pre-filled with the installed settings | change settings (`-ChangeSettings`, the tray's **Settings...**) | applied as `-Upgrade` with the answers |
 | **InfluxDB URL**; the version is detected (asked only if the server cannot be reached); **database** (bucket on 2.x) | existing server, generate only | `-InfluxUrl`, `-InfluxVersion`, `-Database` |
 | **User name and password** (1.x), or **organization** (2.x) and **API token** (2.x/3.x); Enter keeps the installed one, for the same server and account | existing server | `-Username`, `-Password`, `-Organization`, `-Token` |
+| **Which PC is this?** Continue a PC the database knows, or use a name of its own; with an account that can only write, first an account that can read (optional) | the database has something that could be this PC, or another PC with this name ([when](#pc-names-reinstalls-and-a-new-pc)); also **Continue another PC's history** in the first question | `-ContinuePc`, `-PcName` |
 | **Days of history to keep**; **allow phones / other PCs to open Grafana?**; **signing in to Grafana** (open without signing in, or require it; on the network only after a second confirmation) | this PC | `-RetentionDays`, `-GrafanaLan`, `-GrafanaAnonymous` |
 | **Sensor source**: HWiNFO (preselected) or LibreHardwareMonitor | a new install, changing settings, and the upgrade of a 1.x install | `-SensorSource` ([the two sources](#the-collector)) |
 | **Options**: a checklist | not for upgrade / repair | see the list under this table |
@@ -284,7 +286,7 @@ The options checklist:
 - exact benchmark FPS (frame capture): `-FrameCapture`; off by default, ticked when PresentMon is already on the PC
 - tray icon for every user: `-TrayAllUsers`; off by default, so only the signed-in user gets the tray
 
-HWiNFO's own questions (install it, which settings to change, start it) come after these questions,
+HWiNFO's own questions (install it, which settings to change, start it) and **Which PC is this?** come after these questions,
 from the installer itself ([details](#hwinfo-setup-by-the-installer)).
 
 **Keys:** arrow keys move, **Enter** accepts the highlighted or suggested value, **Space** ticks a
@@ -622,7 +624,8 @@ In this order:
    [details](#hwinfo-setup-by-the-installer)), and HWiNFO's auto-start. Existing services: a service it did not create is
    never touched without `-Force`.
 2. **Check InfluxDB.** Detects the version, then writes one test point (measurement `wintelefluxana_install`) to confirm
-   the credentials. On 3.x it first checks that the database exists. Skipped by `-GenerateOnly`.
+   the credentials. On 3.x it first checks that the database exists. Skipped by `-GenerateOnly`. Then it looks up
+   [which PC this is](#pc-names-reinstalls-and-a-new-pc) in the database.
 3. **Discover hardware.** Scans the sensors with the checked collector and writes `output\hardware-profile.json`
    (schema-versioned, validated; [the scan](#the-collector)). With the 1.x plugin it reads HWiNFO's shared memory
    directly. Refuses stale data (HWiNFO hung or window closed).
@@ -640,7 +643,7 @@ In this order:
 6. **Back up.** The current install (programs, config, service settings) goes to
    `C:\ProgramData\wintelefluxana\telegraf\backups\<time>`. The last 3 are kept; only the newest keeps the program files
    (about 350 MB), the older ones keep config, profile and scripts.
-7. **Install.** Stops the service, copies to `C:\Program Files\wintelefluxana\telegraf`, registers or updates the
+7. **Install.** Registers this PC's name in the database. Stops the service, copies to `C:\Program Files\wintelefluxana\telegraf`, registers or updates the
    `wintelefluxana-telegraf` service (LocalSystem, delayed auto-start, restart on failure) and starts it.
 8. **Verify.** Waits until new sensor data from this PC arrives in InfluxDB and the collector's own health says it wrote
    readings (with the 1.x plugin: until this service's own statistics, tagged `wtf_collector`, show it gathering), so
@@ -666,6 +669,7 @@ run created are removed. Existing data is never deleted.
 | `-Repair` | Like `-Upgrade`, also re-using the installed hardware profile, and reinstalling a local InfluxDB and Grafana (an upgrade keeps them when their pinned version is unchanged). |
 | `-GenerateOnly` | Only write the files to `output\`. No admin, no service, no write to InfluxDB; offline with `-InfluxVersion`. With the 2.0 collector (`-SensorSource`) it needs `-ProfilePath`. An installed copy writes them to a new folder in the temporary folder instead and says where, so that the install stays as it is (`-OutputDir` chooses another folder; one that holds programs, config or data of the install is refused with exit code 2). |
 | `-Validate` | Check InfluxDB connectivity and credentials, then stop. |
+| `-ListPcs` | List the PCs the database knows and what an install would do with this one, then stop. Needs no administrator rights, except to read the recorded settings of an install. |
 | `-WhatIf` | Discover, generate (to the same place as `-GenerateOnly`) and print every action an install would take. |
 | `-Interactive` / `-NonInteractive` | Always ask / never ask (fail with exit code 2 if something is missing). |
 | `-ChangeSettings` | Open the wizard at **Change the settings of this install** (what the tray's **Settings...** runs). |
@@ -677,7 +681,9 @@ Other useful parameters:
 | `-InfluxVersion` | `1`, `2` or `3` to skip detection. |
 | `-Username`/`-Password`, `-Token`, `-Organization` | Write credentials (prompted when missing and someone is at the console). |
 | `-ReuseInfluxCredential` | Use the installed InfluxDB password or token also for another server, version, user or organization than it was given for. Without it, a new one is asked for, or a run without a console stops with exit code 2 ([credentials](security.md#credentials)). |
-| `-ReadUsername`/`-ReadPassword`, `-ReadToken` | Optional read credentials for the delivery check. |
+| `-ReadUsername`/`-ReadPassword`, `-ReadToken` | Optional read credentials for the delivery check, and to look up [which PC this is](#pc-names-reinstalls-and-a-new-pc). Used once, not kept. |
+| `-PcName <name>` | A name of its own for this PC's data. Never one that another PC has ([PC names](#pc-names-reinstalls-and-a-new-pc)). Upgrades keep it. |
+| `-ContinuePc <name>` | Go on with the history of this PC in the database: after a reinstall, or with a new PC or mainboard. |
 | `-CaCertificate` | PEM file of a private CA for an `https://` InfluxDB. Certificate validation is never turned off. |
 | `-ProfilePath`, `-ExtraProfiles` | Re-use an edited profile; add other PCs' profiles to the shared dashboard. |
 | `-HWiNFOPath` | A portable or non-standard `HWiNFO64.exe` (or its folder). |
@@ -756,6 +762,8 @@ What it does:
   files does not need them; it suggests a folder in your documents when the usual one is for administrators only.
 - **Checks on the way:** the InfluxDB address, the Grafana address and account, and HWiNFO are checked when you press
   **Next**. A wrong answer is said on the page it belongs to.
+- **Which PC this is:** when your database has data that could be this PC's, or another PC has its name, a page asks
+  ([what it offers](#pc-names-reinstalls-and-a-new-pc)). With an account that can only write, it first offers to look with one that can read.
 - **Sensor source:** HWiNFO is preselected; LibreHardwareMonitor says
   what can be missing. On a PC with 1.x, the page also says what changes with 2.0 ([from 1.x to 2.0](#the-collector)).
   **Repair** keeps the 1.x plugin. With LibreHardwareMonitor,
@@ -797,7 +805,7 @@ of the install. Windows asks for administrator rights once, when it opens.
 | **General** | tray icon, start with Windows, tray icon for every user, stay paused after a restart, keep unsent data on disk |
 | **Sensors** | HWiNFO or LibreHardwareMonitor, the PawnIO driver, gaming panels, GPU power connector panels, exact benchmark FPS, and which sensors are collected |
 | **Dashboard** | [which dashboards](dashboard.md#choosing-dashboards) there are, the layout of the case display, what opens first, [every metric this PC sends](own-dashboards.md#find-your-pcs-metrics), and which panels and sensors the full dashboard shows |
-| **Database** | your server: address, version, database, account, **Test connection**. InfluxDB on this PC: how many days to keep |
+| **Database** | your server: address, version, database, account, **Test connection**. InfluxDB on this PC: how many days to keep. Both: the name this PC's data is stored under, and **Continue another PC's history...** |
 | **Grafana** | your Grafana: whether the dashboard is sent there, address, data source, sign-in, **Test connection**, and the address the tray opens. Grafana on this PC: access from other devices and signing in. Both: what happens to a dashboard you edited |
 | **About** | installed version, version of the setup files, folders, and links to the website, the releases and setup |
 
@@ -815,6 +823,8 @@ of the install. Windows asks for administrator rights once, when it opens.
 - A setting that does not apply to this install is greyed out, with the reason under it, or is not there.
 - You see the current step and the log while it works, as in setup, and then how it went. **Back to the settings** shows them
   again.
+- **Continue another PC's history...** lists the PCs in the database. Choose one, or a name of its own, and apply
+  ([what happens](#pc-names-reinstalls-and-a-new-pc)).
 - Moving between InfluxDB on this PC and a server, an upgrade and a repair stay in setup. Links in the window open it.
 - Opening it a second time brings the open window to the front.
 
@@ -1067,6 +1077,53 @@ On a new PC, replace `-Upgrade` with the settings of the install, such as `-Loca
 understand the newer one's settings. To go back, [uninstall](#uninstall) first (the local history is
 kept by default), then install the older release. A failed upgrade needs none of this: the previous
 version is restored automatically.
+
+## PC names, reinstalls and a new PC
+
+Everything a PC records is stored under one name, and the dashboards select by it. At first that is the PC's name in
+Windows. Setup writes this name to the database together with a random ID of the install, so that it can tell PCs apart
+and recognise this one after Windows was installed again ([what is stored](data-model.md#which-pc-is-this),
+[privacy](security.md#privacy)).
+
+| Setup finds in the database | It asks | Suggested |
+|---|---|---|
+| this PC's hardware, from before Windows was installed again | continue its history? | yes |
+| this PC's hardware, recorded by another system (Linux on the same PC) | continue it, or keep the two apart? | keep apart |
+| another PC with this name | a name of its own, or is it that PC with a new mainboard? | a new name, such as `GAMING-PC-7f3a` |
+| data under this name that no install registered (from an older version) | is it this PC? | yes, when its CPU and graphics card match |
+| other PCs, and this PC has no usable hardware ID | is it one of them? | a new PC |
+| nothing of this | nothing | |
+
+- **Continue** goes on under that PC's name: its history and the new readings are one line in the dashboards.
+- **A name of its own** is for the data only. Windows keeps its name for the PC. It can have up to 64 letters, digits, hyphens,
+  dots and underscores.
+- **Still sending:** when readings under that name arrived in the last 2 minutes, setup warns, and does not suggest
+  continuing it. Stop the other install first, or the readings of both are mixed.
+- **Upgrades** from a version without this keep the name, and ask nothing unless another PC registered it first.
+
+**Change it later** in the [settings window](#the-settings-window): **Database** tab, **Continue another PC's history...**. Or
+in an elevated PowerShell in the setup folder:
+
+```powershell
+.\install.ps1 -ListPcs                          # the PCs the database knows
+.\install.ps1 -Upgrade -ContinuePc OLD-PC       # go on with the history of OLD-PC
+.\install.ps1 -Upgrade -PcName living-room-pc   # a name of its own
+```
+
+It works from then on. Nothing is moved: what was recorded until then stays under the former name. With your own Grafana the PC
+gets dashboards for its new name; the ones of the former name stay. A public link to the case display ends with the former name:
+open the new one where you use it.
+
+**Without a console** (`-NonInteractive`) setup does not guess. It goes on by itself only with its own ID, with the same hardware
+and the same system, or when the name is free. Otherwise it stops with exit code 2, changes nothing and names the option to give:
+`-ContinuePc` or `-PcName`.
+
+**An account that can only write** cannot look anything up. Setup then asks for one that can read (`-ReadUsername` and
+`-ReadPassword`, or `-ReadToken`), or looks through Grafana when it has a Grafana account. Without either it says
+that it could not check, and goes on under the PC's name.
+
+**InfluxDB on this PC** (`-Local`) is lost when Windows is installed again, unless you [backed it up](#backup-restore-and-retention).
+Then there is nothing to continue.
 
 ## Moving a local install to your server
 

@@ -345,7 +345,8 @@ NVIDIA cards, even at idle; it is drawn in blue and is not a problem.
 
 ## Multiple PCs and GPUs
 
-Every PC writes with its own `host` tag (the Windows computer name), so data never mixes.
+Every PC writes with its own `host` tag: the Windows computer name, or the name chosen in setup when another PC has that one
+([PC names](installation.md#pc-names-reinstalls-and-a-new-pc)). So data does not mix.
 
 **Your own Grafana (remote installs): one dashboard per PC.** Each install builds its PC's own
 dashboard from that PC's hardware ("PC Health & Performance: *PC name*", uid

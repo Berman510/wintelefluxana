@@ -143,8 +143,9 @@ name is whose. This section is the contract for every setup, on Windows and on L
 | `model` | text | CPU and GPU, for people: `<CPU>; <GPU>`; left out when neither is known |
 | `version` | text | the version of this program |
 
-Every install, upgrade and hardware rescan writes it, and the collector writes it again when it starts and once a day, so that
-it does not expire with the data. The latest point for a `host` and `id` counts. Registrations of one ID under several names
+Every install, upgrade and hardware rescan writes it. The collector service writes it again within 10 minutes of starting, and then
+once a day, so that it does not expire with the data (Windows: Telegraf reads the lines from `pc-registration.lp` every 10 minutes
+and drops what it sent in the last 24 hours). The latest point for a `host` and `id` counts. Registrations of one ID under several names
 are one PC that was renamed: only the newest of them can be continued without naming it.
 
 Data from before this existed has no registration. It is left as it is, and nothing is moved between names.

@@ -91,12 +91,13 @@ Request: `{ "schema": 1, "operation": "...", "parameters": { ... }, "secrets": {
 | `state` | what is on this PC (below); changes nothing. Takes `HWiNFOPath`, to look for a portable HWiNFO |
 | `test-influx` | reaches the InfluxDB server and reports its version |
 | `test-grafana` | the installer's own check of the Grafana address, account and data source. With `SavedGrafanaToken`, with the token an earlier install saved, which is used only for the address it was given for |
+| `pcs` | `install.ps1 -ListPcs`: [which PC this is](#which-pc-this-is) for the database. Takes what `install` takes; changes nothing |
 | `plan` | `install.ps1 -WhatIf` with these parameters. Refused with `GenerateOnly`, which writes its files either way |
 | `install` | `install.ps1 -NonInteractive` with these parameters |
 
 `parameters` are `install.ps1` parameter names, from a fixed list in the script; anything else is refused. A value is a text, a
 number, a boolean or an array of texts (`ExcludeSensor`, `HideSensor`, `HidePanel`), also an empty one. `secrets`:
-`Password`, `Token`, `GrafanaToken`, `GrafanaPassword`, turned into secure strings at once.
+`Password`, `Token`, `GrafanaToken`, `GrafanaPassword`, `ReadPassword`, `ReadToken`, turned into secure strings at once.
 
 - `GrafanaPassword` with the parameter `GrafanaCredential` (the user name) is an account of your own Grafana. Alone, it is
   the first admin password of the Grafana a local install sets up.
@@ -105,7 +106,7 @@ number, a boolean or an array of texts (`ExcludeSensor`, `HideSensor`, `HidePane
   two, and only [after a yes](#development-builds): the installer finds the packages of its own folder itself, and so knows
   the ones the PC has already.
 
-`state` answers with: `version` (of the setup files), `elevated`, `needsAdministrator` (an install is there, but its record
+`state` answers with: `version` (of the setup files), `pcName` (the name this PC's data is stored under), `elevated`, `needsAdministrator` (an install is there, but its record
 cannot be read without administrator rights), `installed` (`version`, `mode`, `installedAt`), `settings` (named ones only, no
 secrets), `conflict` (why this copy must not install), `frameCapture`, `localStack`, `grafanaExists`, `grafanaTokenSaved` (that
 there is one for the recorded address, never the token), `folders` (`program`, `data`), `app` and `collector` (below),
@@ -114,6 +115,24 @@ there is one for the recorded address, never the token), `folders` (`program`, `
 
 Standard output is UTF-8, one JSON object per line: `{"type":"log","level":"info|ok|warn|error","text":"..."}` while it
 works, then one `{"type":"result","ok":true|false,"exitCode":n,"message":"...","data":{...}}`. `exitCode` is the installer's.
+
+### Which PC this is
+
+The decision is the installer's (`PcIdentity.psm1`, [the rules](data-model.md#the-decision)). The windows show its question in its words,
+and hand the answer back as `PcName` or `ContinuePc`. `pcs` answers with:
+
+| Member | |
+|---|---|
+| `checked` | false: no login could read the database. The window asks for one (`ReadUsername` and `ReadPassword`, or `ReadToken`) |
+| `present` | the name this PC's data has until now, or would get |
+| `action`, `reason`, `name` | what an install would do: `keep`, `register`, `continue`, `ask` or `stop`, why, and with which name |
+| `message` | with a `PcName` or `ContinuePc` that cannot be used: why |
+| `question` | with `action` `ask`: `title`, `text`, `selected` (the name of an option, or null for a name of its own), `proposed` (that name), `options` (`name`, `label`, `description`) and `new` (`label`, `description`) |
+| `choose` | the same for somebody who wants to continue another PC; null when the database knows no other |
+
+- **Setup** asks it after the Grafana page of an install that sends to a server, and shows a page only when there is a question.
+- An **`install`** that would have to ask stops with exit code 2 before it changes anything, and has the same members in `data`. Setup then
+  shows the page, and the settings window goes back to the choice on the **Database** tab.
 
 ### Development builds
 
